@@ -117,8 +117,8 @@ fun AssistantPanel(
                     .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Edit, null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.Edit, null, tint = colorScheme.primary, modifier = Modifier.size(DesignTokens.Spacing.lg))
+                Spacer(Modifier.width(DesignTokens.Spacing.sm))
                 FeatureHelpLabel(
                     text = "Context & Theme",
                     help = FeatureHelp.CONTEXT_THEME,
@@ -136,7 +136,7 @@ fun AssistantPanel(
                 placeholder = { Text("What is this song about?", fontSize = 13.sp) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
+                    .padding(top = DesignTokens.Spacing.md)
                     .height(100.dp),
                 colors = textFieldColors,
                 shape = RoundedCornerShape(DesignTokens.Radius.lg),
@@ -165,7 +165,7 @@ fun AssistantPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Notes, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.Notes, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(DesignTokens.Spacing.base))
                         FeatureHelpLabel(
                             text = "Target Line",
                             help = FeatureHelp.TARGET_LINE,
@@ -478,15 +478,15 @@ fun AssistantPanel(
             ) {
                 if (viewModel.isLoading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(DesignTokens.Spacing.base),
                         color = colorScheme.onPrimary,
-                        strokeWidth = 2.dp
+                        strokeWidth = DesignTokens.Spacing.xxs
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(DesignTokens.Spacing.sm))
                     Text("Thinking...", fontWeight = FontWeight.Medium)
                 } else {
-                    Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(DesignTokens.Spacing.base))
+                    Spacer(Modifier.width(DesignTokens.Spacing.sm))
                     Text("Suggest Next Line", fontWeight = FontWeight.Medium)
                 }
             }
@@ -625,7 +625,7 @@ private fun HelpButton(
             imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(DesignTokens.Spacing.lg)
         )
     }
 }
@@ -666,7 +666,7 @@ private fun FeatureHelpDialog(
 
 @Composable
 private fun SyllableLegend() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text("Underline colors", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
         LegendRow(color = SyllableEmerald, label = "1 syllable")
         LegendRow(color = SyllableBlue, label = "2 syllables")
@@ -677,7 +677,7 @@ private fun SyllableLegend() {
 
 @Composable
 private fun RhymeLegend() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text("Rhyme colors", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
         Text(
             "Matching colors belong to the same rhyme family. New rhyme families get the next available color.",
@@ -685,11 +685,11 @@ private fun RhymeLegend() {
             lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
             RhymePalette.take(6).forEach { color ->
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(DesignTokens.Spacing.lg)
                         .background(color, CircleShape)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 )
@@ -705,12 +705,12 @@ private fun LegendRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
     ) {
         Box(
             modifier = Modifier
                 .width(26.dp)
-                .height(4.dp)
+                .height(DesignTokens.Spacing.xs)
                 .background(color, RoundedCornerShape(50))
         )
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

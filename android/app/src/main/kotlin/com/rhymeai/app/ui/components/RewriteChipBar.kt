@@ -51,7 +51,7 @@ fun RewriteChipBar(
             Icons.Default.AutoAwesome,
             contentDescription = null,
             tint = colorScheme.primary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(DesignTokens.Spacing.base)
         )
         Text(
             text = "Rewrite:",
@@ -81,7 +81,7 @@ fun RewriteChipBar(
                 ),
                 modifier = Modifier
                     .heightIn(min = DesignTokens.Touch.minTarget)
-                    .widthIn(min = 96.dp)
+                    .widthIn(min = DesignTokens.Touch.minTarget + DesignTokens.Touch.minTarget)
             )
         }
     }

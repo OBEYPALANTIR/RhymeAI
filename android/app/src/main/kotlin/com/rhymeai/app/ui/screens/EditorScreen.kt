@@ -315,7 +315,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     when (viewModel.saveStatus) {
                         SaveStatus.SAVING -> Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
@@ -331,12 +331,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         }
                         SaveStatus.SAVED -> Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
                         ) {
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(DesignTokens.Spacing.base),
                                 tint = colorScheme.tertiary
                             )
                             Text(
@@ -359,7 +359,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     Column(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(end = 4.dp)
+                        modifier = Modifier.padding(end = DesignTokens.Spacing.xs)
                     ) {
                         Text(
                             "$wordCount words",
@@ -624,8 +624,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 contentColor = colorScheme.onPrimary,
                 shape = RoundedCornerShape(DesignTokens.Radius.pill)
             ) {
-                Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.Edit, null, modifier = Modifier.size(DesignTokens.Spacing.lg))
+                Spacer(Modifier.width(DesignTokens.Spacing.sm))
                 UnBlockWordmark()
             }
         }

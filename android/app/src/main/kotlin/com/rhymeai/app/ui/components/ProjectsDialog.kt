@@ -202,7 +202,7 @@ fun ProjectsDrawer(
                             indication = null,
                             onClick = {}
                         ),
-                    shape = RoundedCornerShape(0.dp),
+                    shape = RoundedCornerShape(DesignTokens.Spacing.zero),
                     color = colorScheme.surfaceContainerLow,
                     contentColor = colorScheme.onSurface,
                     tonalElevation = 8.dp
@@ -228,7 +228,7 @@ fun ProjectsDrawer(
                                     Icon(
                                         Icons.Default.Search,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(DesignTokens.Spacing.lg)
                                     )
                                 },
                                 trailingIcon = {
@@ -237,7 +237,7 @@ fun ProjectsDrawer(
                                             Icon(
                                                 Icons.Default.Close,
                                                 contentDescription = "Clear search",
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(DesignTokens.Spacing.lg)
                                             )
                                         }
                                     }
@@ -262,11 +262,11 @@ fun ProjectsDrawer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = DesignTokens.Spacing.md)
-                                .height(56.dp),
+                                .height(DesignTokens.Spacing.control),
                             shape = RoundedCornerShape(DesignTokens.Radius.xl),
                             border = BorderStroke(1.dp, colorScheme.outline)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(DesignTokens.Spacing.lg))
                             Spacer(Modifier.width(DesignTokens.Spacing.sm))
                             Text("Create New Song", fontWeight = FontWeight.Medium)
                         }
@@ -324,7 +324,7 @@ fun ProjectsDrawer(
                             shape = RoundedCornerShape(DesignTokens.Radius.xl),
                             border = BorderStroke(1.dp, colorScheme.outlineVariant)
                         ) {
-                            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(DesignTokens.Spacing.lg))
                             Spacer(Modifier.width(DesignTokens.Spacing.sm))
                             Text("Import From File", fontWeight = FontWeight.Medium)
                         }
@@ -458,7 +458,7 @@ private fun ProjectDrawerRow(
                     Icons.Default.Delete,
                     contentDescription = "Delete",
                     tint = colorScheme.error.copy(alpha = 0.75f),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(DesignTokens.Spacing.lg)
                 )
             }
         }

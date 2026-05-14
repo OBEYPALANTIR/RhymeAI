@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.rhymeai.app.data.model.ExportFormat
+import com.rhymeai.app.ui.theme.DesignTokens
 
 @Composable
 fun ExportSheet(
@@ -44,9 +45,9 @@ fun ExportSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .padding(20.dp)
+                .background(colorScheme.surfaceContainerLow, RoundedCornerShape(DesignTokens.Radius.xxl))
+                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.xxl))
+                .padding(DesignTokens.Spacing.lg)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -55,13 +56,13 @@ fun ExportSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                 ) {
                     Icon(
                         Icons.Default.IosShare,
                         contentDescription = null,
                         tint = colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(DesignTokens.Spacing.lg)
                     )
                     Text(
                         "Export Song",
@@ -75,7 +76,7 @@ fun ExportSheet(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.sm))
             Text(
                 "Pick a format. Save anywhere — Drive, Files, local — via the system picker.",
                 fontSize = 12.sp,
@@ -83,7 +84,7 @@ fun ExportSheet(
                 lineHeight = 16.sp
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.base))
 
             ExportFormat.entries.forEach { format ->
                 FormatRow(
@@ -91,7 +92,7 @@ fun ExportSheet(
                     icon = iconFor(format),
                     onClick = { onPick(format) }
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(DesignTokens.Spacing.sm))
             }
         }
     }
@@ -108,21 +109,21 @@ private fun FormatRow(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp),
-        shape = RoundedCornerShape(12.dp)
+            .height(DesignTokens.Spacing.chrome),
+        shape = RoundedCornerShape(DesignTokens.Radius.lg)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .background(colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(8.dp)),
+                    .size(DesignTokens.Spacing.xxxl)
+                    .background(colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(DesignTokens.Radius.sm)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(DesignTokens.Spacing.lg))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(format.label, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colorScheme.onSurface)

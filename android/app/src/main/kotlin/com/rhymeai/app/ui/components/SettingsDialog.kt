@@ -72,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
+import com.rhymeai.app.ui.theme.DesignTokens
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -287,7 +288,7 @@ fun SettingsDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(DesignTokens.Spacing.base),
             contentAlignment = Alignment.Center
         ) {
             val dialogMaxHeight = maxHeight.coerceAtMost(640.dp)
@@ -296,7 +297,7 @@ fun SettingsDialog(
                 if (statusBarResourceId > 0) {
                     with(density) { context.resources.getDimensionPixelSize(statusBarResourceId).toDp() / 2 }
                 } else {
-                    0.dp
+                    DesignTokens.Spacing.zero
                 }
             }
 
@@ -305,10 +306,10 @@ fun SettingsDialog(
                     .fillMaxWidth()
                     .heightIn(max = dialogMaxHeight)
                     .offset(y = -dialogVerticalOffset)
-                    .background(colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-                    .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                    .background(colorScheme.surfaceContainerLow, RoundedCornerShape(DesignTokens.Radius.xxl))
+                    .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.xxl))
                     .animateContentSize(animationSpec = tween(durationMillis = 260))
-                    .padding(20.dp)
+                    .padding(DesignTokens.Spacing.lg)
                     .verticalScroll(rememberScrollState())
             ) {
                 // Header
@@ -319,9 +320,9 @@ fun SettingsDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                     ) {
-                        Icon(Icons.Default.Settings, null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Settings, null, tint = colorScheme.primary, modifier = Modifier.size(DesignTokens.Spacing.lg))
                         Text("Settings", fontWeight = FontWeight.Medium, fontSize = 18.sp, color = colorScheme.onSurface)
                     }
                     IconButton(onClick = onDismiss) {
@@ -329,11 +330,11 @@ fun SettingsDialog(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(DesignTokens.Spacing.base))
 
                 // Provider selector
                 Text("AI Provider", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(DesignTokens.Spacing.sm))
 
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     AIProvider.entries.forEachIndexed { index, provider ->
@@ -362,7 +363,7 @@ fun SettingsDialog(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
                 Crossfade(
                     targetState = selectedProvider == AIProvider.LOCAL,
@@ -377,7 +378,7 @@ fun SettingsDialog(
                         if (isLocalProvider) {
                             // Local model section
                             Text("On-Device Model", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.xs))
                             Text(
                                 "Load a GGUF model to run AI entirely on your device. No data leaves your phone. You can choose your own file or download a recommended Gemma model from Hugging Face.",
                                 fontSize = 12.sp,
@@ -385,20 +386,20 @@ fun SettingsDialog(
                                 lineHeight = 16.sp
                             )
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.md))
 
                             // Model status
                             if (localModelLoaded && localModelPath != null) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(colorScheme.tertiaryContainer, RoundedCornerShape(12.dp))
-                                        .border(1.dp, colorScheme.tertiary, RoundedCornerShape(12.dp))
-                                        .padding(12.dp),
+                                        .background(colorScheme.tertiaryContainer, RoundedCornerShape(DesignTokens.Radius.lg))
+                                        .border(1.dp, colorScheme.tertiary, RoundedCornerShape(DesignTokens.Radius.lg))
+                                        .padding(DesignTokens.Spacing.md),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = colorScheme.onTertiaryContainer, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.CheckCircle, null, tint = colorScheme.onTertiaryContainer, modifier = Modifier.size(DesignTokens.Spacing.lg))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Model loaded", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onTertiaryContainer)
                                         Text(
@@ -411,19 +412,19 @@ fun SettingsDialog(
                                     }
                                 }
 
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(DesignTokens.Spacing.sm))
 
                                 OutlinedButton(
                                     onClick = onUnloadLocalModel,
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(DesignTokens.Radius.lg)
                                 ) {
                                     Text("Unload Model")
                                 }
                             } else {
                                 // Recommended model downloads
                                 Text("Recommended Downloads", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(DesignTokens.Spacing.sm))
 
                                 GEMMA_DOWNLOADS.forEach { model ->
                                     val installedFile = File(context.filesDir, model.fileName)
@@ -447,13 +448,13 @@ fun SettingsDialog(
                                         },
                                         enabled = !localModelLoading && !copyingFile && downloadingModel == null,
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = RoundedCornerShape(DesignTokens.Radius.lg)
                                     ) {
                                         if (isDownloadingThis) {
                                             CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
+                                                modifier = Modifier.size(DesignTokens.Spacing.base),
                                                 color = colorScheme.primary,
-                                                strokeWidth = 2.dp
+                                                strokeWidth = DesignTokens.Spacing.xxs
                                             )
                                             Text(
                                                 "  ${model.label} ${formatDownloadProgress(downloadProgress)}",
@@ -463,13 +464,13 @@ fun SettingsDialog(
                                             Icon(
                                                 if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
                                                 null,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(DesignTokens.Spacing.lg)
                                             )
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(start = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    .padding(start = DesignTokens.Spacing.sm),
+                                                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xxs)
                                             ) {
                                                 Text(model.label, fontWeight = FontWeight.Medium)
                                                 Text(
@@ -480,15 +481,15 @@ fun SettingsDialog(
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
                                 }
 
                                 // Load model button
                                 Button(
                                     onClick = { filePicker.launch(arrayOf("*/*")) },
                                     enabled = !localModelLoading && !copyingFile && downloadingModel == null,
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(DesignTokens.Touch.minTarget),
+                                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = colorScheme.primary,
                                         contentColor = colorScheme.onPrimary
@@ -496,23 +497,23 @@ fun SettingsDialog(
                                 ) {
                                     if (copyingFile) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(DesignTokens.Spacing.base),
                                             color = colorScheme.onPrimary,
-                                            strokeWidth = 2.dp
+                                            strokeWidth = DesignTokens.Spacing.xxs
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(DesignTokens.Spacing.sm))
                                         Text("Copying file...", fontWeight = FontWeight.Medium)
                                     } else if (localModelLoading) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(DesignTokens.Spacing.base),
                                             color = colorScheme.onPrimary,
-                                            strokeWidth = 2.dp
+                                            strokeWidth = DesignTokens.Spacing.xxs
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(DesignTokens.Spacing.sm))
                                         Text("Loading model...", fontWeight = FontWeight.Medium)
                                     } else {
-                                        Icon(Icons.Default.FileOpen, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
+                                        Icon(Icons.Default.FileOpen, null, modifier = Modifier.size(DesignTokens.Spacing.lg))
+                                        Spacer(Modifier.width(DesignTokens.Spacing.sm))
                                         Text("Choose Model File", fontWeight = FontWeight.Medium)
                                     }
                                 }
@@ -520,7 +521,7 @@ fun SettingsDialog(
 
                             val displayError = copyError ?: downloadError ?: localModelError
                             displayError?.let {
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(DesignTokens.Spacing.sm))
                                 Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, lineHeight = 16.sp)
                             }
                         } else {
@@ -531,7 +532,7 @@ fun SettingsDialog(
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.xs))
                             Text(
                                 when (selectedProvider) {
                                     AIProvider.GEMINI -> "Get a key at aistudio.google.com"
@@ -543,7 +544,7 @@ fun SettingsDialog(
                                 color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                             )
 
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.sm))
 
                             OutlinedTextField(
                                 value = currentKeyForProvider,
@@ -558,7 +559,7 @@ fun SettingsDialog(
                                 },
                                 placeholder = { Text("Paste your API key here...", fontSize = 14.sp) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Key, null, tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Key, null, tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(DesignTokens.Spacing.lg))
                                 },
                                 trailingIcon = {
                                     IconButton(onClick = { showKey = !showKey }) {
@@ -566,23 +567,23 @@ fun SettingsDialog(
                                             if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = if (showKey) "Hide" else "Show",
                                             tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(DesignTokens.Spacing.lg)
                                         )
                                     }
                                 },
                                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = textFieldColors,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                 singleLine = true,
                                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp)
                             )
 
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
                             // Model selection
                             Text("Model", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(DesignTokens.Spacing.sm))
 
                             val availableModels = AIModel.modelsForProvider(selectedProvider)
 
@@ -600,7 +601,7 @@ fun SettingsDialog(
                                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = colorScheme.onSurface),
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelExpanded) },
                                     colors = textFieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                     singleLine = true
                                 )
                                 ExposedDropdownMenu(
@@ -629,7 +630,7 @@ fun SettingsDialog(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
                 Button(
                     onClick = {
@@ -642,8 +643,8 @@ fun SettingsDialog(
                         }
                         saved = true
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(DesignTokens.Touch.minTarget),
+                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.primary,
                         contentColor = colorScheme.onPrimary
@@ -656,7 +657,7 @@ fun SettingsDialog(
                 }
 
                 if (saved) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
                     Text(
                         "Settings saved successfully.",
                         fontSize = 12.sp,

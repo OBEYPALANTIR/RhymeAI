@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.rhymeai.app.data.model.RewriteAction
+import com.rhymeai.app.ui.theme.DesignTokens
 
 @Composable
 fun RewriteDialog(
@@ -52,9 +53,9 @@ fun RewriteDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .padding(20.dp)
+                .background(colorScheme.surfaceContainerLow, RoundedCornerShape(DesignTokens.Radius.xxl))
+                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.xxl))
+                .padding(DesignTokens.Spacing.lg)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -63,13 +64,13 @@ fun RewriteDialog(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                 ) {
                     Icon(
                         Icons.Default.AutoAwesome,
                         contentDescription = null,
                         tint = colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(DesignTokens.Spacing.lg)
                     )
                     Text(
                         text = action.label,
@@ -87,7 +88,7 @@ fun RewriteDialog(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.md))
 
             Text(
                 "Original",
@@ -95,12 +96,12 @@ fun RewriteDialog(
                 fontWeight = FontWeight.Medium,
                 color = colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.xs))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colorScheme.surfaceContainer, RoundedCornerShape(8.dp))
-                    .padding(12.dp)
+                    .background(colorScheme.surfaceContainer, RoundedCornerShape(DesignTokens.Radius.sm))
+                    .padding(DesignTokens.Spacing.md)
             ) {
                 Text(
                     original,
@@ -110,7 +111,7 @@ fun RewriteDialog(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.base))
 
             Text(
                 "Rewrite",
@@ -118,26 +119,26 @@ fun RewriteDialog(
                 fontWeight = FontWeight.Medium,
                 color = colorScheme.primary
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.xs))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 80.dp)
-                    .background(colorScheme.primary.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
-                    .border(1.dp, colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                    .padding(12.dp),
+                    .background(colorScheme.primary.copy(alpha = 0.08f), RoundedCornerShape(DesignTokens.Radius.sm))
+                    .border(1.dp, colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(DesignTokens.Radius.sm))
+                    .padding(DesignTokens.Spacing.md),
                 contentAlignment = Alignment.CenterStart
             ) {
                 when {
                     loading -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(DesignTokens.Spacing.base),
                                 color = colorScheme.primary,
-                                strokeWidth = 2.dp
+                                strokeWidth = DesignTokens.Spacing.xxs
                             )
                             Text(
                                 "Thinking...",
@@ -169,18 +170,18 @@ fun RewriteDialog(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
+                        .height(DesignTokens.Touch.minTarget),
+                    shape = RoundedCornerShape(DesignTokens.Radius.lg)
                 ) {
                     Text("Cancel", fontWeight = FontWeight.Medium)
                 }
@@ -189,8 +190,8 @@ fun RewriteDialog(
                     enabled = preview != null && !loading,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
+                        .height(DesignTokens.Touch.minTarget),
+                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.primary,
                         contentColor = colorScheme.onPrimary,
