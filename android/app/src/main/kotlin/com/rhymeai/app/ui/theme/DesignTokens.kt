@@ -2,9 +2,7 @@ package com.rhymeai.app.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.dp
 
 object DesignTokens {
@@ -82,16 +80,10 @@ object DesignTokens {
         val emphasizedEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
         val exitEasing: Easing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 
-        fun <T> standardSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
-            dampingRatio = 0.88f,
-            stiffness = Spring.StiffnessMediumLow,
-            visibilityThreshold = visibilityThreshold
-        )
+        fun <T> standardSpring(visibilityThreshold: T? = null): SpringSpec<T> =
+            RhymeMotion.springDefault(visibilityThreshold)
 
-        fun <T> settleSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessLow,
-            visibilityThreshold = visibilityThreshold
-        )
+        fun <T> settleSpring(visibilityThreshold: T? = null): SpringSpec<T> =
+            RhymeMotion.springSlow(visibilityThreshold)
     }
 }

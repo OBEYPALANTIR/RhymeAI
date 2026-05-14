@@ -11,10 +11,29 @@ val Indigo500 = Color(0xFF6366F1)
 val Indigo600 = Color(0xFF4F46E5)
 val Purple400 = Color(0xFFC084FC)
 
+val LightPrimaryContainer = Indigo400.copy(alpha = 0.2f)
+
 val SyllableEmerald = Color(0xFF6EE7B7)
 val SyllableBlue = Color(0xFF93C5FD)
 val SyllablePurple = Color(0xFFD8B4FE)
 val SyllableRose = Color(0xFFFDA4AF)
+
+val OnBrand = Color.White
+val DarkTertiaryOn = Color(0xFF003824)
+val DarkTertiaryContainer = Color(0xFF005235)
+val DarkTertiaryContainerOn = Color(0xFF90F7C4)
+val DarkSurfaceContainerHigh = Color(0xFF222222)
+val DarkOutlineVariant = Color.White.copy(alpha = 0.1f)
+
+val LightTertiary = Color(0xFF006D43)
+val LightTertiaryContainer = Color(0xFF90F7C4)
+val LightTertiaryContainerOn = Color(0xFF002111)
+val LightBackground = Color(0xFFFBFBFE)
+val LightSurfaceVariant = Color(0xFFF0F0F5)
+val LightOnBackground = Color(0xFF1B1B1F)
+val LightOnSurfaceVariant = Color(0xFF46464F)
+val LightOutline = Color(0xFF767680)
+val LightOutlineVariant = Color(0xFFC6C5D0)
 
 val RhymePalette = listOf(
     Color(0xFFFCA5A5), // rose

@@ -12,14 +12,14 @@ import com.rhymeai.app.ui.components.SettingsDialog
 import com.rhymeai.app.ui.components.TemplatesDialog
 import com.rhymeai.app.ui.navigation.RhymeNavGraph
 import com.rhymeai.app.ui.navigation.Routes
-import com.rhymeai.app.ui.theme.RhymeAITheme
+import com.rhymeai.app.ui.theme.RhymeAiTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            RhymeAITheme {
+            RhymeAiTheme {
                 val viewModel: MainViewModel = viewModel()
                 val navController = rememberNavController()
 
