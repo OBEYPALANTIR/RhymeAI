@@ -183,11 +183,11 @@ fun ProjectsDrawer(
             AnimatedVisibility(
                 visible = drawerVisible,
                 enter = slideInHorizontally(
-                    animationSpec = tween(DrawerAnimationMillis),
+                    animationSpec = DesignTokens.Motion.standardSpring(),
                     initialOffsetX = { -it }
                 ) + fadeIn(animationSpec = tween(DrawerAnimationMillis)),
                 exit = slideOutHorizontally(
-                    animationSpec = tween(DrawerAnimationMillis),
+                    animationSpec = DesignTokens.Motion.standardSpring(),
                     targetOffsetX = { -it }
                 ) + fadeOut(animationSpec = tween(DrawerAnimationMillis))
             ) {

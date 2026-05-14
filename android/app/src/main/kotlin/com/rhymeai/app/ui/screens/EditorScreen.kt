@@ -146,10 +146,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
         val animation = Animatable(startOffset)
         animation.animateTo(
             targetValue = 0f,
-            animationSpec = tween(
-                durationMillis = DesignTokens.Motion.sheetPresentMillis,
-                easing = DesignTokens.Motion.emphasizedEasing
-            )
+            animationSpec = DesignTokens.Motion.standardSpring()
         ) {
             assistantSheetDragOffsetPx = value
         }
@@ -171,10 +168,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             } else {
                 animation.animateTo(
                     targetValue = targetOffset,
-                    animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.dismissMillis,
-                        easing = DesignTokens.Motion.exitEasing
-                    )
+                    animationSpec = DesignTokens.Motion.standardSpring()
                 ) {
                     assistantSheetDragOffsetPx = value
                 }
@@ -195,10 +189,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val animation = Animatable(assistantSheetDragOffsetPx)
             animation.animateTo(
                 targetValue = fullSheetHeightPx,
-                animationSpec = tween(
-                    durationMillis = DesignTokens.Motion.dismissMillis,
-                    easing = DesignTokens.Motion.exitEasing
-                )
+                animationSpec = DesignTokens.Motion.standardSpring()
             ) {
                 assistantSheetDragOffsetPx = value
             }
@@ -595,10 +586,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     easing = DesignTokens.Motion.emphasizedEasing
                 )
             ) + slideInVertically(
-                animationSpec = tween(
-                    durationMillis = DesignTokens.Motion.assistantPresentMillis,
-                    easing = DesignTokens.Motion.emphasizedEasing
-                ),
+                animationSpec = DesignTokens.Motion.standardSpring(),
                 initialOffsetY = { it }
             ),
             exit = fadeOut(
@@ -607,10 +595,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     easing = DesignTokens.Motion.exitEasing
                 )
             ) + slideOutVertically(
-                animationSpec = tween(
-                    durationMillis = DesignTokens.Motion.dismissMillis,
-                    easing = DesignTokens.Motion.exitEasing
-                ),
+                animationSpec = DesignTokens.Motion.standardSpring(),
                 targetOffsetY = { it }
             ),
             modifier = Modifier
@@ -645,10 +630,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     easing = DesignTokens.Motion.emphasizedEasing
                 )
             ) + slideInVertically(
-                animationSpec = tween(
-                    durationMillis = DesignTokens.Motion.standardMillis,
-                    easing = DesignTokens.Motion.emphasizedEasing
-                ),
+                animationSpec = DesignTokens.Motion.standardSpring(),
                 initialOffsetY = { it }
             ),
             exit = fadeOut(
@@ -657,10 +639,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     easing = DesignTokens.Motion.exitEasing
                 )
             ) + slideOutVertically(
-                animationSpec = tween(
-                    durationMillis = DesignTokens.Motion.dismissMillis,
-                    easing = DesignTokens.Motion.exitEasing
-                ),
+                animationSpec = DesignTokens.Motion.standardSpring(),
                 targetOffsetY = { it }
             ),
             modifier = Modifier

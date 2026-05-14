@@ -308,7 +308,7 @@ fun SettingsDialog(
                     .offset(y = -dialogVerticalOffset)
                     .background(colorScheme.surfaceContainerLow, RoundedCornerShape(DesignTokens.Radius.xxl))
                     .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.xxl))
-                    .animateContentSize(animationSpec = tween(durationMillis = 260))
+                    .animateContentSize(animationSpec = DesignTokens.Motion.standardSpring())
                     .padding(DesignTokens.Spacing.lg)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -373,7 +373,7 @@ fun SettingsDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateContentSize(animationSpec = tween(durationMillis = 260))
+                            .animateContentSize(animationSpec = DesignTokens.Motion.standardSpring())
                     ) {
                         if (isLocalProvider) {
                             // Local model section
