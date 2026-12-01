@@ -37,8 +37,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -114,8 +114,9 @@ private fun RecordingBarPill(
         Row(
             modifier = Modifier
                 .weight(1f, fill = false)
-                .clearAndSetSemantics {
-                    contentDescription = recordingLabel
+                // The visible label is the node's text; the polite live region
+                // announces it, and the ticking time is left out below.
+                .semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
                 },
             horizontalArrangement = Arrangement.Absolute.spacedBy(DesignTokens.Spacing.sm),
@@ -134,7 +135,8 @@ private fun RecordingBarPill(
             Text(
                 text = VoiceMemoService.formatDuration(elapsedMs()),
                 style = MaterialTheme.typography.labelLarge.merge(TabularDigits),
-                color = colorScheme.onSurfaceVariant
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.clearAndSetSemantics { }
             )
         }
     }

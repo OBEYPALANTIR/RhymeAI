@@ -703,11 +703,16 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 else -> 0
             }.toDp()
         }
+        // Over the assistant sheet the pill sits above its pinned primary button (a 48dp
+        // button with 8dp above and below), so Suggest Next Line and Stop stay tappable.
+        val assistantSheetUp = showBottomSheet || pendingAssistantSheet
         val pillBottomExtra by animateDpAsState(
-            targetValue = if (memoService.isRecording && rewriteSurfaceUp) {
-                DesignTokens.Spacing.lg + rewriteSurfaceHeight + DesignTokens.Spacing.md
-            } else {
-                DesignTokens.Rhythm.section
+            targetValue = when {
+                memoService.isRecording && rewriteSurfaceUp ->
+                    DesignTokens.Spacing.lg + rewriteSurfaceHeight + DesignTokens.Spacing.md
+                memoService.isRecording && assistantSheetUp ->
+                    DesignTokens.Touch.minTarget + DesignTokens.Rhythm.tight * 2 + DesignTokens.Rhythm.related
+                else -> DesignTokens.Rhythm.section
             },
             animationSpec = if (animationsEnabled) DesignTokens.Motion.standardSpring(Dp.VisibilityThreshold) else snap(),
             label = "recordingPillLift"
