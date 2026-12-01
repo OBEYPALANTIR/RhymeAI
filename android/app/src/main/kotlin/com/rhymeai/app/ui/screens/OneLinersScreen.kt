@@ -156,6 +156,8 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val lines = viewModel.oneLiners
     val filtered = remember(lines, query) { OneLinersStore.filter(lines, query) }
     val titles = remember(viewModel.projects) { viewModel.projects.associate { it.id to it.title.ifEmpty { "Untitled Song" } } }
+    // A song memo keeps recording when the writer leaves the editor; its pill and Stop show here too.
+    val memoSongTitle = viewModel.voiceMemoSongTitle
 
     fun showMessage(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
@@ -255,7 +257,8 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     // Room under the last row for the floating Record and Type actions.
                     contentPadding = PaddingValues(
                         top = DesignTokens.Rhythm.related,
-                        bottom = DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2
+                        bottom = DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
+                            (if (memoSongTitle != null) DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related else 0.dp)
                     ),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
                 ) {
@@ -294,6 +297,16 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 SnackbarHost(snackbarHostState, Modifier.padding(horizontal = DesignTokens.Spacing.lg))
+                if (memoSongTitle != null) {
+                    com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
+                        songTitle = memoSongTitle,
+                        elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
+                        onStop = viewModel::stopVoiceMemo,
+                        modifier = Modifier
+                            .padding(horizontal = DesignTokens.Rhythm.standard)
+                            .padding(bottom = DesignTokens.Rhythm.related)
+                    )
+                }
                 // The editor's UnBlock + mic geometry: trailing edge (leading for the left hand).
                 val hand = viewModel.dominantHand
                 CaptureButtons(
@@ -316,6 +329,8 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             // Busy when any other recorder holds the microphone (a song memo, starting or recording).
             microphoneBusy = viewModel.voiceMemoService.isRecording ||
                 MicrophoneOwner.current.let { it != null && it !== session.recorder },
+            // The memo holding the microphone can be stopped from the sheet; Record then comes back.
+            onStopMemo = if (viewModel.voiceMemoService.isRecording) viewModel::stopVoiceMemo else null,
             pendingRoot = viewModel.oneLinersStore.pendingRoot,
             onSave = viewModel::saveOneLinerCapture,
             onDismiss = captures::dismiss
@@ -526,6 +541,7 @@ private fun CaptureButtons(hand: DominantHand, recording: Boolean, onType: () ->
 private fun OneLinerCaptureSheet(
     session: OneLinerCaptureSession,
     microphoneBusy: Boolean,
+    onStopMemo: (() -> Unit)?,
     pendingRoot: File,
     onSave: () -> Unit,
     onDismiss: () -> Unit
@@ -593,6 +609,10 @@ private fun OneLinerCaptureSheet(
                 }
             }
         }
+    }
+    // Once the memo stops, its "stop it to record here" notice has done its job.
+    LaunchedEffect(microphoneBusy) {
+        if (!microphoneBusy && recorder.notice == OneLinerRecorder.MEMO_RECORDING_NOTICE) recorder.notice = null
     }
     // Leaving the app ends the take where it is, so the microphone never runs on in the background.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -697,6 +717,10 @@ private fun OneLinerCaptureSheet(
                             }
                         } else if (recorder.takeFile == null && canRecord) {
                             RoundButton("Record", onClick = ::requestTake) { Icon(Icons.Default.Mic, contentDescription = null) }
+                        } else if (!isEdit && recorder.takeFile == null && onStopMemo != null) {
+                            RoundButton("Stop voice memo", border = accent, onClick = onStopMemo) {
+                                Box(Modifier.size(18.dp).background(accent, RoundedCornerShape(4.dp)))
+                            }
                         }
                         Spacer(Modifier.weight(1f))
                         Surface(
