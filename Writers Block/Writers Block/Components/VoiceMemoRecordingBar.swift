@@ -9,6 +9,8 @@ import SwiftUI
 struct VoiceMemoRecordingBar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The song whose mic pill is on screen with this bar, if any.
     var songShowingMic: String?
@@ -35,23 +37,62 @@ struct VoiceMemoRecordingBar: View {
             recordingProjectId: service.recordingProjectId,
             songShowingMic: songShowingMic
         )
-        Group {
+        // An empty stack has no size, so with nothing to show the screen keeps
+        // its full height. The inset's height itself animates in
+        // `VoiceMemoRecordingBarInset`; this animates the row's own entrance.
+        VStack(spacing: 0) {
             if showsRecording, let projectId = service.recordingProjectId {
                 recordingRow(service: service, projectId: projectId)
+                    .padding(.horizontal, RhymeAITokens.Spacing.md)
+                    .padding(.vertical, RhymeAITokens.Spacing.xs)
+                    .transition(rowTransition)
             } else if !service.isRecording, let notice = service.notice {
                 noticeRow(notice, service: service)
+                    .padding(.horizontal, RhymeAITokens.Spacing.md)
+                    .padding(.vertical, RhymeAITokens.Spacing.xs)
+                    .transition(rowTransition)
             }
         }
-        // A Group gives its modifiers to its children: with nothing to show the bar
-        // has no size and the screen keeps its full height.
-        .padding(.horizontal, RhymeAITokens.Spacing.md)
-        .padding(.vertical, RhymeAITokens.Spacing.xs)
         .rhymeAnimation(RhymeAITokens.Motion.state, value: showsRecording)
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: service.notice)
     }
 
+    private var rowTransition: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
+    }
+
+    @ViewBuilder
     private func recordingRow(service: VoiceMemoService, projectId: String) -> some View {
-        let palette = appearance.palette
         let songTitle = viewModel.recordingSongTitle(for: projectId)
+        Group {
+            // At accessibility sizes the status, song and clock keep the full
+            // width and the buttons drop to a row of their own, so the song
+            // title is not squeezed to a few letters.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
+                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2)
+                    HStack(spacing: RhymeAITokens.Spacing.sm) {
+                        Spacer(minLength: 0)
+                        recordingButtons(service: service, songTitle: songTitle)
+                    }
+                }
+                .padding(.vertical, RhymeAITokens.Spacing.xs)
+            } else {
+                HStack(spacing: RhymeAITokens.Spacing.sm) {
+                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 1)
+                    recordingButtons(service: service, songTitle: songTitle)
+                }
+            }
+        }
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("memoRecordingBar")
+    }
+
+    /// The recording glyph, status, song and clock, on one line group.
+    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int) -> some View {
+        let palette = appearance.palette
         return HStack(spacing: RhymeAITokens.Spacing.sm) {
             Image(systemName: service.isInterrupted ? "pause.circle.fill" : "record.circle")
                 .font(.body.weight(.semibold))
@@ -64,7 +105,8 @@ struct VoiceMemoRecordingBar: View {
                 Text(songTitle)
                     .font(.caption)
                     .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
+                    .lineLimit(titleLineLimit)
+                    .fixedSize(horizontal: false, vertical: titleLineLimit > 1)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: RhymeAITokens.Spacing.xs)
@@ -72,34 +114,34 @@ struct VoiceMemoRecordingBar: View {
                 .font(.system(.caption, design: .monospaced).weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(palette.secondaryInk)
-            if service.isInterrupted {
-                Button {
-                    Task { await service.resumeRecording() }
-                } label: {
-                    Text("Resume")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
-                }
-                .buttonStyle(.rhymePress)
-                .accessibilityIdentifier("memoRecordingBarResume")
-            }
+        }
+    }
+
+    @ViewBuilder
+    private func recordingButtons(service: VoiceMemoService, songTitle: String) -> some View {
+        if service.isInterrupted {
             Button {
-                service.stopRecording()
+                Task { await service.resumeRecording() }
             } label: {
-                Label("Stop", systemImage: "stop.fill")
+                Text("Resume")
                     .font(.subheadline.weight(.semibold))
                     .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
             }
             .buttonStyle(.rhymePress)
-            .accessibilityLabel("Stop recording")
-            .accessibilityHint("Saves the take to \(songTitle)")
-            .accessibilityIdentifier("memoRecordingBarStop")
+            .accessibilityIdentifier("memoRecordingBarResume")
         }
-        .padding(.horizontal, RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("memoRecordingBar")
-        .transition(.opacity)
+        Button {
+            service.stopRecording()
+        } label: {
+            Label("Stop", systemImage: "stop.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.palette.recording)
+                .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+        }
+        .buttonStyle(.rhymePress)
+        .accessibilityLabel("Stop recording")
+        .accessibilityHint("Saves the take to \(songTitle)")
+        .accessibilityIdentifier("memoRecordingBarStop")
     }
 
     private func noticeRow(_ notice: String, service: VoiceMemoService) -> some View {
@@ -123,7 +165,6 @@ struct VoiceMemoRecordingBar: View {
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memoRecordingNotice")
-        .transition(.opacity)
     }
 }
 
@@ -132,8 +173,30 @@ extension View {
     /// one ended with a notice). `songShowingMic` is the open song whose mic pill
     /// is on this screen, if any.
     func voiceMemoRecordingBar(songShowingMic: String? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) {
+        modifier(VoiceMemoRecordingBarInset(songShowingMic: songShowingMic))
+    }
+}
+
+/// Keeps the bar in the top safe-area inset, and eases the inset's height on the
+/// state tier so the screen below slides rather than jumps when the bar comes
+/// and goes. Reduce Motion snaps it.
+private struct VoiceMemoRecordingBarInset: ViewModifier {
+    let songShowingMic: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var barHeight: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
             VoiceMemoRecordingBar(songShowingMic: songShowingMic)
+                // Measured at its own height, whatever the frame below offers.
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                    withRhymeAnimation(RhymeAITokens.Motion.state, reduceMotion: reduceMotion) {
+                        barHeight = height
+                    }
+                }
+                .frame(height: barHeight, alignment: .top)
+                .clipped()
         }
     }
 }
