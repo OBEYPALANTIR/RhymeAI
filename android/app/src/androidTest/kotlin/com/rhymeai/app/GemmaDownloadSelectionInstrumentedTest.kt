@@ -233,6 +233,43 @@ class GemmaDownloadSelectionInstrumentedTest {
         }
     }
 
+    @Test
+    fun aProviderAppliedDuringAnImportKeepsItsSelection() {
+        val copyMayStart = java.util.concurrent.CountDownLatch(1)
+        val source = object : LocalModelImportSource {
+            override fun open(): InputStream {
+                copyMayStart.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return ByteArrayInputStream(file.readBytes())
+            }
+            override fun displayName(): String = "Imported Later.gguf"
+            override fun declaredBytes(): Long = -1L
+        }
+        var imported: File? = null
+        try {
+            var started = false
+            onMain { started = viewModel.importLocalModel(source) }
+            assertTrue(started)
+            // Settings reopened and a cloud provider applied while the copy runs.
+            onMain {
+                viewModel.saveProvider(AIProvider.GEMINI)
+                viewModel.saveModel(AIModel.entries.first { it.provider == AIProvider.GEMINI })
+            }
+            copyMayStart.countDown()
+            waitUntil("the import should finish") { !viewModel.localModelInstalling }
+
+            assertNull(viewModel.localModelImportError)
+            val saved = viewModel.savedLocalModels.firstOrNull { it.displayName == "Imported Later" }
+            imported = saved?.let { File(app.filesDir, it.fileName) }
+            assertTrue("the import should still be saved", saved != null)
+            assertEquals(AIProvider.GEMINI, viewModel.selectedProvider)
+            assertNotEquals(saved?.id, viewModel.selectedLocalModelId)
+            assertEquals(0, viewModel.localModelInstallCompletions)
+        } finally {
+            copyMayStart.countDown()
+            imported?.delete()
+        }
+    }
+
     private fun onMain(block: () -> Unit) {
         instrumentation.runOnMainSync(block)
         instrumentation.waitForIdleSync()

@@ -3679,13 +3679,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         ) {
             // An import is an explicit choice: a download finishing during the copy must not take over.
-            modelChoiceRevision++
+            val choiceRevisionAtStart = ++modelChoiceRevision
             val imported = withContext(Dispatchers.IO) {
                 com.rhymeai.app.ui.components.importLocalModelFile(source, filesDir)
             }
-            // Saves provider LOCAL and model LOCAL_MODEL along with the selection.
-            registerAndSelectLocalModel(imported.file.absolutePath, imported.displayName, isCustom = true)
-            true
+            // Settings stays usable while the copy runs: a provider or model the user applied
+            // since then wins, and the import is only added to the saved list.
+            val select = choiceRevisionAtStart == modelChoiceRevision
+            // With [select] this saves provider LOCAL and model LOCAL_MODEL along with the selection.
+            registerAndSelectLocalModel(imported.file.absolutePath, imported.displayName, isCustom = true, select = select)
+            select
         }
     }
 
