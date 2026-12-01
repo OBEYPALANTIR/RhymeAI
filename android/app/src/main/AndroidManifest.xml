@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A song memo keeps recording in the background through a microphone foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Shows that service's notification on Android 13+; recording works without it. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Lets SpeechRecognizer.isRecognitionAvailable() see installed recognizers (Android 11+ package visibility). -->
     <queries>
@@ -65,6 +70,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/one_liners_widget_info" />
         </receiver>
+
+        <!-- Holds the microphone while a song memo records in the background (VoiceMemoRecordingService). -->
+        <service
+            android:name=".service.VoiceMemoRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".service.OneLinerTileService"

@@ -22,8 +22,14 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let reply = Self.terminateReply(viewModel: viewModel, ask: Self.askAfterFailedSave)
-        if reply == .terminateNow { Self.isTerminating = true }
-        return reply
+        guard reply == .terminateNow else { return reply }
+        Self.isTerminating = true
+        // A voice memo recording (or just stopped) is finished and saved to its song
+        // before the app goes; Quit waits for that, a few seconds at most.
+        let waiting = viewModel?.voiceMemoService.finishRecordingBeforeQuit {
+            sender.reply(toApplicationShouldTerminate: true)
+        } ?? false
+        return waiting ? .terminateLater : .terminateNow
     }
 
     /// Runs the open song's waiting autosave now; while that fails, or the last save

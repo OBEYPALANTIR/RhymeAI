@@ -244,9 +244,6 @@ struct FloatingMicButton: View {
     // MARK: - Time formatter
 
     private var formattedElapsed: String {
-        let total = Int(service.recordingElapsed)
-        let m = total / 60
-        let s = total % 60
-        return String(format: "%d:%02d", m, s)
+        VoiceMemoRecordingBar.elapsedText(service.recordingElapsed)
     }
 }

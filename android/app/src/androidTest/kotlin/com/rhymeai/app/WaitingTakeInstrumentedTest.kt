@@ -74,7 +74,7 @@ class WaitingTakeInstrumentedTest {
         assertEquals(VoiceMemoService.Inspection.INVALID, service.inspectFinalized(TestRecordings.zeroedMediaData(full, File(owned, "zeroed.m4a"))))
     }
 
-    @Test fun aFinishedTakeWhoseSaveFailedWaitsAcrossARestartAndALaterTakeUntilRetrySavesIt() = runBlocking {
+    @Test fun aFinishedTakeWhoseSaveFailedWaitsAcrossARestartAndALaterTakeUntilRetrySavesIt() = runBlocking<Unit> {
         val first = take("0f8e2d4c-6b1a-4e9d-8c7b-5a3f2e1d0c9b")
         catalog.failWrites = true
         assertTrue(runCatching { service.finishTake(first, null) }.exceptionOrNull() is VoiceMemoService.RecordingNotSavedException)
@@ -126,7 +126,7 @@ class WaitingTakeInstrumentedTest {
         assertEquals("0f8e2d4c-6b1a-4e9d-8c7b-5a3f2e1d0c9b", catalog.records.single().id)
     }
 
-    @Test fun aTakeWhoseFinishWasNeverRecordedIsSavedOnlyIfFinalizedAndACutOneIsListedUntilSetAside() = runBlocking {
+    @Test fun aTakeWhoseFinishWasNeverRecordedIsSavedOnlyIfFinalizedAndACutOneIsListedUntilSetAside() = runBlocking<Unit> {
         // As after a crash: start markers only; one take finalized, one cut short.
         val complete = take("0f8e2d4c-6b1a-4e9d-8c7b-5a3f2e1d0c9b")
         val cut = TestRecordings.cutInsideMediaData(complete, File(staging, "7d6c5b4a-3e2f-4a1b-9c8d-e7f6a5b4c3d2.m4a"))
@@ -155,7 +155,7 @@ class WaitingTakeInstrumentedTest {
         after.release()
     }
 
-    @Test fun aFinalizedTakeThatCannotBeReadNowStaysWaitingNotFailed() = runBlocking {
+    @Test fun aFinalizedTakeThatCannotBeReadNowStaysWaitingNotFailed() = runBlocking<Unit> {
         val complete = take("0f8e2d4c-6b1a-4e9d-8c7b-5a3f2e1d0c9b")
         val after = restarted()
         complete.setReadable(false)
@@ -333,5 +333,24 @@ class WaitingTakeInstrumentedTest {
             service.cancelCalledForTest = null
             service.insideCancelForTest = null
         }
+    }
+
+    @Test fun teardownWhileRecordingFinishesAndSavesTheTakeInsteadOfDeletingIt() = runBlocking<Unit> {
+        // The app going away mid-take (ViewModel.onCleared) keeps the take, saved to its song.
+        val take = service.startRecording("song")
+        assertEquals("song", service.recordingProjectId)
+        kotlinx.coroutines.delay(1_500)
+        val saving = service.release()
+        // The recorder is stopped and the microphone free before release returns.
+        assertFalse(service.isRecording)
+        assertNull(service.recordingProjectId)
+        assertNull(com.rhymeai.app.service.MicrophoneOwner.current)
+        requireNotNull(saving) { "A take was recording, so teardown must save it" }.join()
+        val saved = RecordingFiles.memoDirectory(owned, "song").listFiles().orEmpty().toList()
+        assertEquals(listOf(take.name), saved.map { it.name })
+        assertEquals(VoiceMemoService.Inspection.FINALIZED, service.inspectFinalized(saved.single()))
+        assertEquals(1, catalog.records.size)
+        assertFalse(take.exists())
+        assertFalse(File(take.parentFile, take.name + ".take").exists())
     }
 }

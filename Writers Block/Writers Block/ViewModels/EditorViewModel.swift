@@ -2568,6 +2568,19 @@ final class EditorViewModel: ObservableObject {
         return project.id
     }
 
+    /// The name of the song a voice memo is saved to, for the recording indicator:
+    /// the open song's title as typed, or the stored title of another song.
+    func recordingSongTitle(for projectId: String) -> String {
+        let stored: String?
+        if projectId == currentProjectId {
+            stored = title
+        } else {
+            stored = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first?.title
+        }
+        let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Untitled Song" : trimmed
+    }
+
     func triggerAutoSave() {
         autoSaveTask?.cancel()
         if activeCloudEditorOperation != nil {
@@ -2633,6 +2646,13 @@ final class EditorViewModel: ObservableObject {
     /// A backup or restore holds the library; saves wait for it to finish and the
     /// open song's edits go to its recovery copy meanwhile.
     var cloudOperationHoldsEditor: Bool { activeCloudEditorOperation != nil }
+
+    /// Leaving the foreground (app switcher, Lock, Home): the waiting autosave runs now
+    /// instead of after its one-second wait, which a suspended or killed app never reaches.
+    /// Runs whether or not Drive backup is set up. A failed save keeps its usual message.
+    func saveBeforeLeavingForeground() {
+        _ = savePendingEdit()
+    }
 
     /// Closing the Mac window and quitting: the waiting autosave fires now. With none
     /// waiting nothing is written, and a failed last save is reported, not retried.

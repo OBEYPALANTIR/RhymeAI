@@ -100,6 +100,17 @@ class VoiceMemoService(private val context: Context) {
     var recordingElapsedMs by mutableLongStateOf(0L)
         private set
 
+    /**
+     * The song the take being recorded belongs to; null when nothing records. The take is
+     * written in that song's staging folder, so it is saved to this song whatever the editor
+     * shows when it stops.
+     */
+    var recordingProjectId by mutableStateOf<String?>(null)
+        private set
+
+    /** Wall-clock time the take being recorded started (the notification's chronometer). */
+    val recordingStartedAtMs: Long get() = recordingStartMs
+
     // --- Playback state ---
 
     /** File currently playing (null when idle). */
@@ -120,7 +131,7 @@ class VoiceMemoService(private val context: Context) {
 
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
-    private var recordingStartMs = 0L
+    @Volatile private var recordingStartMs = 0L
 
     private var player: MediaPlayer? = null
     /** Ticks [playbackPositionMs] once the player has started; null before that. */
@@ -155,12 +166,14 @@ class VoiceMemoService(private val context: Context) {
     }
 
     /** Shows the recording UI without a recorder; [take] stands in for a finished staged take. */
-    internal fun seedRecordingForTesting(take: File? = null) {
+    internal fun seedRecordingForTesting(take: File? = null, projectId: String? = take?.parentFile?.name) {
         check(BuildConfig.DEBUG || BuildConfig.BENCHMARK) {
             "Recording test seeding requires a debug or benchmark build"
         }
         recordingFile = take
         recordingElapsedMs = 3_000L
+        recordingStartMs = System.currentTimeMillis() - 3_000L
+        recordingProjectId = projectId
         isRecording = true
     }
 
@@ -275,6 +288,7 @@ class VoiceMemoService(private val context: Context) {
         recorder = rec
         recordingFile = file
         recordingStartMs = System.currentTimeMillis()
+        recordingProjectId = projectId
         isRecording = true
         recordingElapsedMs = 0L
 
@@ -308,34 +322,45 @@ class VoiceMemoService(private val context: Context) {
      * written (the take waits in staging for [retryWaitingTakes]).
      */
     suspend fun stopRecording(): VoiceMemo? = withContext(Dispatchers.IO) {
+        val stopped = synchronized(recorderLock) { stopRecorderLocked() } ?: return@withContext null
+        finishTake(stopped.file, stopped.stopError)
+    }
+
+    /** A take whose recorder has stopped: its file and why the recorder could not finish it, if it could not. */
+    private class StoppedTake(val file: File?, val stopError: Exception?)
+
+    /**
+     * Stops the recorder and clears the recording state, holding [recorderLock]. The recorder's
+     * stop() is what finishes the file; the caller then saves it with [finishTake]. Null when
+     * nothing was recording.
+     */
+    private fun stopRecorderLocked(): StoppedTake? {
+        if (!isRecording) return null
+
+        tickJob?.cancel()
+        tickJob = null
+
+        val rec = recorder
+        val file = recordingFile
+        recorder = null
+        recordingFile = null
+        isRecording = false
+        recordingElapsedMs = 0L
+        recordingProjectId = null
+
         var stopError: Exception? = null
-        val file = synchronized(recorderLock) {
-            if (!isRecording) return@withContext null
-
-            tickJob?.cancel()
-            tickJob = null
-
-            val rec = recorder
-            val file = recordingFile
-            recorder = null
-            recordingFile = null
-            isRecording = false
-            recordingElapsedMs = 0L
-
-            if (rec != null) {
-                try {
-                    rec.stop()
-                } catch (e: Exception) {
-                    // stop() can throw if recording was too short; still must release.
-                    stopError = e
-                } finally {
-                    rec.release()
-                }
+        if (rec != null) {
+            try {
+                rec.stop()
+            } catch (e: Exception) {
+                // stop() can throw if recording was too short; still must release.
+                stopError = e
+            } finally {
+                rec.release()
             }
-            MicrophoneOwner.release(this@VoiceMemoService)
-            file
         }
-        finishTake(file, stopError)
+        MicrophoneOwner.release(this)
+        return StoppedTake(file, stopError)
     }
 
     /** Publishes a stopped take only when the recorder finished it (A22). */
@@ -346,7 +371,7 @@ class VoiceMemoService(private val context: Context) {
             if (stopError != null) throw RecordingNotFinishedException(stopError)
             return null
         }
-        val projectId = file.parentFile?.name ?: return null
+        val projectId = projectIdOfTake(file) ?: return null
         val marker = readMarker(file)
         // Bytes without a finished container are not a recording; keep them out of the library.
         if (stopError != null) {
@@ -657,6 +682,7 @@ class VoiceMemoService(private val context: Context) {
         recordingFile = null
         isRecording = false
         recordingElapsedMs = 0L
+        recordingProjectId = null
 
         if (rec != null) {
             runCatching { rec.stop() }
@@ -1144,12 +1170,21 @@ class VoiceMemoService(private val context: Context) {
     /**
      * Release all resources. Call from the component that owns this service when
      * it is permanently torn down (e.g. ViewModel.onCleared).
+     *
+     * A take being recorded is stopped and saved, never discarded: the recorder finishes the
+     * file here, before this returns, and the save runs on after the owner is gone. A save
+     * that fails leaves the take waiting in staging for Retry, as a failed Stop does. Returns
+     * that save, or null when nothing was recording.
      */
-    fun release() {
-        cancelRecording()
+    fun release(): Job? {
+        val stopped = synchronized(recorderLock) { stopRecorderLocked() }
         stopPlayback()
         // Whatever state a failed start left, this service never keeps the microphone past its life.
         MicrophoneOwner.release(this)
+        // This service's own scope is never cancelled, so the save outlives the owner's scope.
+        return stopped?.let { take ->
+            scope.launch(Dispatchers.IO) { runCatching { finishTake(take.file, take.stopError) } }
+        }
     }
 
     // ---------------------------------------------------------------------------
@@ -1240,6 +1275,12 @@ class VoiceMemoService(private val context: Context) {
             val originalName = name.substring(separatorIndex + TRASH_NAME_SEPARATOR.length)
             return if (originalName.isEmpty()) null else deletedAt to originalName
         }
+
+        /**
+         * The song a take is saved to: the staging folder it was started in, never the song
+         * the editor shows when it stops.
+         */
+        internal fun projectIdOfTake(take: File): String? = take.parentFile?.name
 
         fun formatMemoLabel(timestampMs: Long): String =
             LABEL_FORMAT.format(Date(timestampMs))

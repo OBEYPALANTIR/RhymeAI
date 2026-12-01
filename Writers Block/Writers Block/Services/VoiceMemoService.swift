@@ -2,6 +2,11 @@ import AVFoundation
 import Foundation
 import Observation
 import os
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// Hands a non-Sendable value to or from a detached task that is its only user meanwhile.
 nonisolated struct UncheckedSendable<Value>: @unchecked Sendable {
@@ -94,7 +99,18 @@ final class VoiceMemoService {
 
     private(set) var isRecording: Bool = false
     private(set) var isPlaying: Bool = false
+    /// Audio captured by the take recording now; it stands still while an
+    /// interruption holds the take.
     private(set) var recordingElapsed: TimeInterval = 0
+    /// The take recording now: its song, and its clock across interruptions.
+    private(set) var currentTake: VoiceMemoTake?
+    /// The song the recording is saved to, whichever song is open.
+    var recordingProjectId: String? { currentTake?.projectId }
+    /// A call, Siri or another app holds the microphone; the take waits to resume.
+    var isInterrupted: Bool { isRecording && currentTake?.isInterrupted == true }
+    /// Why a recording ended without the writer stopping it. Writable so the
+    /// indicator's OK can clear it.
+    var notice: String?
     // Normalised amplitude 0..1 for the spectralizer. Updated at ~10 Hz while
     // recording; resets to 0 when recording stops so bars collapse cleanly.
     private(set) var averagePowerNormalized: Float = 0
@@ -176,7 +192,6 @@ final class VoiceMemoService {
     @ObservationIgnored private var elapsedTimer: Timer?
     // Separate metering timer so elapsed-clock updates do not drive dB reads.
     @ObservationIgnored private var meteringTimer: Timer?
-    @ObservationIgnored private var recordingStartTime: Date?
     /// The memo playing or paused; observed so its row shows the position.
     private var activePlayURL: URL?
     @ObservationIgnored private var delegateForwarder: VoiceMemoDelegate?
@@ -196,13 +211,22 @@ final class VoiceMemoService {
     /// Records each memo change in the library before the file moves; without
     /// one (tests of the service alone) changes are file moves only.
     @ObservationIgnored weak var publisher: (any RecordingPublishing)?
-    @ObservationIgnored private var recordingProjectId: String?
     /// A stopped recorder whose completion has not arrived yet; it keeps its
     /// delegate alive so the outcome is not lost.
     @ObservationIgnored private var finishing: (recorder: AVAudioRecorder, projectId: String, delegate: VoiceMemoDelegate?)?
 
+    /// Run, in order, when a take stopped for quit has been saved (or given up on).
+    @ObservationIgnored private var finishWaiters: [() -> Void] = []
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let makeRecorder: @Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?
+    @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
+
     @ObservationIgnored let stagingRoot: URL
 
+    nonisolated static let interruptionNotice = "Recording stopped by an interruption. The take so far is kept."
+
+    /// `makeRecorder` opens a recorder already recording into the URL (nil when it
+    /// cannot); tests pass one that needs no microphone.
     init(
         sessionTransitions: VoiceMemoAudioSessionTransitions = .shared,
         stagingRoot: URL = RecordingFiles.recorderStagingRoot(),
@@ -210,14 +234,19 @@ final class VoiceMemoService {
         deliverPlaybackUpdate: @escaping VoiceMemoPlaybackDelivery = { update in
             Task { @MainActor in update() }
         },
-        requestRecordingPermission: (@MainActor () async -> Bool)? = nil
+        requestRecordingPermission: (@MainActor () async -> Bool)? = nil,
+        makeRecorder: (@Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?)? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.sessionTransitions = sessionTransitions
         self.stagingRoot = stagingRoot
         self.makePlaybackPlayer = makePlaybackPlayer
         self.deliverPlaybackUpdate = deliverPlaybackUpdate
         self.requestRecordingPermission = requestRecordingPermission
+        self.makeRecorder = makeRecorder ?? { url, delegate in Self.startRecorder(url: url, delegate: delegate) }
+        self.now = now
         refreshPendingTakes()
+        observeSystemEvents()
     }
 
     /// Take folders still in staging, sorted into waiting and failed. A folder
@@ -528,7 +557,8 @@ final class VoiceMemoService {
         #if DEBUG
         if UITestFlags.isEnabled(UITestFlags.fakeVoiceRecording) {
             stopPlayback()
-            recordingStartTime = Date()
+            notice = nil
+            currentTake = VoiceMemoTake(projectId: projectId, startedAt: now())
             recordingElapsed = 3
             averagePowerNormalized = 0.55
             isRecording = true
@@ -567,9 +597,10 @@ final class VoiceMemoService {
         // microphone (`recordingActivationRevision`), so a stop meanwhile gives the session back.
         let forwarder = VoiceMemoDelegate(service: self)
         let delegate = UncheckedSendable(value: forwarder)
+        let makeRecorder = makeRecorder
         startingRecordingURL = url
         let started = await Task.detached(priority: .userInitiated) {
-            UncheckedSendable(value: Self.startRecorder(url: url, delegate: delegate.value))
+            UncheckedSendable(value: makeRecorder(url, delegate.value))
         }.value.value
         if startingRecordingURL == url { startingRecordingURL = nil }
         if recordingActivationRevision == recordingRevision { recordingActivationRevision = nil }
@@ -587,16 +618,18 @@ final class VoiceMemoService {
         delegateForwarder = forwarder
 
         audioRecorder = recorder
-        recordingProjectId = projectId
-        recordingStartTime = Date()
+        // The take belongs to the song it started in; switching songs or leaving
+        // the editor does not move it.
+        currentTake = VoiceMemoTake(projectId: projectId, startedAt: now())
+        notice = nil
         isRecording = true
 
         // Update the elapsed clock once per displayed second; the UI formats it
-        // as mm:ss, so sub-second updates redraw the same text.
+        // as mm:ss, so sub-second updates redraw the same text. It counts the
+        // audio captured, so it stands still through an interruption.
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self, let start = self.recordingStartTime else { return }
             Task { @MainActor [weak self] in
-                self?.recordingElapsed = Date().timeIntervalSince(start)
+                self?.refreshElapsed()
             }
         }
         elapsedTimer?.tolerance = 0.1
@@ -650,17 +683,16 @@ final class VoiceMemoService {
     func stopRecording() {
         audioIntentRevision &+= 1
         let shouldDeactivateSession = audioRecorder != nil || recordingActivationRevision != nil
-        if let recorder = audioRecorder, let projectId = recordingProjectId {
+        if let recorder = audioRecorder, let projectId = currentTake?.projectId {
             finishing = (recorder, projectId, delegateForwarder)
         }
         audioRecorder = nil
-        recordingProjectId = nil
+        currentTake = nil
         finishing?.recorder.stop()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         meteringTimer?.invalidate()
         meteringTimer = nil
-        recordingStartTime = nil
         delegateForwarder = nil
         let finishedRecording = isRecording
         isRecording = false
@@ -681,13 +713,151 @@ final class VoiceMemoService {
         elapsedTimer = nil
         meteringTimer?.invalidate()
         meteringTimer = nil
-        recordingStartTime = nil
+        currentTake = nil
         delegateForwarder = nil
         isRecording = false
         recordingElapsed = 0
         averagePowerNormalized = 0
         sessionTransitions.deactivate()
         lastError = "Couldn't start recording. Check the microphone and try again."
+    }
+
+    private func refreshElapsed() {
+        guard isRecording, let currentTake else { return }
+        recordingElapsed = currentTake.elapsed(at: now())
+    }
+
+    // MARK: - Interruptions
+
+    /// A call, Siri or another app took the microphone. The recorder pauses without
+    /// finishing, so the take waits: its clock stops and the indicator says so.
+    /// Playback pauses too.
+    func interruptionBegan() {
+        if isPlaying {
+            audioPlayer?.pause()
+            isPlaying = false
+        }
+        guard isRecording, var take = currentTake, !take.isInterrupted else { return }
+        take.interrupt(at: now())
+        currentTake = take
+        recordingElapsed = take.elapsed(at: now())
+        averagePowerNormalized = 0
+        // The system has paused it already; this makes sure no audio is added
+        // while the take shows as paused.
+        audioRecorder?.pause()
+    }
+
+    /// The interruption is over. With the system's "should resume" the same take
+    /// records on (its file grows); without it the take ends and is kept.
+    func interruptionEnded(shouldResume: Bool) async {
+        guard isRecording, let take = currentTake else { return }
+        switch take.interruptionEnded(shouldResume: shouldResume) {
+        case .ignore:
+            return
+        case .stopKeepingTake:
+            stopKeepingTake()
+        case .resume:
+            await resumeRecording()
+        }
+    }
+
+    /// Records on into the interrupted take: the session is activated again and the
+    /// recorder appends. When either fails the take ends and is kept.
+    func resumeRecording() async {
+        guard isRecording, currentTake?.isInterrupted == true else { return }
+        let revision = audioIntentRevision
+        let activation: Result<Void, Error> = await withCheckedContinuation { continuation in
+            sessionTransitions.activateRecording { continuation.resume(returning: $0) }
+        }
+        // Stopped, or resumed another way, meanwhile.
+        guard audioIntentRevision == revision, isRecording, currentTake?.isInterrupted == true else { return }
+        guard case .success = activation, let recorder = audioRecorder, recorder.record() else {
+            stopKeepingTake()
+            return
+        }
+        currentTake?.resume(at: now())
+        refreshElapsed()
+    }
+
+    /// Ends the take where it is, keeps it (it is published like any stopped take),
+    /// and says why.
+    private func stopKeepingTake() {
+        guard isRecording else { return }
+        stopRecording()
+        notice = Self.interruptionNotice
+    }
+
+    /// Stops a playing or starting memo, and nothing else: the app is leaving the
+    /// screen, and only a recording keeps the audio session in the background.
+    func stopPlaybackIfActive() {
+        guard audioPlayer != nil || pendingPlayURL != nil else { return }
+        stopPlayback()
+    }
+
+    /// Stops the recording for quit. `done` runs once the take is saved, or after
+    /// `timeout` if the recorder never reports. False (and `done` not kept) when
+    /// no take was recording or finishing.
+    @discardableResult
+    func finishRecordingBeforeQuit(timeout: Duration = .seconds(3), _ done: @escaping () -> Void) -> Bool {
+        if isRecording || recordingActivationRevision != nil { stopRecording() }
+        guard finishing != nil else { return false }
+        finishWaiters.append(done)
+        Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.releaseFinishWaiters()
+        }
+        return true
+    }
+
+    private func releaseFinishWaiters() {
+        let waiters = finishWaiters
+        finishWaiters = []
+        waiters.forEach { $0() }
+    }
+
+    /// Interruptions and lost media services reach the take; quitting stops it so
+    /// its file is finished (a take not yet published is recovered at the next launch).
+    private func observeSystemEvents() {
+        let center = NotificationCenter.default
+        #if os(iOS)
+        systemObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.interruptionBegan()
+                case .ended:
+                    Task { await self.interruptionEnded(shouldResume: options.contains(.shouldResume)) }
+                default:
+                    break
+                }
+            }
+        })
+        systemObservers.append(center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Every recorder and player is gone with the media services.
+                self?.stopKeepingTake()
+                self?.stopPlaybackIfActive()
+            }
+        })
+        #endif
+        #if canImport(UIKit)
+        let terminate = UIApplication.willTerminateNotification
+        #else
+        let terminate = NSApplication.willTerminateNotification
+        #endif
+        systemObservers.append(center.addObserver(forName: terminate, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRecording || self.recordingActivationRevision != nil else { return }
+                self.stopRecording()
+            }
+        })
     }
 
     // MARK: - Playback
@@ -975,7 +1145,11 @@ final class VoiceMemoService {
 
     fileprivate func recordingDidFinish(_ recorder: AVAudioRecorder, successfully: Bool) {
         // The recorder ended on its own (an interruption or a limit): tidy up first.
-        if audioRecorder === recorder { stopRecording() }
+        if audioRecorder === recorder {
+            let interrupted = isInterrupted
+            stopRecording()
+            if interrupted && successfully { notice = Self.interruptionNotice }
+        }
         guard let finished = finishing, finished.recorder === recorder else { return }
         finishing = nil
         if successfully {
@@ -983,6 +1157,7 @@ final class VoiceMemoService {
         } else {
             lastError = "The recording could not be finished. Its audio was kept on this device and was not added to the song."
         }
+        releaseFinishWaiters()
     }
 
     fileprivate func playbackDidFinish(_ player: AVAudioPlayer, successfully: Bool) {
@@ -1001,6 +1176,7 @@ final class VoiceMemoService {
     deinit {
         elapsedTimer?.invalidate()
         meteringTimer?.invalidate()
+        for observer in systemObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }
 
