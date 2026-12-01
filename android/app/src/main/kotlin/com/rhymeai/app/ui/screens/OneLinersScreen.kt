@@ -129,6 +129,7 @@ import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
+import com.rhymeai.app.ui.components.navigationBarBottomPadding
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
@@ -254,10 +255,12 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    // Room under the last row for the floating Record and Type actions.
+                    // Room under the last row for the floating Record and Type actions, which sit
+                    // above the navigation bar (3-button nav included).
                     contentPadding = PaddingValues(
                         top = DesignTokens.Rhythm.related,
-                        bottom = DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
+                        bottom = navigationBarBottomPadding(extra = 0.dp) +
+                            DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
                             (if (memoSongTitle != null) DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related else 0.dp)
                     ),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
