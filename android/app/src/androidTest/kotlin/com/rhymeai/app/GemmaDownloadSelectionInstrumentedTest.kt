@@ -11,6 +11,7 @@ import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.ui.components.GEMMA_DOWNLOADS
 import com.rhymeai.app.ui.components.GemmaDownload
+import com.rhymeai.app.ui.components.LocalModelImportSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -21,11 +22,14 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -172,6 +176,126 @@ class GemmaDownloadSelectionInstrumentedTest {
 
         assertEquals(AIProvider.LOCAL, viewModel.selectedProvider)
         assertEquals(file.name, viewModel.selectedLocalModelId)
+    }
+
+    @Test
+    fun useFromSettingsRunsInTheViewModelAndRefusesASecondStart() {
+        // Settings' "Use" is started through the view model, not a composition scope, so
+        // closing Settings during its integrity check no longer cancels it.
+        val gate = CompletableDeferred<Unit>()
+        LocalModelTestHooks.beforeUseValidation = gate
+        try {
+            var started = false
+            onMain { started = viewModel.useDownloadedGemmaFromSettings(download) }
+            assertTrue(started)
+            assertTrue(viewModel.localModelInstalling)
+            var second = true
+            onMain { second = viewModel.useDownloadedGemmaFromSettings(download) }
+            assertFalse("a second Use must not start while one runs", second)
+
+            gate.complete(Unit)
+            waitUntil("Use should finish") { !viewModel.localModelInstalling }
+
+            assertEquals(AIProvider.LOCAL, viewModel.selectedProvider)
+            assertEquals(AIModel.LOCAL_MODEL, viewModel.selectedModel)
+            assertEquals(file.name, viewModel.selectedLocalModelId)
+            assertEquals(1, viewModel.localModelInstallCompletions)
+        } finally {
+            LocalModelTestHooks.beforeUseValidation = null
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun aProviderAppliedDuringUseKeepsItsSelection() {
+        val gate = CompletableDeferred<Unit>()
+        LocalModelTestHooks.beforeUseValidation = gate
+        try {
+            var started = false
+            onMain { started = viewModel.useDownloadedGemmaFromSettings(download) }
+            assertTrue(started)
+            // Settings reopened and a cloud provider applied while the check runs.
+            onMain {
+                viewModel.saveProvider(AIProvider.GEMINI)
+                viewModel.saveModel(AIModel.entries.first { it.provider == AIProvider.GEMINI })
+            }
+            gate.complete(Unit)
+            waitUntil("Use should finish") { !viewModel.localModelInstalling }
+
+            assertEquals(AIProvider.GEMINI, viewModel.selectedProvider)
+            assertTrue(
+                "the model should still be installed",
+                viewModel.savedLocalModels.any { it.fileName == file.name }
+            )
+            assertEquals(0, viewModel.localModelInstallCompletions)
+        } finally {
+            LocalModelTestHooks.beforeUseValidation = null
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun importFromSettingsCopiesAndSelectsTheModel() {
+        val source = object : LocalModelImportSource {
+            override fun open(): InputStream = ByteArrayInputStream(file.readBytes())
+            override fun displayName(): String = "Imported QA.gguf"
+            override fun declaredBytes(): Long = -1L
+        }
+        var imported: File? = null
+        try {
+            var started = false
+            onMain { started = viewModel.importLocalModel(source) }
+            assertTrue(started)
+            waitUntil("the import should finish") { !viewModel.localModelInstalling }
+
+            assertNull(viewModel.localModelImportError)
+            val id = viewModel.selectedLocalModelId
+            imported = id?.let { File(app.filesDir, it) }
+            assertTrue("the copy should be selected: $id", id?.startsWith("custom-") == true)
+            assertEquals("Imported QA", viewModel.savedLocalModels.first { it.id == id }.displayName)
+            assertEquals(AIProvider.LOCAL, viewModel.selectedProvider)
+            assertEquals(AIModel.LOCAL_MODEL, viewModel.selectedModel)
+            assertEquals(1, viewModel.localModelInstallCompletions)
+        } finally {
+            imported?.delete()
+        }
+    }
+
+    @Test
+    fun aProviderAppliedDuringAnImportKeepsItsSelection() {
+        val copyMayStart = java.util.concurrent.CountDownLatch(1)
+        val source = object : LocalModelImportSource {
+            override fun open(): InputStream {
+                copyMayStart.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return ByteArrayInputStream(file.readBytes())
+            }
+            override fun displayName(): String = "Imported Later.gguf"
+            override fun declaredBytes(): Long = -1L
+        }
+        var imported: File? = null
+        try {
+            var started = false
+            onMain { started = viewModel.importLocalModel(source) }
+            assertTrue(started)
+            // Settings reopened and a cloud provider applied while the copy runs.
+            onMain {
+                viewModel.saveProvider(AIProvider.GEMINI)
+                viewModel.saveModel(AIModel.entries.first { it.provider == AIProvider.GEMINI })
+            }
+            copyMayStart.countDown()
+            waitUntil("the import should finish") { !viewModel.localModelInstalling }
+
+            assertNull(viewModel.localModelImportError)
+            val saved = viewModel.savedLocalModels.firstOrNull { it.displayName == "Imported Later" }
+            imported = saved?.let { File(app.filesDir, it.fileName) }
+            assertTrue("the import should still be saved", saved != null)
+            assertEquals(AIProvider.GEMINI, viewModel.selectedProvider)
+            assertNotEquals(saved?.id, viewModel.selectedLocalModelId)
+            assertEquals(0, viewModel.localModelInstallCompletions)
+        } finally {
+            copyMayStart.countDown()
+            imported?.delete()
+        }
     }
 
     private fun onMain(block: () -> Unit) {
