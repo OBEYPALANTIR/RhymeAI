@@ -70,10 +70,11 @@ struct VoiceMemoRecordingBar: View {
             // title is not squeezed to a few letters.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                    // The clock joins the buttons' row, so "Recording" keeps the
-                    // whole width and never breaks inside the word.
-                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2, showsClock: false)
+                    // The glyph and clock join the buttons' row, so "Recording" keeps
+                    // the whole width and never breaks inside the word, even at AX5.
+                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2, showsClock: false, showsGlyph: false)
                     HStack(spacing: RhymeAITokens.Spacing.sm) {
+                        recordingGlyph(service: service)
                         elapsedClock(service: service)
                         Spacer(minLength: 0)
                         recordingButtons(service: service, songTitle: songTitle)
@@ -94,13 +95,12 @@ struct VoiceMemoRecordingBar: View {
     }
 
     /// The recording glyph, status, song and clock, on one line group.
-    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int, showsClock: Bool = true) -> some View {
+    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int, showsClock: Bool = true, showsGlyph: Bool = true) -> some View {
         let palette = appearance.palette
         return HStack(spacing: RhymeAITokens.Spacing.sm) {
-            Image(systemName: service.isInterrupted ? "pause.circle.fill" : "record.circle")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(palette.recording)
-                .accessibilityHidden(true)
+            if showsGlyph {
+                recordingGlyph(service: service)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(service.isInterrupted ? "Recording paused" : "Recording")
                     .font(.subheadline.weight(.semibold))
@@ -117,6 +117,13 @@ struct VoiceMemoRecordingBar: View {
                 elapsedClock(service: service)
             }
         }
+    }
+
+    private func recordingGlyph(service: VoiceMemoService) -> some View {
+        Image(systemName: service.isInterrupted ? "pause.circle.fill" : "record.circle")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(appearance.palette.recording)
+            .accessibilityHidden(true)
     }
 
     private func elapsedClock(service: VoiceMemoService) -> some View {
