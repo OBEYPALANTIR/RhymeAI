@@ -241,7 +241,14 @@ struct Writers_BlockApp: App {
                 case .active:
                     viewModel.refreshCloudBackupState()
                     persistenceState.refreshCloudSyncStatus()
+                case .inactive:
+                    // The app switcher shows the app as inactive, and a swipe-away from there
+                    // ends it without a move to the background: save the waiting edit now.
+                    viewModel.saveBeforeLeavingForeground()
                 case .background:
+                    // Saved whether or not Drive backup is set up; the backup below only
+                    // runs when it is.
+                    viewModel.saveBeforeLeavingForeground()
                     // Back up now rather than at the end of a pending countdown.
                     // Ask for run time past the move to the background so the backup
                     // can finish and reconcile the open draft instead of being
