@@ -156,9 +156,6 @@ class SettingsModelMotionUiTest {
                         savedLocalModels = listOf(model),
                         selectedLocalModelId = selectedId.value,
                         onApplyAISettings = { _, _, _ -> Result.success(Unit) },
-                        onSaveProvider = {},
-                        onSaveModel = {},
-                        onRegisterLocalModel = { _, _ -> },
                         onSelectSavedLocalModel = { selectedId.value = it },
                         onUnloadLocalModel = {
                             loaded.value = false
