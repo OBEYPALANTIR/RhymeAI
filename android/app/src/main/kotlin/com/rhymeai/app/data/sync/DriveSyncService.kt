@@ -1224,8 +1224,9 @@ class DriveSyncService(
         val skippedLarge = takes.count { !it.first.isTransferable }
         val transferable = takes.filter { it.first.isTransferable }
         // Peak storage is the staged downloads: publishing moves each staged file into place, never copies it.
+        // With nothing to download (lyrics only, or every take already here) no reserve is needed, as in Restore.
         val needed = requireTransferableRecordings(transferable.map { it.first })
-        if (usableSpace(filesDir) < needed + MIN_FREE_AFTER_RECORDING_RESTORE_BYTES) {
+        if (transferable.isNotEmpty() && usableSpace(filesDir) < needed + MIN_FREE_AFTER_RECORDING_RESTORE_BYTES) {
             throw DriveNetworkException("Not enough storage to recover recordings safely")
         }
         val rawByName = driveClient.listFilesByNamePrefix(token, BackupManifest.RECORDING_PREFIX).groupBy { it.name }
