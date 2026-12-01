@@ -30,9 +30,14 @@
 	<string>Record melody ideas for your songs.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Turn a spoken one liner into text on this device as you say it.</string>
+	<!-- audio: a voice memo keeps recording with the app in the background or the phone
+		locked (iOS shows the microphone indicator). Only a recording memo keeps the audio
+		session active there; playback and One Liners stop when the app leaves the screen.
+		remote-notification stays first: scripts/ios-cloudkit-readiness.sh reads index 0. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>audio</string>
 	</array>
 	<!--
 		ATS declarative certificate pinning (NSPinnedDomains).

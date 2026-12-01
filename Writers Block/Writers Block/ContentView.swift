@@ -41,7 +41,9 @@ struct ContentView: View {
     private var iOSBody: some View {
         Group {
             if viewModel.showWelcome {
+                // A memo keeps recording after its song is closed; Stop stays in reach.
                 WelcomeView()
+                    .voiceMemoRecordingBar()
                     .transition(.opacity)
             } else {
                 EditorView()
@@ -60,6 +62,7 @@ struct ContentView: View {
         // The screen takes the request once it is up, so a request that could not be shown stays pending.
         .fullScreenCover(isPresented: $oneLinersCoverPresented) {
             OneLinersView(onDismiss: { oneLinersCoverPresented = false }, takesRequests: true)
+                .voiceMemoRecordingBar()
                 .environmentObject(viewModel)
                 .environment(\.appAppearanceStyle, appearance)
         }
@@ -70,9 +73,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $viewModel.showProjectsSheet) {
             ProjectsView()
+                .voiceMemoRecordingBar()
         }
         .sheet(isPresented: $viewModel.showTemplatesSheet) {
             TemplatesView()
+                .voiceMemoRecordingBar()
         }
         // Settings presents the offer itself while it is open.
         .sheet(item: Binding(
@@ -83,6 +88,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $viewModel.showSettingsSheet) {
             SettingsView()
+                .voiceMemoRecordingBar()
                 .frame(
                     minWidth: horizontalSizeClass == .regular ? RhymeAITokens.Layout.assistantReadableWidth : nil,
                     idealWidth: horizontalSizeClass == .regular ? 520 : nil,

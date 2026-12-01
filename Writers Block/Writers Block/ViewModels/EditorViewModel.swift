@@ -2568,6 +2568,19 @@ final class EditorViewModel: ObservableObject {
         return project.id
     }
 
+    /// The name of the song a voice memo is saved to, for the recording indicator:
+    /// the open song's title as typed, or the stored title of another song.
+    func recordingSongTitle(for projectId: String) -> String {
+        let stored: String?
+        if projectId == currentProjectId {
+            stored = title
+        } else {
+            stored = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first?.title
+        }
+        let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Untitled Song" : trimmed
+    }
+
     func triggerAutoSave() {
         autoSaveTask?.cancel()
         if activeCloudEditorOperation != nil {

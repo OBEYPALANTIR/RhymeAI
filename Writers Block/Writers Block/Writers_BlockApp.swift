@@ -249,6 +249,14 @@ struct Writers_BlockApp: App {
                     // Saved whether or not Drive backup is set up; the backup below only
                     // runs when it is.
                     viewModel.saveBeforeLeavingForeground()
+                    #if os(iOS)
+                    // The audio background mode is for a recording voice memo only:
+                    // playback stops here as it did before the app could run in the
+                    // background. A recording memo carries on (One Liners stop their
+                    // own take in their capture view).
+                    viewModel.voiceMemoService.stopPlaybackIfActive()
+                    OneLinerPlayer.stopAll()
+                    #endif
                     // Back up now rather than at the end of a pending countdown.
                     // Ask for run time past the move to the background so the backup
                     // can finish and reconcile the open draft instead of being
