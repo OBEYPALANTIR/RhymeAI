@@ -62,7 +62,17 @@ fun RhymeNavGraph(
                 onTemplates = {
                     viewModel.showTemplatesDialog = true
                 },
-                onOneLiners = viewModel::requestOneLinerAction
+                onOneLiners = viewModel::requestOneLinerAction,
+                // A song memo still recording after Back: its pill and Stop stay on the start screen.
+                recordingBar = viewModel.voiceMemoSongTitle?.let { songTitle ->
+                    @Composable {
+                        com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
+                            songTitle = songTitle,
+                            elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
+                            onStop = viewModel::stopVoiceMemo
+                        )
+                    }
+                }
             )
         }
         composable(Routes.EDITOR) {

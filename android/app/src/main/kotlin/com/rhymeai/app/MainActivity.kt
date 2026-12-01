@@ -377,11 +377,6 @@ class MainActivity : ComponentActivity() {
                             onApplyAISettings = viewModel::applyAISettings,
                             hasCloudAISharingConsent = viewModel::hasCloudAISharingConsent,
                             onCloudAISharingConsentChange = viewModel::setCloudAISharingConsent,
-                            onSaveProvider = { viewModel.saveProvider(it) },
-                            onSaveModel = { viewModel.saveModel(it) },
-                            onRegisterLocalModel = { path, name ->
-                                viewModel.registerAndSelectLocalModel(path, name, isCustom = true)
-                            },
                             onSelectSavedLocalModel = viewModel::selectSavedLocalModel,
                             onUnloadLocalModel = { viewModel.unloadLocalModel() },
                             gemmaDownloadingModel = viewModel.gemmaDownloadingModel,
@@ -392,9 +387,14 @@ class MainActivity : ComponentActivity() {
                             gemmaDownloadRevision = viewModel.gemmaDownloadRevision,
                             verifiedGemmaFileNames = viewModel.verifiedGemmaFileNames,
                             onStartGemmaDownload = { viewModel.startGemmaDownload(it) },
-                            onUseDownloadedGemma = { viewModel.useDownloadedGemma(it) },
+                            onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
                             onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
                             gemmaDeletingModel = viewModel.gemmaDeletingModel,
+                            localModelInstalling = viewModel.localModelInstalling,
+                            localModelImportError = viewModel.localModelImportError,
+                            localModelInstallCompletions = viewModel.localModelInstallCompletions,
+                            onImportLocalModel = viewModel::importLocalModel,
+                            onClearLocalModelImportError = viewModel::clearLocalModelImportError,
                             localModelGenerating = viewModel.isLoading || viewModel.rewriteLoading ||
                                 viewModel.inspectorSynonymsLoading,
                             backup = BackupSectionState(

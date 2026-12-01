@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.edit
@@ -67,7 +68,9 @@ import com.rhymeai.app.service.AIService
 import com.rhymeai.app.service.LocalModelService
 import com.rhymeai.app.service.LocalModelOperationGate
 import com.rhymeai.app.service.SyntheticGenerationCapture
+import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.service.VoiceMemoService
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.util.LyricTokenizer
 import com.rhymeai.app.util.ProsodyAnalyzer
 import com.rhymeai.app.util.EditHistory
@@ -498,6 +501,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var showSongNotebook by mutableStateOf(false)
     var persistenceError by mutableStateOf<String?>(null)
     private var queuedNavigation: (() -> Unit)? = null
+
+    // --- A song memo recording in the background ---
+
+    /** What the indicators call a song: the editor's live title for the open song, else its saved one. */
+    private fun memoSongTitle(projectId: String?): String = VoiceMemoSession.songTitle(
+        if (projectId == null || projectId == currentProjectId) title else projects.firstOrNull { it.id == projectId }?.title
+    )
+
+    /** The song a memo is recording into (for the start screen and One Liners); null when none records. */
+    val voiceMemoSongTitle: String?
+        get() = if (voiceMemoService.isRecording) memoSongTitle(voiceMemoService.recordingProjectId) else null
+
+    /** The recording song when the editor shows a different one (the pill names it); null otherwise. */
+    val voiceMemoOtherSongTitle: String?
+        get() = VoiceMemoSession.otherSong(voiceMemoService.recordingProjectId, currentProjectId)?.let(::memoSongTitle)
+
+    /** Asked once per launch, at the first memo, so the recording notification can show (Android 13+). */
+    var recordingNotificationAsked = false
+
+    private var memoStopJob: Job? = null
+
+    /**
+     * Stops the memo from outside the editor (start screen, One Liners, the notification) and
+     * saves the take to the song it was started in. A failure is reported in [persistenceError];
+     * a take that could not be saved waits in that song's recordings for Retry.
+     */
+    fun stopVoiceMemo() {
+        if (memoStopJob?.isActive == true || !voiceMemoService.isRecording) return
+        memoStopJob = viewModelScope.launch {
+            try {
+                voiceMemoService.stopRecording()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val app = getApplication<Application>()
+                persistenceError = app.getString(
+                    if (error is VoiceMemoService.RecordingNotFinishedException) R.string.voice_memo_finish_failed
+                    else R.string.voice_memo_save_failed_waiting
+                )
+            }
+        }
+    }
+
+    init {
+        // The notification's Stop is this ViewModel's Stop; the foreground service follows the take.
+        VoiceMemoRecordingService.stopHandler = ::stopVoiceMemo
+        viewModelScope.launch {
+            var previous: String? = null
+            snapshotFlow { voiceMemoService.recordingProjectId }.collect { current ->
+                when (VoiceMemoSession.foregroundCommand(previous, current)) {
+                    // Android 14+ refuses a microphone service without the permission; a take
+                    // recording without it (test seeding) has no notification to show.
+                    VoiceMemoSession.ForegroundCommand.START -> if (
+                        androidx.core.content.ContextCompat.checkSelfPermission(getApplication<Application>(), android.Manifest.permission.RECORD_AUDIO) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        VoiceMemoRecordingService.show(
+                            getApplication<Application>(), memoSongTitle(current), voiceMemoService.recordingStartedAtMs
+                        )
+                    }
+                    VoiceMemoSession.ForegroundCommand.STOP -> VoiceMemoRecordingService.hide()
+                    VoiceMemoSession.ForegroundCommand.NONE -> Unit
+                }
+                previous = current
+            }
+        }
+    }
 
     /** A draft is being saved before navigation; a navigation asked for meanwhile waits for it. */
     var savingBeforeNavigation by mutableStateOf(false)
@@ -3386,7 +3456,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             localModelService.close()
         } finally {
             com.rhymeai.app.data.recording.RecordingTransitions.beforeBytesMove = null
-            voiceMemoService.release()
+            if (VoiceMemoRecordingService.stopHandler == this::stopVoiceMemo) VoiceMemoRecordingService.stopHandler = null
+            // Teardown stops and saves a memo, never discards it; the notification stays up (and
+            // the process with it) until the save has finished.
+            val saving = voiceMemoService.release()
+            if (saving == null) {
+                VoiceMemoRecordingService.hide()
+            } else {
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                saving.invokeOnCompletion { main.post { VoiceMemoRecordingService.hide() } }
+            }
             // Stopping finishes the take's file; with the capture gone it is cleared with the other abandoned pending takes.
             oneLinerCaptures.current?.recorder?.stop()
             super.onCleared()
@@ -3618,8 +3697,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         if (gemmaDeletingModel?.fileName == model.fileName) return false
         val deletesAtStart = gemmaDeleteCounts[model.fileName]
+        // "Use now" is itself a choice; a provider or model applied during the check still wins.
+        val selectIfRevision = choiceRevisionAtStart ?: ++modelChoiceRevision
         if (choiceRevisionAtStart == null) {
-            modelChoiceRevision++
             LocalModelTestHooks.beforeUseValidation?.await()
         }
         val destFile = java.io.File(getApplication<android.app.Application>().filesDir, model.fileName)
@@ -3642,10 +3722,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = model.label,
             isCustom = false,
             verifiedCatalogSha256 = model.sha256,
-            select = choiceRevisionAtStart == null || choiceRevisionAtStart == modelChoiceRevision
+            select = selectIfRevision == modelChoiceRevision
         )
         return true
     }
+
+    // ── Settings' custom import and "Use" — run here, like the download, so closing
+    // Settings neither drops a multi-gigabyte copy nor cancels a "Use" mid-verification. ──
+    private val localModelInstall = LocalModelInstallRunner(viewModelScope)
+
+    /** True while an import copies its file or a "Use" verifies its model; no other can start. */
+    val localModelInstalling: Boolean get() = localModelInstall.busy
+
+    /** Why the last custom model import failed, until cleared or another import starts. */
+    val localModelImportError: String? get() = localModelInstall.error
+
+    /** Bumped when an import or "Use" selects its model, so an open Settings page shows it. */
+    val localModelInstallCompletions: Int get() = localModelInstall.completions
+
+    fun clearLocalModelImportError() = localModelInstall.clearError()
+
+    /** Imports a picked GGUF and selects it with the on-device provider. */
+    fun importLocalModel(uri: android.net.Uri) {
+        val app = getApplication<Application>()
+        importLocalModel(com.rhymeai.app.ui.components.contentUriModelSource(app.contentResolver, uri))
+    }
+
+    internal fun importLocalModel(source: com.rhymeai.app.ui.components.LocalModelImportSource): Boolean {
+        if (gemmaDeletingModel != null) return false
+        val filesDir = getApplication<Application>().filesDir
+        return localModelInstall.start(
+            clearsError = true,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Local model file copy failed", error)
+                "Failed to load file: ${error.message}"
+            }
+        ) {
+            // An import is an explicit choice: a download finishing during the copy must not take over.
+            val choiceRevisionAtStart = ++modelChoiceRevision
+            val imported = withContext(Dispatchers.IO) {
+                com.rhymeai.app.ui.components.importLocalModelFile(source, filesDir)
+            }
+            // Settings stays usable while the copy runs: a provider or model the user applied
+            // since then wins, and the import is only added to the saved list.
+            val select = choiceRevisionAtStart == modelChoiceRevision
+            // With [select] this saves provider LOCAL and model LOCAL_MODEL along with the selection.
+            registerAndSelectLocalModel(imported.file.absolutePath, imported.displayName, isCustom = true, select = select)
+            select
+        }
+    }
+
+    /** Settings' "Use" on an installed catalog model; failures report on the download error row. */
+    internal fun useDownloadedGemmaFromSettings(model: com.rhymeai.app.ui.components.GemmaDownload): Boolean =
+        localModelInstall.start(
+            clearsError = false,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Using ${model.label} failed", error)
+                gemmaDownloadError = "Failed to use ${model.label}: ${error.message}"
+                null
+            }
+        ) {
+            // Counts as a completion only when the model became the selection: Settings stays
+            // usable during the check, and a provider applied meanwhile keeps its choice.
+            useDownloadedGemma(model) &&
+                selectedProvider == AIProvider.LOCAL && selectedLocalModelId == model.fileName
+        }
 
     internal fun startGemmaDownload(model: com.rhymeai.app.ui.components.GemmaDownload) {
         if (gemmaDownloadingModel != null || gemmaDeletingModel?.fileName == model.fileName) return
