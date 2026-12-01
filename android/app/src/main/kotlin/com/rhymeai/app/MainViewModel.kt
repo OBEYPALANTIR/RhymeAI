@@ -3647,6 +3647,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    // ── Settings' custom import and "Use" — run here, like the download, so closing
+    // Settings neither drops a multi-gigabyte copy nor cancels a "Use" mid-verification. ──
+    private val localModelInstall = LocalModelInstallRunner(viewModelScope)
+
+    /** True while an import copies its file or a "Use" verifies its model; no other can start. */
+    val localModelInstalling: Boolean get() = localModelInstall.busy
+
+    /** Why the last custom model import failed, until cleared or another import starts. */
+    val localModelImportError: String? get() = localModelInstall.error
+
+    /** Bumped when an import or "Use" selects its model, so an open Settings page shows it. */
+    val localModelInstallCompletions: Int get() = localModelInstall.completions
+
+    fun clearLocalModelImportError() = localModelInstall.clearError()
+
+    /** Imports a picked GGUF and selects it with the on-device provider. */
+    fun importLocalModel(uri: android.net.Uri) {
+        val app = getApplication<Application>()
+        importLocalModel(com.rhymeai.app.ui.components.contentUriModelSource(app.contentResolver, uri))
+    }
+
+    internal fun importLocalModel(source: com.rhymeai.app.ui.components.LocalModelImportSource): Boolean {
+        if (gemmaDeletingModel != null) return false
+        val filesDir = getApplication<Application>().filesDir
+        return localModelInstall.start(
+            clearsError = true,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Local model file copy failed", error)
+                "Failed to load file: ${error.message}"
+            }
+        ) {
+            // An import is an explicit choice: a download finishing during the copy must not take over.
+            modelChoiceRevision++
+            val imported = withContext(Dispatchers.IO) {
+                com.rhymeai.app.ui.components.importLocalModelFile(source, filesDir)
+            }
+            // Saves provider LOCAL and model LOCAL_MODEL along with the selection.
+            registerAndSelectLocalModel(imported.file.absolutePath, imported.displayName, isCustom = true)
+            true
+        }
+    }
+
+    /** Settings' "Use" on an installed catalog model; failures report on the download error row. */
+    internal fun useDownloadedGemmaFromSettings(model: com.rhymeai.app.ui.components.GemmaDownload): Boolean =
+        localModelInstall.start(
+            clearsError = false,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Using ${model.label} failed", error)
+                gemmaDownloadError = "Failed to use ${model.label}: ${error.message}"
+                null
+            }
+        ) { useDownloadedGemma(model) }
+
     internal fun startGemmaDownload(model: com.rhymeai.app.ui.components.GemmaDownload) {
         if (gemmaDownloadingModel != null || gemmaDeletingModel?.fileName == model.fileName) return
         gemmaDownloadingModel = model
