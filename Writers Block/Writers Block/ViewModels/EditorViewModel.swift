@@ -2634,6 +2634,13 @@ final class EditorViewModel: ObservableObject {
     /// open song's edits go to its recovery copy meanwhile.
     var cloudOperationHoldsEditor: Bool { activeCloudEditorOperation != nil }
 
+    /// Leaving the foreground (app switcher, Lock, Home): the waiting autosave runs now
+    /// instead of after its one-second wait, which a suspended or killed app never reaches.
+    /// Runs whether or not Drive backup is set up. A failed save keeps its usual message.
+    func saveBeforeLeavingForeground() {
+        _ = savePendingEdit()
+    }
+
     /// Closing the Mac window and quitting: the waiting autosave fires now. With none
     /// waiting nothing is written, and a failed last save is reported, not retried.
     /// False when the open song's edits are not saved.
