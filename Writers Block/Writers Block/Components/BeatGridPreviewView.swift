@@ -5,48 +5,32 @@ import SwiftUI
 /// BPM stepper + slider (40–220) with a tap-tempo button.
 struct BeatGridTempoControl: View {
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Binding var bpm: Int
     /// Rolling tap timestamps (milliseconds since reference) for tap-tempo.
     @State private var tapTimestamps: [TimeInterval] = []
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("BPM")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(appearance.palette.secondaryInk)
-
-                Spacer()
-
-                // Tap-tempo button
-                Button {
-                    let now = Date().timeIntervalSince1970 * 1000
-                    let updated = Array((tapTimestamps + [now]).suffix(5))
-                    tapTimestamps = updated
-                    if let computed = BeatGrid.tapTempoBpm(timestamps: updated) {
-                        bpm = computed
+        VStack(spacing: RhymeAITokens.Spacing.xs) {
+            // At accessibility sizes the readout keeps its own line and the
+            // controls drop below it, so neither is squeezed.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
+                    bpmReadout
+                    HStack(spacing: RhymeAITokens.Spacing.sm) {
+                        tapButton
+                        Spacer(minLength: 0)
+                        stepper
                     }
-                } label: {
-                    Label("Tap", systemImage: "music.note")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.palette.action)
                 }
-                .buttonStyle(.rhymePress)
-                .accessibilityLabel("Tap tempo")
-
-                // Stepper
-                Stepper(
-                    value: $bpm,
-                    in: 40...220,
-                    step: 1
-                ) {
-                    Text("\(bpm)")
-                        .font(.system(size: 15, weight: .bold))
-                        .monospacedDigit()
-                        .frame(width: 44, alignment: .center)
+            } else {
+                HStack(spacing: RhymeAITokens.Spacing.sm) {
+                    bpmReadout
+                    Spacer(minLength: RhymeAITokens.Spacing.xs)
+                    tapButton
+                    stepper
                 }
-                .labelsHidden()
             }
 
             Slider(value: Binding(
@@ -54,7 +38,49 @@ struct BeatGridTempoControl: View {
                 set: { bpm = Int($0) }
             ), in: 40...220, step: 1)
             .tint(appearance.palette.action)
+            .accessibilityLabel("Tempo")
+            .accessibilityValue("\(bpm) BPM")
         }
+    }
+
+    /// The tempo as visible text; the stepper below carries it for VoiceOver.
+    private var bpmReadout: some View {
+        HStack(alignment: .firstTextBaseline, spacing: RhymeAITokens.Spacing.xs) {
+            Text("BPM")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(appearance.palette.secondaryInk)
+            Text("\(bpm)")
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(appearance.palette.primaryInk)
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
+
+    private var tapButton: some View {
+        Button {
+            let now = Date().timeIntervalSince1970 * 1000
+            let updated = Array((tapTimestamps + [now]).suffix(5))
+            tapTimestamps = updated
+            if let computed = BeatGrid.tapTempoBpm(timestamps: updated) {
+                bpm = computed
+            }
+        } label: {
+            Label("Tap", systemImage: "music.note")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(appearance.palette.action)
+                .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+        }
+        .buttonStyle(.rhymePress)
+        .accessibilityLabel("Tap tempo")
+    }
+
+    private var stepper: some View {
+        Stepper("Tempo", value: $bpm, in: 40...220, step: 1)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityLabel("Tempo")
+            .accessibilityValue("\(bpm) BPM")
     }
 }
 
@@ -90,28 +116,52 @@ struct BeatGridPreviewView: View {
 
 private struct BeatGridLineRow: View {
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let line: BeatGrid.LineResult
 
     var body: some View {
-        HStack(spacing: 8) {
-            // Truncated line text
-            Text(line.text)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(appearance.palette.primaryInk)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Bar visualization
-            BeatSegmentsView(beats: line.beats, beatsPerBar: 4, color: barColor)
-
-            // "Nsyl · M.m beats"
-            Text("\(line.syllableCount)syl · \(String(format: "%.1f", line.beats))b")
-                .font(.system(size: 12))
-                .foregroundStyle(labelColor)
-                .frame(width: 76, alignment: .trailing)
+        // At accessibility sizes the line keeps the full width and its bars and
+        // count sit below it.
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
+                lineText
+                HStack(spacing: RhymeAITokens.Spacing.xs) {
+                    segments
+                    Spacer(minLength: 0)
+                    fitLabel
+                }
+            }
+        } else {
+            HStack(spacing: RhymeAITokens.Spacing.xs) {
+                lineText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                segments
+                fitLabel
+            }
         }
+    }
+
+    // Truncated line text
+    private var lineText: some View {
+        Text(line.text)
+            .font(.caption)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .foregroundStyle(appearance.palette.primaryInk)
+    }
+
+    // Bar visualization
+    private var segments: some View {
+        BeatSegmentsView(beats: line.beats, beatsPerBar: 4, color: barColor)
+    }
+
+    // "Nsyl · M.mb"
+    private var fitLabel: some View {
+        Text("\(line.syllableCount)syl · \(String(format: "%.1f", line.beats))b")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(labelColor)
+            .fixedSize()
     }
 
     private var barColor: Color {
