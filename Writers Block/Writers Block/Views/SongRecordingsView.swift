@@ -330,16 +330,16 @@ struct SongRecordingsView: View {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                 Text(folder.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(folder.title == "Deleted song" ? .secondary : .primary)
+                    .foregroundStyle(folder.title == "Deleted song" ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .lineLimit(1)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
                 .rotationEffect(.degrees(isRecordingFolderExpanded(folder) ? 90 : 0))
                 .accessibilityHidden(true)
         }
@@ -373,7 +373,7 @@ struct SongRecordingsView: View {
                 } label: {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.action : Color.secondary)
+                        .foregroundStyle(isSelected ? appearance.palette.action : appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                 }
                 .buttonStyle(.rhymePress)
@@ -398,7 +398,7 @@ struct SongRecordingsView: View {
             } label: {
                 Image(systemName: "pencil")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
                     .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
             }
             .buttonStyle(.rhymePress)
@@ -456,7 +456,7 @@ struct SongRecordingsView: View {
             HStack(spacing: RhymeAITokens.Spacing.sm) {
                 Text("\(failed) \(failed == 1 ? "recording" : "recordings") could not be saved; the audio is kept on this device.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("failedRecordings")
                 // Deleting is the user's explicit choice, confirmed first (T5.12).
@@ -501,7 +501,7 @@ struct SongRecordingsView: View {
     private var searchField: some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
 
             TextField(
                 "",
@@ -517,7 +517,7 @@ struct SongRecordingsView: View {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                         .contentShape(Rectangle())
                 }

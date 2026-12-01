@@ -15,7 +15,7 @@ struct BeatGridTempoControl: View {
             HStack {
                 Text("BPM")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
 
                 Spacer()
 
@@ -100,7 +100,7 @@ private struct BeatGridLineRow: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(appearance.palette.primaryInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             // Bar visualization

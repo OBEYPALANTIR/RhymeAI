@@ -33,7 +33,7 @@ struct ProjectsView: View {
             List {
                 HStack(spacing: RhymeAITokens.Spacing.xs) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.palette.secondaryInk)
 
                     TextField(
                         "",
@@ -49,7 +49,7 @@ struct ProjectsView: View {
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(appearance.palette.secondaryInk)
                                 .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                                 .contentShape(Rectangle())
                         }
@@ -88,7 +88,7 @@ struct ProjectsView: View {
                 } label: {
                     HStack {
                         Image(systemName: "square.and.arrow.down")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(appearance.palette.secondaryInk)
                         Text("Import From File")
                             .foregroundStyle(.primary)
                     }
@@ -143,7 +143,7 @@ struct ProjectsView: View {
                                         Text("\(SyllableCounter.wordCount(project.lyrics)) words")
                                     }
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(appearance.palette.secondaryInk)
                                 }
 
                                 Spacer()

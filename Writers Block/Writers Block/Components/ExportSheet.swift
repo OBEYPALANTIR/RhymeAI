@@ -13,7 +13,7 @@ struct ExportSheet: View {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
                     Text("Pick a format. Save anywhere — Drive, Files, local — via the system picker.")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, RhymeAITokens.Spacing.xxs)
 
@@ -32,13 +32,13 @@ struct ExportSheet: View {
                                         .foregroundStyle(.primary)
                                     Text(format.description)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(appearance.palette.secondaryInk)
                                 }
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Image(systemName: "chevron.right")
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(appearance.palette.secondaryInk)
                             }
                             .padding(.horizontal, RhymeAITokens.Spacing.sm)
                             .padding(.vertical, RhymeAITokens.Spacing.sm)

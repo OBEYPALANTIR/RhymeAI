@@ -1526,7 +1526,7 @@ private struct InlineRewriteReviewBar: View {
         Button(action: onCancel) {
             Text("Cancel")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
                 .frame(minWidth: RhymeAITokens.Spacing.xxl, minHeight: RhymeAITokens.Touch.minimum)
                 .fixedSize()
         }
