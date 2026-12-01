@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -207,7 +208,14 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         contentColor = colorScheme.onSurface
     ) {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = DesignTokens.Rhythm.standard)) {
+            // Tablets: the list and search keep a readable measure, centred (phones fill the width).
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                    .padding(horizontal = DesignTokens.Rhythm.standard)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to songs")

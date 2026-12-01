@@ -54,6 +54,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -988,7 +990,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 }
                 val viewportHeightPx = with(density) { maxHeight.roundToPx() }
                 val editorWidthPx = with(density) {
-                    (maxWidth - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
+                    (minOf(maxWidth, DesignTokens.Editor.maxColumnWidth) - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
                 }
                 val estimatedCharsPerLine = (editorWidthPx / with(density) { DesignTokens.Editor.estimatedCharacterWidth.roundToPx() })
                     .coerceAtLeast(1)
@@ -1094,6 +1096,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             }
                         }
                         .verticalScroll(scrollState)
+                        // Tablets: a readable measure, centred; the scroll area still spans the screen.
+                        .wrapContentWidth(Alignment.CenterHorizontally)
+                        .widthIn(max = DesignTokens.Editor.maxColumnWidth)
                         .padding(horizontal = DesignTokens.Editor.horizontalPadding)
                 ) {
                     Spacer(Modifier.height(DesignTokens.Rhythm.standard))
