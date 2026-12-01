@@ -41,6 +41,23 @@ struct VoiceMemoInterruptionTests {
         #expect(take.interruptionEnded(shouldResume: false) == .stopKeepingTake)
     }
 
+    @Test @MainActor func theBarLeavesATakeToItsOwnSongsMicPill() {
+        func shows(_ recording: Bool, _ interrupted: Bool, _ take: String?, _ mic: String?) -> Bool {
+            VoiceMemoRecordingBar.showsRecording(isRecording: recording, isInterrupted: interrupted, recordingProjectId: take, songShowingMic: mic)
+        }
+        #expect(!shows(false, false, nil, nil))
+        // The start screen, the drawer, One Liners, Settings: no mic pill there.
+        #expect(shows(true, false, "a", nil))
+        // Another song is open: the bar names the one recording.
+        #expect(shows(true, false, "a", "b"))
+        // Its own song's pill shows it.
+        #expect(!shows(true, false, "a", "a"))
+        // Paused by an interruption: the bar says so and offers Resume.
+        #expect(shows(true, true, "a", "a"))
+        #expect(VoiceMemoRecordingBar.elapsedText(65.9) == "1:05")
+        #expect(VoiceMemoRecordingBar.elapsedText(-1) == "0:00")
+    }
+
     // MARK: - The service
 
     @Test @MainActor func anInterruptedTakePausesItsClockAndResumesIntoTheSameFile() async throws {
