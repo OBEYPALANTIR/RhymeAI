@@ -70,14 +70,23 @@ struct VoiceMemoRecordingBar: View {
             // title is not squeezed to a few letters.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                    // The glyph and clock join the buttons' row, so "Recording" keeps
-                    // the whole width and never breaks inside the word, even at AX5.
+                    // Status, then glyph and clock, then the buttons, each on its own
+                    // row, so no word ("Recording", the clock, Stop) breaks inside
+                    // itself even at AX5. Resume and Stop stack when they don't fit.
                     recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2, showsClock: false, showsGlyph: false)
                     HStack(spacing: RhymeAITokens.Spacing.sm) {
                         recordingGlyph(service: service)
                         elapsedClock(service: service)
-                        Spacer(minLength: 0)
-                        recordingButtons(service: service, songTitle: songTitle)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: RhymeAITokens.Spacing.sm) {
+                            Spacer(minLength: 0)
+                            recordingButtons(service: service, songTitle: songTitle)
+                        }
+                        VStack(alignment: .trailing, spacing: RhymeAITokens.Spacing.xs) {
+                            recordingButtons(service: service, songTitle: songTitle)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .padding(.vertical, RhymeAITokens.Spacing.xs)
@@ -131,6 +140,8 @@ struct VoiceMemoRecordingBar: View {
             .font(.system(.caption, design: .monospaced).weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(appearance.palette.secondaryInk)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     @ViewBuilder
@@ -141,6 +152,8 @@ struct VoiceMemoRecordingBar: View {
             } label: {
                 Text("Resume")
                     .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                     .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
             }
             .buttonStyle(.rhymePress)
@@ -152,6 +165,8 @@ struct VoiceMemoRecordingBar: View {
             Label("Stop", systemImage: "stop.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(appearance.palette.recording)
+                .lineLimit(1)
+                .fixedSize()
                 .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
         }
         .buttonStyle(.rhymePress)
