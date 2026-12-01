@@ -133,7 +133,7 @@ class RecordingFailureUiTest {
         // Another song opens while the take records: the pill names the recording song.
         compose.runOnIdle { viewModel.newProject {} }
         compose.waitUntil(10_000) { viewModel.currentProjectId != projectId }
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("memoRecordingSong").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("memoRecordingSong", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(projectId, service.recordingProjectId)
 
         compose.onAllNodesWithTag("micButton").onFirst().performClick()
