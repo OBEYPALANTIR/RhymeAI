@@ -19,10 +19,9 @@ object RhymeConstraint {
      *  (some anchors, "arrival" for one, have no one-syllable rhyme at all). */
     const val SIMPLE_MIN_MONOSYLLABLES = 6
 
-    fun lineEndWord(line: String): String {
-        val lastWord = wordPattern.findAll(line).lastOrNull()?.value ?: return ""
-        return ProsodyAnalyzer.normalizeWord(lastWord)
-    }
+    /** The last lexical word; a match that is only apostrophes (a closing quote) is skipped. */
+    fun lineEndWord(line: String): String =
+        wordPattern.findAll(line).map { ProsodyAnalyzer.normalizeWord(it.value) }.lastOrNull { it.isNotEmpty() } ?: ""
 
     /** Allowed ending words for a target word, best rhymes first; empty when
      *  the dictionary doesn't know the word. [complexity] shapes the list the

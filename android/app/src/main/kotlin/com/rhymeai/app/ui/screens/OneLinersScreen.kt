@@ -377,11 +377,15 @@ private fun SwipeableLineRow(
     onTrash: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    // The state is saved once per row and keeps its first confirmValueChange, so the
+    // swipe reads the current actions, which carry the line's current words.
+    val currentOnSend by rememberUpdatedState(onSend)
+    val currentOnTrash by rememberUpdatedState(onTrash)
     // Both swipes act and spring back: a trashed row leaves when the pool changes.
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
         when (value) {
-            SwipeToDismissBoxValue.StartToEnd -> onSend()
-            SwipeToDismissBoxValue.EndToStart -> onTrash()
+            SwipeToDismissBoxValue.StartToEnd -> currentOnSend()
+            SwipeToDismissBoxValue.EndToStart -> currentOnTrash()
             SwipeToDismissBoxValue.Settled -> Unit
         }
         false
