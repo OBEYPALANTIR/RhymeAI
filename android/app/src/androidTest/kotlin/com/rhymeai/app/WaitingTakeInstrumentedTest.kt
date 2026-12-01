@@ -334,4 +334,23 @@ class WaitingTakeInstrumentedTest {
             service.insideCancelForTest = null
         }
     }
+
+    @Test fun teardownWhileRecordingFinishesAndSavesTheTakeInsteadOfDeletingIt() = runBlocking<Unit> {
+        // The app going away mid-take (ViewModel.onCleared) keeps the take, saved to its song.
+        val take = service.startRecording("song")
+        assertEquals("song", service.recordingProjectId)
+        kotlinx.coroutines.delay(1_500)
+        val saving = service.release()
+        // The recorder is stopped and the microphone free before release returns.
+        assertFalse(service.isRecording)
+        assertNull(service.recordingProjectId)
+        assertNull(com.rhymeai.app.service.MicrophoneOwner.current)
+        requireNotNull(saving) { "A take was recording, so teardown must save it" }.join()
+        val saved = RecordingFiles.memoDirectory(owned, "song").listFiles().orEmpty().toList()
+        assertEquals(listOf(take.name), saved.map { it.name })
+        assertEquals(VoiceMemoService.Inspection.FINALIZED, service.inspectFinalized(saved.single()))
+        assertEquals(1, catalog.records.size)
+        assertFalse(take.exists())
+        assertFalse(File(take.parentFile, take.name + ".take").exists())
+    }
 }
