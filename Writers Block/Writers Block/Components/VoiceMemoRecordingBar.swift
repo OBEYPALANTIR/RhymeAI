@@ -70,8 +70,11 @@ struct VoiceMemoRecordingBar: View {
             // title is not squeezed to a few letters.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2)
+                    // The clock joins the buttons' row, so "Recording" keeps the
+                    // whole width and never breaks inside the word.
+                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2, showsClock: false)
                     HStack(spacing: RhymeAITokens.Spacing.sm) {
+                        elapsedClock(service: service)
                         Spacer(minLength: 0)
                         recordingButtons(service: service, songTitle: songTitle)
                     }
@@ -91,7 +94,7 @@ struct VoiceMemoRecordingBar: View {
     }
 
     /// The recording glyph, status, song and clock, on one line group.
-    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int) -> some View {
+    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int, showsClock: Bool = true) -> some View {
         let palette = appearance.palette
         return HStack(spacing: RhymeAITokens.Spacing.sm) {
             Image(systemName: service.isInterrupted ? "pause.circle.fill" : "record.circle")
@@ -110,11 +113,17 @@ struct VoiceMemoRecordingBar: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: RhymeAITokens.Spacing.xs)
-            Text(Self.elapsedText(service.recordingElapsed))
-                .font(.system(.caption, design: .monospaced).weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(palette.secondaryInk)
+            if showsClock {
+                elapsedClock(service: service)
+            }
         }
+    }
+
+    private func elapsedClock(service: VoiceMemoService) -> some View {
+        Text(Self.elapsedText(service.recordingElapsed))
+            .font(.system(.caption, design: .monospaced).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(appearance.palette.secondaryInk)
     }
 
     @ViewBuilder
