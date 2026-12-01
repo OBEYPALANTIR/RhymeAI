@@ -457,6 +457,8 @@ struct EditorView: View {
     private var micButton: some View {
         FloatingMicButton(
             service: viewModel.voiceMemoService,
+            projectId: viewModel.currentProjectId,
+            recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
             growsTowardTrailing: clusterOnLeadingEdge,
             ensureProjectId: { viewModel.ensureProjectForRecording() }
         )
