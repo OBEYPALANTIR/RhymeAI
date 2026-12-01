@@ -164,7 +164,7 @@ struct ProjectsView: View {
                             Button(role: .destructive) {
                                 pendingDeleteProject = project
                             } label: {
-                                Label("Trash", systemImage: "xmark")
+                                Label("Move to Trash", systemImage: "trash")
                             }
                         }
                     }
@@ -172,7 +172,7 @@ struct ProjectsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(AppWritingBackground())
-            .navigationTitle("Song Projects")
+            .navigationTitle("Songs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
