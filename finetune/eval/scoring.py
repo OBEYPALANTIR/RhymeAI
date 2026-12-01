@@ -582,11 +582,12 @@ def find_rhymes(word, perfect_limit=60, near_limit=30, multi_limit=30,
 
 
 def line_end_word(line):
-    """RhymeConstraint.lineEndWord."""
-    matches = WORD_PATTERN.findall(line)
-    if not matches:
-        return ""
-    return normalize_word(matches[-1])
+    """RhymeConstraint.lineEndWord: a match that is only apostrophes (a closing quote) is skipped."""
+    for match in reversed(WORD_PATTERN.findall(line)):
+        word = normalize_word(match)
+        if word:
+            return word
+    return ""
 
 
 # RhymeConstraint.CANDIDATE_LIMIT: words the prompt lists as allowed endings.

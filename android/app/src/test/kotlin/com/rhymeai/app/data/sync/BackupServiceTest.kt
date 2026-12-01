@@ -2999,6 +2999,18 @@ class BackupServiceTest {
     }
 
     @Test
+    fun aRecoveryWithNothingToDownloadNeedsNoStorageReserve() = runBlocking<Unit> {
+        var free = Long.MAX_VALUE
+        val device = secondDevice("full", usableSpace = { free })
+        val (fresh, freshService) = lostAfterAFreshBackup(device = device)
+        assertEquals(2, recoverOldest(freshService, fresh).recordingsAdded)
+
+        // The phone fills up. Recovering the same revision again downloads nothing, so it needs no room.
+        free = 0L
+        assertEquals(RecoverySummary(songsAdded = 0, recordingsAdded = 0, alreadyHere = 2), recoverOldest(freshService, fresh))
+    }
+
+    @Test
     fun theSameWordsHereWithAnotherTakeDoNotHideTheRecoveredSong() = runBlocking<Unit> {
         val (fresh, freshService) = lostAfterAFreshBackup()
         fresh.saveProjects(listOf(song("mine", lyrics = "lyrics of one").copy(title = "one")))
