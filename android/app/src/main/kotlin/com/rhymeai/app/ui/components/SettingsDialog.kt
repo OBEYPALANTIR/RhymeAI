@@ -6,12 +6,10 @@ import com.rhymeai.app.data.sync.backupStatusLine
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.ContentTransform
@@ -122,8 +120,6 @@ import com.rhymeai.app.ui.theme.outlineStrongColorFor
 import com.rhymeai.app.ui.theme.placeholderColorFor
 import com.rhymeai.app.ui.theme.subtleColorFor
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -142,9 +138,6 @@ internal fun SettingsDialog(
     onApplyAISettings: suspend (AIProvider, AIModel, Map<AIProvider, String>) -> Result<Unit>,
     hasCloudAISharingConsent: (AIProvider, com.rhymeai.app.CloudAISharingScope) -> Boolean = { _, _ -> false },
     onCloudAISharingConsentChange: (AIProvider, com.rhymeai.app.CloudAISharingScope, Boolean) -> Unit = { _, _, _ -> },
-    onSaveProvider: (AIProvider) -> Unit,
-    onSaveModel: (AIModel) -> Unit,
-    onRegisterLocalModel: (String, String) -> Unit,
     onSelectSavedLocalModel: (String) -> Unit,
     onUnloadLocalModel: () -> Unit,
     // Gemma download state lives in MainViewModel so it survives leaving this
@@ -157,9 +150,16 @@ internal fun SettingsDialog(
     gemmaDownloadRevision: Int = 0,
     verifiedGemmaFileNames: Set<String> = emptySet(),
     onStartGemmaDownload: (GemmaDownload) -> Unit = {},
-    onUseDownloadedGemma: suspend (GemmaDownload) -> Boolean = { false },
+    onUseDownloadedGemma: (GemmaDownload) -> Unit = {},
     onDeleteDownloadedGemma: (GemmaDownload) -> Unit = {},
     gemmaDeletingModel: GemmaDownload? = null,
+    // A custom import or a "Use" runs in MainViewModel so closing Settings does not cancel it;
+    // the dialog renders its state and follows its completions.
+    localModelInstalling: Boolean = false,
+    localModelImportError: String? = null,
+    localModelInstallCompletions: Int = 0,
+    onImportLocalModel: (Uri) -> Unit = {},
+    onClearLocalModelImportError: () -> Unit = {},
     // True while a suggestion, rewrite or synonym request is running on the local model.
     localModelGenerating: Boolean = false,
     // Backup
@@ -231,10 +231,21 @@ internal fun SettingsDialog(
     // until the user opens it — General stays scannable.
     var syncSectionExpanded by remember { mutableStateOf(false) }
 
-    // File picker for local models
-    var copyingFile by remember { mutableStateOf(false) }
-    var copyError by remember { mutableStateOf<String?>(null) }
+    // Local model import or "Use" in progress, and the last import failure.
+    val copyingFile = localModelInstalling
+    val copyError = localModelImportError
     val coroutineScope = rememberCoroutineScope()
+
+    // An import or "Use" that selects its model while Settings is open shows here as applied;
+    // one that finished while Settings was closed is already in currentProvider.
+    val installCompletionsAtOpen = remember { localModelInstallCompletions }
+    LaunchedEffect(localModelInstallCompletions) {
+        if (localModelInstallCompletions != installCompletionsAtOpen) {
+            selectedProvider = AIProvider.LOCAL
+            selectedModel = AIModel.LOCAL_MODEL
+            saved = true
+        }
+    }
 
     var gemmaToDelete by remember { mutableStateOf<GemmaDownload?>(null) }
     gemmaToDelete?.let { model ->
@@ -246,7 +257,7 @@ internal fun SettingsDialog(
             confirmButton = {
                 TextButton(onClick = {
                     gemmaToDelete = null
-                    copyError = null // an older import error must not hide a delete failure
+                    onClearLocalModelImportError() // an older import error must not hide a delete failure
                     onDeleteDownloadedGemma(model)
                 }) {
                     Text("Delete", color = colorScheme.error)
@@ -258,74 +269,10 @@ internal fun SettingsDialog(
         )
     }
 
-    fun useDownloadedModel(model: GemmaDownload) {
-        copyingFile = true
-        coroutineScope.launch {
-            try {
-                if (onUseDownloadedGemma(model)) {
-                    selectedProvider = AIProvider.LOCAL
-                    selectedModel = AIModel.LOCAL_MODEL
-                    saved = true
-                }
-            } finally {
-                copyingFile = false
-            }
-        }
-    }
-
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            copyingFile = true
-            copyError = null
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    val inputStream = context.contentResolver.openInputStream(it)
-                        ?: throw Exception("Cannot open file")
-                    val sourceName = context.contentResolver.query(
-                        it,
-                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    } ?: "Custom Model.gguf"
-                    val fileName = "custom-${java.util.UUID.randomUUID()}.gguf"
-                    val destFile = File(context.filesDir, fileName)
-                    val maxBytes = maxLocalModelImportBytes(context.filesDir)
-                    val declaredBytes = context.contentResolver
-                        .openAssetFileDescriptor(it, "r")
-                        ?.use { descriptor -> descriptor.length }
-                        ?: -1L
-                    if (declaredBytes > maxBytes) {
-                        throw IllegalArgumentException("Model file is too large for this device.")
-                    }
-                    copyLocalModelAtomically(inputStream, destFile, maxBytes)
-                    withContext(Dispatchers.Main) {
-                        copyingFile = false
-                        selectedProvider = AIProvider.LOCAL
-                        selectedModel = AIModel.LOCAL_MODEL
-                        onSaveProvider(AIProvider.LOCAL)
-                        onSaveModel(AIModel.LOCAL_MODEL)
-                        onRegisterLocalModel(
-                            destFile.absolutePath,
-                            sourceName.substringBeforeLast('.').ifBlank { "Custom Model" }
-                        )
-                        saved = true
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    Log.w("RhymeAI", "Local model file copy failed", e)
-                    withContext(Dispatchers.Main) {
-                        copyingFile = false
-                        copyError = "Failed to load file: ${e.message}"
-                    }
-                }
-            }
-        }
+        uri?.let(onImportLocalModel)
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -734,7 +681,7 @@ internal fun SettingsDialog(
                                         OutlinedButton(
                                             onClick = {
                                                 if (isInstalled) {
-                                                    useDownloadedModel(model)
+                                                    onUseDownloadedGemma(model)
                                                 } else {
                                                     onStartGemmaDownload(model)
                                                 }
@@ -883,7 +830,7 @@ internal fun SettingsDialog(
                                         }
                                         copyError != null -> {
                                             TextButton(onClick = {
-                                                copyError = null
+                                                onClearLocalModelImportError()
                                                 filePicker.launch(arrayOf("*/*"))
                                             }) {
                                                 Text("Try again")

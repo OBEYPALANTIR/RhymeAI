@@ -34,6 +34,8 @@ struct MacWorkspaceView: View {
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             detailPane
+                // The Mac has no mic pill: the bar shows every take, on every page.
+                .voiceMemoRecordingBar()
                 .frame(minWidth: detailLeadingInset.map { max(0, Self.detailMinWidth - $0) }, maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { detailLeadingInset = $0 }
                 .background(appearance.palette.canvas)
