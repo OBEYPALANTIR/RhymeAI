@@ -98,6 +98,12 @@
     <string name="voice_memo_finish_failed">The recording didn\'t finish, so it wasn\'t saved. Try recording again.</string>
     <string name="voice_memo_save_failed">Couldn\'t save the recording. Free up storage, then tap Retry.</string>
     <string name="voice_memo_retry">Retry</string>
+    <string name="voice_memo_save_failed_waiting">Couldn\'t save the recording. It waits in the song\'s recordings; free up storage, then tap Retry there.</string>
+    <string name="voice_memo_recording_in">Recording in %1$s</string>
+    <string name="voice_memo_stop_recording_in">Stop recording in %1$s</string>
+    <string name="voice_memo_notification_channel">Voice memo recording</string>
+    <string name="voice_memo_notification_title">Recording voice memo · %1$s</string>
+    <string name="voice_memo_notification_stop">Stop</string>
 
     <!-- Misc -->
     <string name="dialog_got_it">Got it</string>

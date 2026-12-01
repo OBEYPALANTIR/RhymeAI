@@ -170,6 +170,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -515,6 +516,21 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     val pdfLauncher = rememberExportDocumentLauncher(ExportFormat.PDF, ::consumeExportUri)
     val lrcLauncher = rememberExportDocumentLauncher(ExportFormat.LRC, ::consumeExportUri)
 
+    // Android 13+: the notification that keeps Stop at hand while a memo records in the background.
+    // Asked once per launch at the first memo; recording never waits for it or needs it.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) com.rhymeai.app.service.VoiceMemoRecordingService.refresh() }
+
+    fun askToShowRecordingNotification() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        if (viewModel.recordingNotificationAsked) return
+        viewModel.recordingNotificationAsked = true
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     // Runtime RECORD_AUDIO permission for the mic FAB — grants lead straight to recording start.
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -528,6 +544,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             val projectId = viewModel.ensureProjectForRecording()
                             viewModel.voiceMemoService.startRecording(projectId)
                         }
+                            .onSuccess { askToShowRecordingNotification() }
                             .onFailure {
                                 snackbarHostState.showSnackbar(
                                     context.getString(R.string.voice_memo_record_failed)
@@ -582,6 +599,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         val projectId = viewModel.ensureProjectForRecording()
                         viewModel.voiceMemoService.startRecording(projectId)
                     }
+                        .onSuccess { askToShowRecordingNotification() }
                         .onFailure {
                             snackbarHostState.showSnackbar(
                                 context.getString(R.string.voice_memo_record_failed)
@@ -1500,6 +1518,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 }
 
                 // Animated mic/pill — expands into the recording spectralizer, toward the centre.
+                val recordingOtherSong = viewModel.voiceMemoOtherSongTitle
                 val micButton: @Composable () -> Unit = {
                     val micPillInteractionSource = remember { MutableInteractionSource() }
                     val micPressScale = rememberPressScale(micPillInteractionSource)
@@ -1548,10 +1567,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 }
                             }
                             .semantics {
-                                contentDescription = if (memoService.isRecording)
-                                    "Stop recording"
-                                else
-                                    context.getString(R.string.voice_memo_open_sheet)
+                                contentDescription = when {
+                                    !memoService.isRecording -> context.getString(R.string.voice_memo_open_sheet)
+                                    recordingOtherSong != null -> context.getString(R.string.voice_memo_stop_recording_in, recordingOtherSong)
+                                    else -> context.getString(R.string.voice_memo_stop_recording)
+                                }
                             }
                     ) {
                         // Spectralizer content fades in from the same spring progress.
@@ -1575,6 +1595,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             // Glyph, elapsed time, then meter outward from the glyph; the newest bar
                             // stays beside the glyph, so the left hand mirrors the meter.
                             val meter: @Composable RowScope.() -> Unit = {
+                            // Recording into another song (the writer switched songs): the pill names
+                            // that song in the meter's place; Stop still saves the take there.
+                            if (recordingOtherSong != null) {
+                                Text(
+                                    text = stringResource(R.string.voice_memo_recording_in, recordingOtherSong),
+                                    fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = if (chromeLeft) TextAlign.End else TextAlign.Start,
+                                    modifier = Modifier.weight(1f).testTag("memoRecordingSong")
+                                )
+                            } else
                             Canvas(
                                 modifier = Modifier
                                     .weight(1f)

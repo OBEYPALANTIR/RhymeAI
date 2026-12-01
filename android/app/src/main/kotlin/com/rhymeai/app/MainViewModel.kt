@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.edit
@@ -67,7 +68,9 @@ import com.rhymeai.app.service.AIService
 import com.rhymeai.app.service.LocalModelService
 import com.rhymeai.app.service.LocalModelOperationGate
 import com.rhymeai.app.service.SyntheticGenerationCapture
+import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.service.VoiceMemoService
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.util.LyricTokenizer
 import com.rhymeai.app.util.ProsodyAnalyzer
 import com.rhymeai.app.util.EditHistory
@@ -498,6 +501,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var showSongNotebook by mutableStateOf(false)
     var persistenceError by mutableStateOf<String?>(null)
     private var queuedNavigation: (() -> Unit)? = null
+
+    // --- A song memo recording in the background ---
+
+    /** What the indicators call a song: the editor's live title for the open song, else its saved one. */
+    private fun memoSongTitle(projectId: String?): String = VoiceMemoSession.songTitle(
+        if (projectId == null || projectId == currentProjectId) title else projects.firstOrNull { it.id == projectId }?.title
+    )
+
+    /** The song a memo is recording into (for the start screen and One Liners); null when none records. */
+    val voiceMemoSongTitle: String?
+        get() = if (voiceMemoService.isRecording) memoSongTitle(voiceMemoService.recordingProjectId) else null
+
+    /** The recording song when the editor shows a different one (the pill names it); null otherwise. */
+    val voiceMemoOtherSongTitle: String?
+        get() = VoiceMemoSession.otherSong(voiceMemoService.recordingProjectId, currentProjectId)?.let(::memoSongTitle)
+
+    /** Asked once per launch, at the first memo, so the recording notification can show (Android 13+). */
+    var recordingNotificationAsked = false
+
+    private var memoStopJob: Job? = null
+
+    /**
+     * Stops the memo from outside the editor (start screen, One Liners, the notification) and
+     * saves the take to the song it was started in. A failure is reported in [persistenceError];
+     * a take that could not be saved waits in that song's recordings for Retry.
+     */
+    fun stopVoiceMemo() {
+        if (memoStopJob?.isActive == true || !voiceMemoService.isRecording) return
+        memoStopJob = viewModelScope.launch {
+            try {
+                voiceMemoService.stopRecording()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val app = getApplication<Application>()
+                persistenceError = app.getString(
+                    if (error is VoiceMemoService.RecordingNotFinishedException) R.string.voice_memo_finish_failed
+                    else R.string.voice_memo_save_failed_waiting
+                )
+            }
+        }
+    }
+
+    init {
+        // The notification's Stop is this ViewModel's Stop; the foreground service follows the take.
+        VoiceMemoRecordingService.stopHandler = ::stopVoiceMemo
+        viewModelScope.launch {
+            var previous: String? = null
+            snapshotFlow { voiceMemoService.recordingProjectId }.collect { current ->
+                when (VoiceMemoSession.foregroundCommand(previous, current)) {
+                    // Android 14+ refuses a microphone service without the permission; a take
+                    // recording without it (test seeding) has no notification to show.
+                    VoiceMemoSession.ForegroundCommand.START -> if (
+                        androidx.core.content.ContextCompat.checkSelfPermission(getApplication<Application>(), android.Manifest.permission.RECORD_AUDIO) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        VoiceMemoRecordingService.show(
+                            getApplication<Application>(), memoSongTitle(current), voiceMemoService.recordingStartedAtMs
+                        )
+                    }
+                    VoiceMemoSession.ForegroundCommand.STOP -> VoiceMemoRecordingService.hide()
+                    VoiceMemoSession.ForegroundCommand.NONE -> Unit
+                }
+                previous = current
+            }
+        }
+    }
 
     /** A draft is being saved before navigation; a navigation asked for meanwhile waits for it. */
     var savingBeforeNavigation by mutableStateOf(false)
@@ -3386,7 +3456,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             localModelService.close()
         } finally {
             com.rhymeai.app.data.recording.RecordingTransitions.beforeBytesMove = null
-            voiceMemoService.release()
+            if (VoiceMemoRecordingService.stopHandler == this::stopVoiceMemo) VoiceMemoRecordingService.stopHandler = null
+            // Teardown stops and saves a memo, never discards it; the notification stays up (and
+            // the process with it) until the save has finished.
+            val saving = voiceMemoService.release()
+            if (saving == null) {
+                VoiceMemoRecordingService.hide()
+            } else {
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                saving.invokeOnCompletion { main.post { VoiceMemoRecordingService.hide() } }
+            }
             // Stopping finishes the take's file; with the capture gone it is cleared with the other abandoned pending takes.
             oneLinerCaptures.current?.recorder?.stop()
             super.onCleared()

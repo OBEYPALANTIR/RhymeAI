@@ -64,7 +64,9 @@ fun WelcomeScreen(
     onTemplates: () -> Unit,
     recentSongTitle: String? = null,
     onContinue: () -> Unit = {},
-    onOneLiners: (OneLinerAction) -> Unit = {}
+    onOneLiners: (OneLinerAction) -> Unit = {},
+    /** A song memo's recording pill with Stop, shown while one records; null otherwise. */
+    recordingBar: (@Composable () -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -85,7 +87,9 @@ fun WelcomeScreen(
                 .wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max = DesignTokens.Drawer.expandedWidth)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = DesignTokens.Spacing.xl, vertical = verticalSpacing),
+                .padding(horizontal = DesignTokens.Spacing.xl, vertical = verticalSpacing)
+                // The recording pill floats at the bottom; the last card scrolls clear of it.
+                .padding(bottom = if (recordingBar != null) DesignTokens.Touch.minTarget + DesignTokens.Spacing.lg else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -172,6 +176,15 @@ fun WelcomeScreen(
                     WelcomeCardAction(Icons.Default.Mic, "Record", "Record a one liner") { onOneLiners(OneLinerAction.RECORD) }
                     WelcomeCardAction(Icons.Default.Keyboard, "Type", "Type a one liner") { onOneLiners(OneLinerAction.TYPE) }
                 }
+            }
+        }
+        if (recordingBar != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = DesignTokens.Spacing.xl)
+            ) {
+                recordingBar()
             }
         }
     }
