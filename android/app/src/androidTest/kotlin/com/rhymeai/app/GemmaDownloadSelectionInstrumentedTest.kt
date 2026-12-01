@@ -207,6 +207,34 @@ class GemmaDownloadSelectionInstrumentedTest {
     }
 
     @Test
+    fun aProviderAppliedDuringUseKeepsItsSelection() {
+        val gate = CompletableDeferred<Unit>()
+        LocalModelTestHooks.beforeUseValidation = gate
+        try {
+            var started = false
+            onMain { started = viewModel.useDownloadedGemmaFromSettings(download) }
+            assertTrue(started)
+            // Settings reopened and a cloud provider applied while the check runs.
+            onMain {
+                viewModel.saveProvider(AIProvider.GEMINI)
+                viewModel.saveModel(AIModel.entries.first { it.provider == AIProvider.GEMINI })
+            }
+            gate.complete(Unit)
+            waitUntil("Use should finish") { !viewModel.localModelInstalling }
+
+            assertEquals(AIProvider.GEMINI, viewModel.selectedProvider)
+            assertTrue(
+                "the model should still be installed",
+                viewModel.savedLocalModels.any { it.fileName == file.name }
+            )
+            assertEquals(0, viewModel.localModelInstallCompletions)
+        } finally {
+            LocalModelTestHooks.beforeUseValidation = null
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
     fun importFromSettingsCopiesAndSelectsTheModel() {
         val source = object : LocalModelImportSource {
             override fun open(): InputStream = ByteArrayInputStream(file.readBytes())

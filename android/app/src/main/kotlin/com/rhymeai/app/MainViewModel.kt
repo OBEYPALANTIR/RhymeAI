@@ -3618,8 +3618,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         if (gemmaDeletingModel?.fileName == model.fileName) return false
         val deletesAtStart = gemmaDeleteCounts[model.fileName]
+        // "Use now" is itself a choice; a provider or model applied during the check still wins.
+        val selectIfRevision = choiceRevisionAtStart ?: ++modelChoiceRevision
         if (choiceRevisionAtStart == null) {
-            modelChoiceRevision++
             LocalModelTestHooks.beforeUseValidation?.await()
         }
         val destFile = java.io.File(getApplication<android.app.Application>().filesDir, model.fileName)
@@ -3642,7 +3643,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = model.label,
             isCustom = false,
             verifiedCatalogSha256 = model.sha256,
-            select = choiceRevisionAtStart == null || choiceRevisionAtStart == modelChoiceRevision
+            select = selectIfRevision == modelChoiceRevision
         )
         return true
     }
@@ -3701,7 +3702,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 gemmaDownloadError = "Failed to use ${model.label}: ${error.message}"
                 null
             }
-        ) { useDownloadedGemma(model) }
+        ) {
+            // Counts as a completion only when the model became the selection: Settings stays
+            // usable during the check, and a provider applied meanwhile keeps its choice.
+            useDownloadedGemma(model) &&
+                selectedProvider == AIProvider.LOCAL && selectedLocalModelId == model.fileName
+        }
 
     internal fun startGemmaDownload(model: com.rhymeai.app.ui.components.GemmaDownload) {
         if (gemmaDownloadingModel != null || gemmaDeletingModel?.fileName == model.fileName) return
