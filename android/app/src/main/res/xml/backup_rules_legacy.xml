@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pre-API-31 equivalent of backup_rules.xml. -->
+<!-- Pre-API-31 equivalent of backup_rules.xml (cloud backup only; see that file for why the models are excluded). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="rhymeai_secure_keys.xml" />
+    <exclude domain="file" path="gemma-4-E2B-it-rhymeai-Q4_K_M.gguf" />
+    <exclude domain="file" path="gemma-4-E4B-it-rhymeai-Q4_K_M.gguf" />
+    <exclude domain="file" path="local_model.gguf" />
 </full-backup-content>
