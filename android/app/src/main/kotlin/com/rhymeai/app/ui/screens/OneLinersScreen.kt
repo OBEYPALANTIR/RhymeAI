@@ -297,18 +297,17 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 SnackbarHost(snackbarHostState, Modifier.padding(horizontal = DesignTokens.Spacing.lg))
-                if (memoSongTitle != null) {
-                    com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
-                        songTitle = memoSongTitle,
-                        elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
-                        onStop = viewModel::stopVoiceMemo,
-                        modifier = Modifier
-                            .padding(horizontal = DesignTokens.Rhythm.standard)
-                            .padding(bottom = DesignTokens.Rhythm.related)
-                    )
-                }
                 // The editor's UnBlock + mic geometry: trailing edge (leading for the left hand).
                 val hand = viewModel.dominantHand
+                com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
+                    songTitle = memoSongTitle,
+                    hand = hand,
+                    elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
+                    onStop = viewModel::stopVoiceMemo,
+                    modifier = Modifier
+                        .padding(horizontal = DesignTokens.Rhythm.standard)
+                        .padding(bottom = DesignTokens.Rhythm.related)
+                )
                 CaptureButtons(
                     hand = hand,
                     recording = captures.current?.recorder?.isRecording == true,
