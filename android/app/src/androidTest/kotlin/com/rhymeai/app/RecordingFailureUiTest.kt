@@ -121,6 +121,28 @@ class RecordingFailureUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("1 recording waiting to be saved").fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test fun aTakeKeepsRecordingIntoItsSongAfterASongSwitchAndStopSavesItThere() {
+        failing.failWrites = false
+        val service = viewModel.voiceMemoService
+        val id = "3c1b9a7e-2d4f-4b6a-9e8d-7f6a5b4c3d2e"
+        val take = File(RecordingFiles.stagingDirectory(filesDir, projectId).apply { mkdirs() }, "$id.m4a")
+            .apply { writeBytes(ByteArray(64) { it.toByte() }) }
+        TestRecordings.startMarker(take, id)
+        compose.runOnIdle { service.seedRecordingForTesting(take) }
+
+        // Another song opens while the take records: the pill names the recording song.
+        compose.runOnIdle { viewModel.newProject {} }
+        compose.waitUntil(10_000) { viewModel.currentProjectId != projectId }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("memoRecordingSong").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(projectId, service.recordingProjectId)
+
+        compose.onAllNodesWithTag("micButton").onFirst().performClick()
+        compose.waitUntil(10_000) { !service.isRecording && !take.exists() }
+        // Saved to the song it was started in, not the one on screen.
+        assertEquals(listOf("$id.m4a"), RecordingFiles.memoDirectory(filesDir, projectId).list().orEmpty().toList())
+        assertEquals(projectId, failing.records.single().projectId)
+    }
+
     @Test fun aRenameWhoseRecordCannotBeWrittenShowsAnErrorAndKeepsTheName() {
         val take = File(RecordingFiles.memoDirectory(filesDir, projectId).apply { mkdirs() }, "Take.m4a")
             .apply { writeBytes(ByteArray(64) { it.toByte() }) }
