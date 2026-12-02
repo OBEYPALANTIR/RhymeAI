@@ -436,8 +436,20 @@ class NewFeatureUiTest {
     }
 
     @Test
-    fun lyricViewportStopsAboveWritingActions() {
+    fun lyricViewportExtendsBehindFloatingChromeAndLastLineScrollsClear() {
         openNewSong()
+
+        val lyrics = (1..40).joinToString("\n") { line ->
+            if (line == 40) "Final lyric line stays clear" else "Floating viewport test line $line"
+        }
+        val editor = composeRule.onNodeWithTag("lyricsEditor")
+        editor.performClick().performTextInput(lyrics)
+        composeRule.runOnIdle {
+            scenario?.onActivity { activity ->
+                activity.window?.decorView?.clearFocus()
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000) { imeBottomPx() == 0 }
 
         val viewportBounds = composeRule.onNodeWithTag("editorScrollContainer")
             .assertIsDisplayed()
@@ -447,8 +459,17 @@ class NewFeatureUiTest {
             .getUnclippedBoundsInRoot()
 
         assertTrue(
-            "The readable lyric viewport must end above UnBlock",
-            viewportBounds.bottom.value <= unBlockBounds.top.value
+            "The lyric scroll viewport must extend behind the floating UnBlock button with no opaque band",
+            viewportBounds.bottom.value > unBlockBounds.top.value
+        )
+
+        repeat(4) {
+            composeRule.onNodeWithTag("editorScrollContainer").performTouchInput { swipeUp() }
+        }
+        val editorBottomAfterScroll = editor.getUnclippedBoundsInRoot().bottom.value
+        assertTrue(
+            "Scrolling to the bottom must bring the last lyric line clear above UnBlock",
+            editorBottomAfterScroll <= unBlockBounds.top.value
         )
     }
 
@@ -498,8 +519,12 @@ class NewFeatureUiTest {
             .getUnclippedBoundsInRoot()
         val keyboardTop = decorHeightPx() - imeBottomPx()
         assertTrue(
-            "Long lyrics must stop above UnBlock",
-            viewportBounds.bottom.value <= unBlockBounds.top.value
+            "The lyric viewport must extend behind UnBlock above the keyboard",
+            viewportBounds.bottom.value > unBlockBounds.top.value
+        )
+        assertTrue(
+            "The lyric viewport must stop above the keyboard",
+            viewportBounds.bottom.value <= keyboardTop
         )
         assertTrue(
             "UnBlock must remain above the keyboard",
