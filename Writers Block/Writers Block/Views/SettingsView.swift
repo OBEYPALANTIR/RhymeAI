@@ -7,6 +7,8 @@ struct SettingsView: View {
     @EnvironmentObject private var ggufDownloadManager: GGUFDownloadManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.appAppearanceStyle) var appearance
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -36,16 +38,17 @@ struct SettingsView: View {
         #else
         NavigationStack {
             VStack(spacing: 0) {
-                SettingsTabPicker(selection: $selectedTab)
-                    .padding(.horizontal, RhymeAITokens.Spacing.lg)
-                    .padding(.vertical, RhymeAITokens.Spacing.sm)
-
-                Divider()
-
                 ScrollView {
                     settingsContent
                         .padding(.horizontal, RhymeAITokens.Spacing.lg)
                         .padding(.vertical, RhymeAITokens.Spacing.md)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    SettingsTabPicker(selection: $selectedTab)
+                        .padding(.horizontal, RhymeAITokens.Spacing.lg)
+                        .padding(.vertical, RhymeAITokens.Spacing.sm)
+                        .frame(maxWidth: .infinity)
+                        .frostedBarSurface()
                 }
 
                 Divider()
@@ -83,7 +86,15 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(appearance.palette.canvas, for: .navigationBar)
+            .toolbarBackground(
+                FrostedBarSurfacePolicy.usesSolidFallback(
+                    reduceTransparency: reduceTransparency,
+                    increasedContrast: colorSchemeContrast == .increased
+                )
+                    ? AnyShapeStyle(appearance.palette.canvas)
+                    : AnyShapeStyle(.bar),
+                for: .navigationBar
+            )
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(appearance.preferredColorScheme, for: .navigationBar)
             .toolbar {

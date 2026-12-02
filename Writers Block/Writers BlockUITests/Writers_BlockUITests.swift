@@ -519,15 +519,16 @@ final class Writers_BlockUITests: XCTestCase {
             )
             let lyricViewport = app.scrollViews["lyricsScrollView"]
             XCTAssertTrue(lyricViewport.waitForExistence(timeout: 3))
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, keyboardFrame.minY + 4)
             print("C1V1 geometry \(configuration.name) keyboard shown: viewport=\(lyricViewport.frame) unblock=\(unblockButton.frame) mic=\(micButton.frame) keyboard=\(keyboardFrame)")
             attachScreenshot(app, name: "lyrics-editor-\(configuration.name)")
 
             lyricViewport.swipeUp()
             XCTAssertFalse(app.keyboards.firstMatch.exists)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, micButton.frame.minY)
             print("C1V1 geometry \(configuration.name) keyboard hidden: viewport=\(lyricViewport.frame) unblock=\(unblockButton.frame) mic=\(micButton.frame)")
             attachScreenshot(app, name: "lyrics-editor-keyboard-hidden-\(configuration.name)")
 
@@ -538,7 +539,7 @@ final class Writers_BlockUITests: XCTestCase {
                 XCTAssertFalse(micButton.exists)
                 focusButton.tap()
                 XCTAssertTrue(unblockButton.waitForExistence(timeout: 3))
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
                 attachScreenshot(app, name: "lyrics-editor-focus-exit-accessibility-xxxl")
             }
 
@@ -571,17 +572,18 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(lyrics.contains("follow music"))
         XCTAssertTrue(lyrics.contains("mellow music"))
         let windowFrame = app.windows.firstMatch.frame
-        XCTAssertNotNil(waitForVisibleKeyboardFrame(in: app, windowFrame: windowFrame))
-        // The scroll viewport clips every visible lyric glyph, including lines after the caret.
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, unblock.frame.minY)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, mic.frame.minY)
+        let keyboardFrame = try XCTUnwrap(waitForVisibleKeyboardFrame(in: app, windowFrame: windowFrame))
+        // The scroll viewport extends behind the floating actions above the keyboard without an opaque band.
+        XCTAssertGreaterThan(viewport.frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, mic.frame.minY)
+        XCTAssertLessThanOrEqual(viewport.frame.maxY, keyboardFrame.minY + 4)
         print("C1V1 geometry earlier caret keyboard shown: viewport=\(viewport.frame) unblock=\(unblock.frame) mic=\(mic.frame)")
         attachScreenshot(app, name: "xxxl-earlier-caret-later-lines-keyboard-shown")
 
         viewport.swipeUp()
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, unblock.frame.minY)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, mic.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, mic.frame.minY)
         attachScreenshot(app, name: "xxxl-earlier-caret-later-lines-keyboard-hidden")
     }
 
@@ -649,8 +651,8 @@ final class Writers_BlockUITests: XCTestCase {
                 XCTAssertNotNil(waitForStableFrame(of: unblock, matching: { window.contains($0) }))
                 XCTAssertTrue(window.contains(mic.frame))
                 XCTAssertFalse(unblock.frame.intersects(mic.frame))
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblock.frame.minY)
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, mic.frame.minY)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, unblock.frame.minY)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, mic.frame.minY)
                 XCTAssertEqual(mic.frame.width, 44, accuracy: 1)
                 if configuration.name == "accessibility-xxxl" {
                     XCTAssertGreaterThan(unblock.frame.width, 180, "UnBlock must have room for its full wordmark")
@@ -702,7 +704,7 @@ final class Writers_BlockUITests: XCTestCase {
             "iPad software keyboard did not appear; shown-state clearance is unverified"
         )
         XCTAssertFalse(unblock.frame.intersects(mic.frame))
-        XCTAssertLessThanOrEqual(app.scrollViews["lyricsScrollView"].frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(app.scrollViews["lyricsScrollView"].frame.maxY, unblock.frame.minY)
         XCTAssertLessThanOrEqual(unblock.frame.maxY, keyboard.minY + 4)
         XCTAssertLessThanOrEqual(mic.frame.maxY, keyboard.minY + 4)
         attachScreenshot(app, name: "regular-width-unblock-accessibility-xxxl-keyboard-shown")

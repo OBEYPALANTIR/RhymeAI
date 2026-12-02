@@ -719,7 +719,7 @@ struct LyricsTextView: UIViewRepresentable {
                 - scrollView.adjustedContentInset.bottom
 
             guard isKeyboardVisible, let window = scrollView.window else {
-                return max(0, insetAdjustedHeight)
+                return max(0, insetAdjustedHeight - parent.bottomOverlayHeight)
             }
 
             let keyboardFrameInWindow = window.convert(keyboardFrameInScreen, from: nil)
