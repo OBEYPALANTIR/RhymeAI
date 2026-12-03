@@ -9,13 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -115,7 +115,8 @@ fun AssistantPanel(
     rhymeContext: RhymeContext,
     modifier: Modifier = Modifier,
     onSuggestionInserted: () -> Unit = {},
-    onModelSetup: () -> Unit = viewModel::openModelSetup
+    onModelSetup: () -> Unit = viewModel::openModelSetup,
+    topBar: (@Composable () -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val appearance = LocalAppAppearance.current
@@ -146,16 +147,23 @@ fun AssistantPanel(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = DesignTokens.Drawer.expandedWidth)
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-        ) {
+        val scrollBody: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = topPadding),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    // widthIn first: after fillMaxWidth the exact width would override the cap.
+                    modifier = Modifier
+                        .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                        .fillMaxWidth()
+                ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -700,6 +708,26 @@ fun AssistantPanel(
                 }
             }
         }
+                }
+            }
+        }
+
+        if (topBar != null) {
+            FrostedTopBarContainer(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                topBar = topBar,
+                content = scrollBody
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                scrollBody(0.dp)
+            }
         }
 
         // The ink burst: the spinner bursts once when a request ends by itself
@@ -739,7 +767,9 @@ fun AssistantPanel(
             },
             enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
             modifier = Modifier
+                .widthIn(max = DesignTokens.Drawer.expandedWidth)
                 .fillMaxWidth()
+                .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
                 .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
                 .height(DesignTokens.Touch.minTarget)
                 .onGloballyPositioned { buttonCoordinates.value = it }

@@ -203,8 +203,10 @@ import com.rhymeai.app.ui.components.WordInspectorSheet
 import com.rhymeai.app.ui.components.analyzeSyllableUnderlines
 import com.rhymeai.app.ui.components.colorSyllableUnderlines
 import com.rhymeai.app.ui.components.rememberSyllableUnderlineMotion
+import com.rhymeai.app.ui.components.LocalImeBottom
 import com.rhymeai.app.ui.components.bottomSafeActionPadding
 import com.rhymeai.app.ui.components.keyboardAwareBottomPadding
+import com.rhymeai.app.ui.components.navigationBarBottomPadding
 import com.rhymeai.app.ui.components.syllableUnderlines
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
@@ -982,15 +984,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val activeRewriteSurfaceHeight = with(density) {
                 activeRewriteSurfaceHeightPx.toDp()
             }
-            val baseViewportInset = keyboardAwareBottomPadding(extra = 0.dp)
-            val fabViewportInset = if (floatingChromeVisible) {
-                baseViewportInset +
-                    DesignTokens.Rhythm.section +
-                    DesignTokens.EditorChrome.fabSize +
-                    DesignTokens.Rhythm.related
-            } else {
-                0.dp
-            }
+            val imeBottom = maxOf(
+                LocalImeBottom.current,
+                with(density) { WindowInsets.ime.getBottom(density).toDp() }
+            )
+            val navBarBottom = navigationBarBottomPadding(extra = 0.dp)
+            val baseViewportInset = maxOf(imeBottom, navBarBottom)
             val rewriteViewportInset = if (rewriteVisible || rewriteReviewVisible) {
                 baseViewportInset +
                     DesignTokens.Rhythm.standard +
@@ -1001,10 +1000,17 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             } else {
                 0.dp
             }
-            val editorViewportBottomInset = maxOf(
-                baseViewportInset,
-                fabViewportInset,
-                rewriteViewportInset
+            val editorViewportBottomInset = editorViewportBottomInset(
+                keyboardVisible = keyboardVisible,
+                imeBottom = imeBottom,
+                rewriteBarVisible = rewriteVisible || rewriteReviewVisible,
+                rewriteViewportInset = rewriteViewportInset
+            )
+            val floatingChromeClearance = editorFloatingChromeClearance(
+                // The recording pill floats in the same row as UnBlock and the mic.
+                fabRowVisible = floatingChromeVisible,
+                navigationBarBottom = navBarBottom,
+                keyboardVisible = keyboardVisible
             )
             BoxWithConstraints(
                 modifier = Modifier
@@ -1013,14 +1019,13 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     .padding(bottom = editorViewportBottomInset)
                     .clipToBounds()
             ) {
-                val trailingScrollSpace = if (keyboardVisible || rewriteVisible || rewriteReviewVisible) {
-                    maxOf(
-                        DesignTokens.Editor.keyboardOffset,
-                        maxHeight * (1f - DesignTokens.Phi.inverse)
-                    )
-                } else {
-                    DesignTokens.Editor.bottomRest
-                }
+                val trailingScrollSpace = editorTrailingScrollSpace(
+                    keyboardVisible = keyboardVisible,
+                    rewriteBarVisible = rewriteVisible || rewriteReviewVisible,
+                    viewportMaxHeight = maxHeight,
+                    floatingChromeClearance = floatingChromeClearance,
+                    navigationBarBottom = navBarBottom
+                )
                 val viewportHeightPx = with(density) { maxHeight.roundToPx() }
                 val editorWidthPx = with(density) {
                     (minOf(maxWidth, DesignTokens.Editor.maxColumnWidth) - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
@@ -1062,8 +1067,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val minSafeTopPx = with(density) {
                     (DesignTokens.Sheet.handleArea + DesignTokens.Spacing.md).roundToPx()
                 }
+                val floatingChromeClearancePx = with(density) { floatingChromeClearance.roundToPx() }
                 val nearbyLineContextPx = if (keyboardVisible) lineHeightPx * 2 else lineHeightPx
-                val maxSafeBottomPx = (viewportHeightPx - nearbyLineContextPx)
+                val maxSafeBottomPx = (viewportHeightPx - floatingChromeClearancePx - nearbyLineContextPx)
                     .coerceAtLeast(minSafeTopPx + lineHeightPx)
                 val rangeSelectionActive = activeRangeStart != activeRangeEnd || viewModel.hasActiveRewrite
                 val selectedRangeSafeBottomPx = if (keyboardVisible || rangeSelectionActive) {
@@ -1864,7 +1870,59 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val rhymeContext = remember(viewModel.lyrics, viewModel.cursorPosition, viewModel.activeRhymeScheme) {
                 viewModel.computeRhymeContext()
             }
-            Column(
+            AssistantPanel(
+                viewModel = viewModel,
+                rhymeContext = rhymeContext,
+                onSuggestionInserted = { dismissAssistantSheet() },
+                onModelSetup = viewModel::openModelSetup,
+                topBar = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(DesignTokens.Sheet.handleArea)
+                            .pointerInput(showBottomSheet, fullSheetHeightPx, animationsEnabled) {
+                                val velocityTracker = VelocityTracker()
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        velocityTracker.resetTracking()
+                                        assistantSheetOffset.snapTo(assistantSheetOffset.value)
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        velocityTracker.addPointerInputChange(change)
+                                        assistantSheetOffset.snapTo(
+                                            (assistantSheetOffset.value + dragAmount)
+                                                .coerceIn(0f, fullSheetHeightPx)
+                                        )
+                                    },
+                                    onDragEnd = { settleAssistantSheetDrag(velocityTracker.calculateVelocity().y) },
+                                    onDragCancel = { settleAssistantSheetDrag(0f) }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(DesignTokens.Sheet.handleWidth)
+                                .height(DesignTokens.Sheet.handleHeight)
+                                .background(colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
+                        )
+                        IconButton(
+                            onClick = { dismissAssistantSheet() },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = DesignTokens.Spacing.sm)
+                                .size(DesignTokens.Touch.minTarget)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close assistant",
+                                tint = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     // Clamped so an upward release cannot spring the sheet past the top edge.
@@ -1874,65 +1932,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         paneTitle = "Assistant"
                         contentDescription = "Assistant panel"
                     }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(DesignTokens.Sheet.handleArea)
-                        .pointerInput(showBottomSheet, fullSheetHeightPx, animationsEnabled) {
-                            val velocityTracker = VelocityTracker()
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    velocityTracker.resetTracking()
-                                    assistantSheetOffset.snapTo(assistantSheetOffset.value)
-                                },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    velocityTracker.addPointerInputChange(change)
-                                    assistantSheetOffset.snapTo(
-                                        (assistantSheetOffset.value + dragAmount)
-                                            .coerceIn(0f, fullSheetHeightPx)
-                                    )
-                                },
-                                onDragEnd = { settleAssistantSheetDrag(velocityTracker.calculateVelocity().y) },
-                                onDragCancel = { settleAssistantSheetDrag(0f) }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(DesignTokens.Sheet.handleWidth)
-                            .height(DesignTokens.Sheet.handleHeight)
-                            .background(colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
-                    )
-                    IconButton(
-                        onClick = { dismissAssistantSheet() },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = DesignTokens.Spacing.sm)
-                            .size(DesignTokens.Touch.minTarget)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close assistant",
-                            tint = colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                AssistantPanel(
-                    viewModel = viewModel,
-                    rhymeContext = rhymeContext,
-                    onSuggestionInserted = { dismissAssistantSheet() },
-                    onModelSetup = viewModel::openModelSetup,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
-                )
-            }
+            )
         }
 
         if (viewModel.showSongNotebook) {
@@ -2270,3 +2270,52 @@ private fun Modifier.animatedWidth(width: androidx.compose.runtime.State<android
  */
 internal fun isTitleSubmitKey(type: KeyEventType, key: Key, modified: Boolean): Boolean =
     type == KeyEventType.KeyDown && !modified && (key == Key.Enter || key == Key.NumPadEnter)
+
+/**
+ * Bottom padding applied to the clipping lyric viewport. Keeps the viewport clear of the
+ * opaque IME keyboard or rewrite bar, while letting lyrics scroll visibly underneath the
+ * floating UnBlock pill and mic button with no opaque band.
+ */
+internal fun editorViewportBottomInset(
+    keyboardVisible: Boolean,
+    imeBottom: Dp,
+    rewriteBarVisible: Boolean,
+    rewriteViewportInset: Dp
+): Dp = when {
+    rewriteBarVisible -> rewriteViewportInset
+    keyboardVisible -> imeBottom
+    else -> 0.dp
+}
+
+/** Vertical height reserved above the viewport bottom for the floating UnBlock/mic row. */
+internal fun editorFloatingChromeClearance(
+    fabRowVisible: Boolean,
+    navigationBarBottom: Dp,
+    keyboardVisible: Boolean
+): Dp = if (fabRowVisible) {
+    (if (keyboardVisible) 0.dp else navigationBarBottom) +
+        DesignTokens.Rhythm.section +
+        DesignTokens.EditorChrome.fabSize +
+        DesignTokens.Rhythm.related
+} else {
+    0.dp
+}
+
+/** Trailing scroll rest space inside the editor so the last lyric line can scroll clear of floating controls. */
+internal fun editorTrailingScrollSpace(
+    keyboardVisible: Boolean,
+    rewriteBarVisible: Boolean,
+    viewportMaxHeight: Dp,
+    floatingChromeClearance: Dp,
+    navigationBarBottom: Dp
+): Dp = if (keyboardVisible || rewriteBarVisible) {
+    maxOf(
+        DesignTokens.Editor.keyboardOffset + floatingChromeClearance,
+        viewportMaxHeight * (1f - DesignTokens.Phi.inverse)
+    )
+} else {
+    maxOf(
+        DesignTokens.Editor.bottomRest,
+        floatingChromeClearance + navigationBarBottom + DesignTokens.Rhythm.section
+    )
+}
