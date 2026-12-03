@@ -125,6 +125,10 @@ internal fun FrostedTopBarContainer(
                                     .clipToBounds()
                                     .blur(16.dp, BlurredEdgeTreatment.Rectangle)
                                     .drawBehind {
+                                        // An opaque base under the blurred copy: without it the sharp
+                                        // content drawn beneath the header shows through wherever the
+                                        // blurred copy is see-through (light text on a clear background).
+                                        drawRect(colorScheme.background)
                                         drawLayer(backdropLayer)
                                     }
                             )
