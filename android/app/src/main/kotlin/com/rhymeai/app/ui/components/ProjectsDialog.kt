@@ -947,7 +947,8 @@ private fun ProjectDrawerRow(
                     project.title.ifEmpty { "Untitled Song" },
                     fontWeight = FontWeight.Medium,
                     color = if (isActive) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 com.rhymeai.app.util.SectionMap.lyricContent(project.lyrics).lineSequence().firstOrNull { it.isNotBlank() }?.let { preview ->
                     Text(preview.trim(), style = MaterialTheme.typography.bodyMedium, color = secondaryText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -1523,13 +1524,15 @@ private fun TrashRecordingSelectableRow(
                 fontWeight = FontWeight.Medium,
                 fontSize = 17.sp,
                 color = colorScheme.onSurface,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 "$projectTitle • ${VoiceMemoService.formatDuration(trashedMemo.durationMs)} • ${trashRemainingLabel(trashedMemo.deleteAfter)}",
                 fontSize = DesignTokens.Typography.caption,
                 color = colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -1632,13 +1635,15 @@ private fun TrashProjectSelectableRow(
                 fontWeight = FontWeight.Medium,
                 fontSize = 17.sp,
                 color = colorScheme.onSurface,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 "$wordCount words • ${trashRemainingLabel(trashedProject.deleteAfter)}",
                 fontSize = DesignTokens.Typography.caption,
                 color = colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -1674,7 +1679,8 @@ private fun TrashOneLinerSelectableRow(
                 trashRemainingLabel(trashed.deleteAfter),
                 fontSize = DesignTokens.Typography.caption,
                 color = colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         SelectionCircle(selected = selected)

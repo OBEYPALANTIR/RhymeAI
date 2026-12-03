@@ -51,6 +51,8 @@ object DesignTokens {
 
     object Editor {
         val horizontalPadding = Rhythm.standard
+        // Tablets: the title and lyrics column (gutters included) stops here, centred; phones fill the width.
+        val maxColumnWidth = 740.dp
         val bottomRest = 300.dp
         val keyboardOffset = 72.dp
         val estimatedCharacterWidth = 8.5.dp

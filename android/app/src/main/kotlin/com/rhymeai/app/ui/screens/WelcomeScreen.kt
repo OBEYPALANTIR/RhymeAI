@@ -65,8 +65,10 @@ fun WelcomeScreen(
     recentSongTitle: String? = null,
     onContinue: () -> Unit = {},
     onOneLiners: (OneLinerAction) -> Unit = {},
-    /** A song memo's recording pill with Stop, shown while one records; null otherwise. */
-    recordingBar: (@Composable () -> Unit)? = null
+    /** Whether a song memo is recording; the last card then scrolls clear of [recordingBar]. */
+    recording: Boolean = false,
+    /** The song memo's recording pill with Stop; it animates itself in and out. */
+    recordingBar: @Composable () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -89,7 +91,7 @@ fun WelcomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = DesignTokens.Spacing.xl, vertical = verticalSpacing)
                 // The recording pill floats at the bottom; the last card scrolls clear of it.
-                .padding(bottom = if (recordingBar != null) DesignTokens.Touch.minTarget + DesignTokens.Spacing.lg else 0.dp),
+                .padding(bottom = if (recording) DesignTokens.Touch.minTarget + DesignTokens.Spacing.lg else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -178,14 +180,12 @@ fun WelcomeScreen(
                 }
             }
         }
-        if (recordingBar != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = DesignTokens.Spacing.xl)
-            ) {
-                recordingBar()
-            }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = DesignTokens.Spacing.xl)
+        ) {
+            recordingBar()
         }
     }
 }

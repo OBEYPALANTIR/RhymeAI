@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.rememberSplineBasedDecay
@@ -54,6 +55,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -74,7 +77,7 @@ import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.shape.CircleShape
@@ -104,6 +107,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -120,6 +124,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -198,12 +203,16 @@ import com.rhymeai.app.ui.components.WordInspectorSheet
 import com.rhymeai.app.ui.components.analyzeSyllableUnderlines
 import com.rhymeai.app.ui.components.colorSyllableUnderlines
 import com.rhymeai.app.ui.components.rememberSyllableUnderlineMotion
+import com.rhymeai.app.ui.components.LocalImeBottom
 import com.rhymeai.app.ui.components.bottomSafeActionPadding
 import com.rhymeai.app.ui.components.keyboardAwareBottomPadding
+import com.rhymeai.app.ui.components.navigationBarBottomPadding
 import com.rhymeai.app.ui.components.syllableUnderlines
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalAppAppearance
+import com.rhymeai.app.ui.theme.TabularDigits
+import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.outlineStrongColorFor
@@ -684,6 +693,32 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
         val fabRowVisible = !focusMode && !showBottomSheet && !pendingAssistantSheet && !modalOpen &&
             !viewModel.hasActiveRewrite && !rewriteVisible
         val memoService = viewModel.voiceMemoService
+        // A take that is recording keeps its pill (and Stop) on screen and in the accessibility
+        // tree through any selection, the assistant, Focus or a modal; only UnBlock steps aside.
+        val floatingChromeVisible = fabRowVisible || memoService.isRecording
+        // With the chip bar or rewrite review up, the pill sits just above it.
+        val rewriteSurfaceUp = rewriteVisible || rewriteReviewVisible
+        val rewriteSurfaceHeight = with(density) {
+            when {
+                rewriteReviewVisible -> rewriteReviewBarHeightPx
+                rewriteVisible -> rewriteChipBarHeightPx
+                else -> 0
+            }.toDp()
+        }
+        // Over the assistant sheet the pill sits above its pinned primary button (a 48dp
+        // button with 8dp above and below), so Suggest Next Line and Stop stay tappable.
+        val assistantSheetUp = showBottomSheet || pendingAssistantSheet
+        val pillBottomExtra by animateDpAsState(
+            targetValue = when {
+                memoService.isRecording && rewriteSurfaceUp ->
+                    DesignTokens.Spacing.lg + rewriteSurfaceHeight + DesignTokens.Spacing.md
+                memoService.isRecording && assistantSheetUp ->
+                    DesignTokens.Touch.minTarget + DesignTokens.Rhythm.tight * 2 + DesignTokens.Rhythm.related
+                else -> DesignTokens.Rhythm.section
+            },
+            animationSpec = if (animationsEnabled) DesignTokens.Motion.standardSpring(Dp.VisibilityThreshold) else snap(),
+            label = "recordingPillLift"
+        )
         LaunchedEffect(memoService) {
             val activity = context as? android.app.Activity
             if ((BuildConfig.DEBUG || BuildConfig.BENCHMARK) &&
@@ -949,27 +984,33 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val activeRewriteSurfaceHeight = with(density) {
                 activeRewriteSurfaceHeightPx.toDp()
             }
-            val baseViewportInset = keyboardAwareBottomPadding(extra = 0.dp)
-            val fabViewportInset = if (fabRowVisible) {
-                baseViewportInset +
-                    DesignTokens.Rhythm.section +
-                    DesignTokens.EditorChrome.fabSize +
-                    DesignTokens.Rhythm.related
-            } else {
-                0.dp
-            }
+            val imeBottom = maxOf(
+                LocalImeBottom.current,
+                with(density) { WindowInsets.ime.getBottom(density).toDp() }
+            )
+            val navBarBottom = navigationBarBottomPadding(extra = 0.dp)
+            val baseViewportInset = maxOf(imeBottom, navBarBottom)
             val rewriteViewportInset = if (rewriteVisible || rewriteReviewVisible) {
                 baseViewportInset +
                     DesignTokens.Rhythm.standard +
                     activeRewriteSurfaceHeight +
-                    DesignTokens.Spacing.md
+                    DesignTokens.Spacing.md +
+                    // A recording pill stacked above the bar.
+                    (if (memoService.isRecording) DesignTokens.EditorChrome.fabSize + DesignTokens.Spacing.md else 0.dp)
             } else {
                 0.dp
             }
-            val editorViewportBottomInset = maxOf(
-                baseViewportInset,
-                fabViewportInset,
-                rewriteViewportInset
+            val editorViewportBottomInset = editorViewportBottomInset(
+                keyboardVisible = keyboardVisible,
+                imeBottom = imeBottom,
+                rewriteBarVisible = rewriteVisible || rewriteReviewVisible,
+                rewriteViewportInset = rewriteViewportInset
+            )
+            val floatingChromeClearance = editorFloatingChromeClearance(
+                // The recording pill floats in the same row as UnBlock and the mic.
+                fabRowVisible = floatingChromeVisible,
+                navigationBarBottom = navBarBottom,
+                keyboardVisible = keyboardVisible
             )
             BoxWithConstraints(
                 modifier = Modifier
@@ -978,17 +1019,16 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     .padding(bottom = editorViewportBottomInset)
                     .clipToBounds()
             ) {
-                val trailingScrollSpace = if (keyboardVisible || rewriteVisible || rewriteReviewVisible) {
-                    maxOf(
-                        DesignTokens.Editor.keyboardOffset,
-                        maxHeight * (1f - DesignTokens.Phi.inverse)
-                    )
-                } else {
-                    DesignTokens.Editor.bottomRest
-                }
+                val trailingScrollSpace = editorTrailingScrollSpace(
+                    keyboardVisible = keyboardVisible,
+                    rewriteBarVisible = rewriteVisible || rewriteReviewVisible,
+                    viewportMaxHeight = maxHeight,
+                    floatingChromeClearance = floatingChromeClearance,
+                    navigationBarBottom = navBarBottom
+                )
                 val viewportHeightPx = with(density) { maxHeight.roundToPx() }
                 val editorWidthPx = with(density) {
-                    (maxWidth - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
+                    (minOf(maxWidth, DesignTokens.Editor.maxColumnWidth) - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
                 }
                 val estimatedCharsPerLine = (editorWidthPx / with(density) { DesignTokens.Editor.estimatedCharacterWidth.roundToPx() })
                     .coerceAtLeast(1)
@@ -1027,8 +1067,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val minSafeTopPx = with(density) {
                     (DesignTokens.Sheet.handleArea + DesignTokens.Spacing.md).roundToPx()
                 }
+                val floatingChromeClearancePx = with(density) { floatingChromeClearance.roundToPx() }
                 val nearbyLineContextPx = if (keyboardVisible) lineHeightPx * 2 else lineHeightPx
-                val maxSafeBottomPx = (viewportHeightPx - nearbyLineContextPx)
+                val maxSafeBottomPx = (viewportHeightPx - floatingChromeClearancePx - nearbyLineContextPx)
                     .coerceAtLeast(minSafeTopPx + lineHeightPx)
                 val rangeSelectionActive = activeRangeStart != activeRangeEnd || viewModel.hasActiveRewrite
                 val selectedRangeSafeBottomPx = if (keyboardVisible || rangeSelectionActive) {
@@ -1094,6 +1135,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             }
                         }
                         .verticalScroll(scrollState)
+                        // Tablets: a readable measure, centred; the scroll area still spans the screen.
+                        .wrapContentWidth(Alignment.CenterHorizontally)
+                        .widthIn(max = DesignTokens.Editor.maxColumnWidth)
                         .padding(horizontal = DesignTokens.Editor.horizontalPadding)
                 ) {
                     Spacer(Modifier.height(DesignTokens.Rhythm.standard))
@@ -1348,17 +1392,26 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             }
         }
 
-        if (!focusMode) {
+        if (!focusMode || memoService.isRecording) {
             AnimatedVisibility(
-                visible = fabRowVisible,
+                visible = floatingChromeVisible,
                 enter = fadeIn(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
                 exit = fadeOut(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
-                modifier = Modifier.align(chromeEdge(viewModel.dominantHand))
+                modifier = Modifier
+                    .align(chromeEdge(viewModel.dominantHand))
+                    // Drawn above the in-window assistant sheet, so a recording can be stopped from there.
+                    .zIndex(1f)
             ) {
                 val chromeLeft = viewModel.dominantHand == DominantHand.LEFT
+                // UnBlock shows with the row, and only steps aside for a recording pill that stays;
+                // while the whole row fades out it keeps what it showed, so nothing pops in.
+                val unBlockShownNow = fabRowVisible || !memoService.isRecording
+                var unBlockShownLatch by remember { mutableStateOf(unBlockShownNow) }
+                SideEffect { if (floatingChromeVisible) unBlockShownLatch = unBlockShownNow }
+                val showUnBlock = if (floatingChromeVisible) unBlockShownNow else unBlockShownLatch
                 KeyboardSafeActionArea(
                     modifier = Modifier.chromeEdgePadding(viewModel.dominantHand, DesignTokens.Rhythm.standard),
-                    extra = DesignTokens.Rhythm.section,
+                    extra = pillBottomExtra,
                     horizontalAlignment = chromeSide(viewModel.dominantHand)
                 ) {
                 val barCount = DesignTokens.EditorChrome.recordingBarCount
@@ -1391,7 +1444,37 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     label = "micRecording"
                 )
 
-                val micRecordingWidth = DesignTokens.EditorChrome.micRecordingWidth
+                // Recording into another song: the pill grows to fit that song's title, up to the
+                // width beside the collapsed UnBlock; otherwise it keeps its resting recording width.
+                val recordingOtherSong = viewModel.voiceMemoOtherSongTitle
+                val recordingTitleStyle = LocalTextStyle.current.copy(
+                    fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
+                    fontWeight = FontWeight.Medium
+                )
+                val recordingTextMeasurer = rememberTextMeasurer()
+                val micRecordingWidth = if (recordingOtherSong == null) {
+                    DesignTokens.EditorChrome.micRecordingWidth
+                } else {
+                    val (titleWidth, elapsedWidth) = remember(recordingTextMeasurer, recordingTitleStyle, recordingOtherSong, density) {
+                        with(density) {
+                            recordingTextMeasurer.measure(
+                                text = AnnotatedString(recordingOtherSong),
+                                style = recordingTitleStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            ).size.width.toDp() to recordingTextMeasurer.measure(
+                                text = AnnotatedString("00:00"),
+                                style = recordingTitleStyle.merge(TabularDigits),
+                                maxLines = 1,
+                                softWrap = false
+                            ).size.width.toDp()
+                        }
+                    }
+                    recordingPillWidth(
+                        contentWidth = recordingPillContentWidth(titleWidth, elapsedWidth),
+                        maxAvailableWidth = recordingPillMaxWidth(configuration.screenWidthDp.dp)
+                    )
+                }
                 val unBlockTextStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.Medium)
                 val unBlockTextMeasurer = rememberTextMeasurer()
                 val measuredUnBlockWordmarkWidth = remember(unBlockTextMeasurer, unBlockTextStyle, density) {
@@ -1518,7 +1601,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 }
 
                 // Animated mic/pill — expands into the recording spectralizer, toward the centre.
-                val recordingOtherSong = viewModel.voiceMemoOtherSongTitle
+                val recordingAccent = recordingAccentColor(LocalAppAppearance.current.isDark)
                 val micButton: @Composable () -> Unit = {
                     val micPillInteractionSource = remember { MutableInteractionSource() }
                     val micPressScale = rememberPressScale(micPillInteractionSource)
@@ -1591,6 +1674,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     alpha = ((recProgress.value - DesignTokens.EditorChrome.recordingBarsFadeStart) /
                                         DesignTokens.EditorChrome.recordingBarsFadeDistance).coerceIn(0f, 1f)
                                 }
+                                // The pill's description names the action and the song; the visible
+                                // song title and the ticking time would only repeat or interrupt it.
+                                .clearAndSetSemantics { }
                         ) {
                             // Glyph, elapsed time, then meter outward from the glyph; the newest bar
                             // stays beside the glyph, so the left hand mirrors the meter.
@@ -1599,14 +1685,14 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             // that song in the meter's place; Stop still saves the take there.
                             if (recordingOtherSong != null) {
                                 Text(
-                                    text = stringResource(R.string.voice_memo_recording_in, recordingOtherSong),
+                                    text = recordingOtherSong,
                                     fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
                                     fontWeight = FontWeight.Medium,
                                     color = colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = if (chromeLeft) TextAlign.End else TextAlign.Start,
-                                    modifier = Modifier.weight(1f).testTag("memoRecordingSong")
+                                    modifier = Modifier.weight(1f)
                                 )
                             } else
                             Canvas(
@@ -1623,7 +1709,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     val barHeight = (amplitude * size.height).coerceAtLeast(DesignTokens.EditorChrome.recordingMinBarHeight.toPx())
                                     val x = i * pitch + (pitch - barWidthPx) / 2f
                                     drawRoundRect(
-                                        color = colorScheme.error,
+                                        color = recordingAccent,
                                         topLeft = Offset(x, (size.height - barHeight) / 2f),
                                         size = androidx.compose.ui.geometry.Size(barWidthPx, barHeight),
                                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidthPx / 2f)
@@ -1638,7 +1724,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 ),
                                 fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
                                 fontWeight = FontWeight.Medium,
-                                color = colorScheme.onSurface
+                                color = colorScheme.onSurface,
+                                style = LocalTextStyle.current.merge(TabularDigits)
                             )
                             }
                             if (chromeLeft) { elapsed(); meter() } else { meter(); elapsed() }
@@ -1660,9 +1747,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     .graphicsLayer { alpha = 1f - recProgress.value }
                             )
                             Icon(
-                                imageVector = Icons.Default.Pause,
+                                imageVector = Icons.Default.Stop,
                                 contentDescription = null,
-                                tint = colorScheme.error,
+                                tint = recordingAccent,
                                 modifier = Modifier
                                     .size(DesignTokens.EditorChrome.recordingIconSize)
                                     .graphicsLayer { alpha = recProgress.value }
@@ -1676,7 +1763,16 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Absolute.spacedBy(DesignTokens.Spacing.sm)
                 ) {
-                    if (chromeLeft) { micButton(); unBlockButton() } else { unBlockButton(); micButton() }
+                    val unBlockSlot: @Composable RowScope.() -> Unit = {
+                        AnimatedVisibility(
+                            visible = showUnBlock,
+                            enter = fadeIn(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
+                            exit = fadeOut(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0))
+                        ) {
+                            unBlockButton()
+                        }
+                    }
+                    if (chromeLeft) { micButton(); unBlockSlot() } else { unBlockSlot(); micButton() }
                 }
                 }
             }
@@ -1774,7 +1870,59 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val rhymeContext = remember(viewModel.lyrics, viewModel.cursorPosition, viewModel.activeRhymeScheme) {
                 viewModel.computeRhymeContext()
             }
-            Column(
+            AssistantPanel(
+                viewModel = viewModel,
+                rhymeContext = rhymeContext,
+                onSuggestionInserted = { dismissAssistantSheet() },
+                onModelSetup = viewModel::openModelSetup,
+                topBar = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(DesignTokens.Sheet.handleArea)
+                            .pointerInput(showBottomSheet, fullSheetHeightPx, animationsEnabled) {
+                                val velocityTracker = VelocityTracker()
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        velocityTracker.resetTracking()
+                                        assistantSheetOffset.snapTo(assistantSheetOffset.value)
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        velocityTracker.addPointerInputChange(change)
+                                        assistantSheetOffset.snapTo(
+                                            (assistantSheetOffset.value + dragAmount)
+                                                .coerceIn(0f, fullSheetHeightPx)
+                                        )
+                                    },
+                                    onDragEnd = { settleAssistantSheetDrag(velocityTracker.calculateVelocity().y) },
+                                    onDragCancel = { settleAssistantSheetDrag(0f) }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(DesignTokens.Sheet.handleWidth)
+                                .height(DesignTokens.Sheet.handleHeight)
+                                .background(colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
+                        )
+                        IconButton(
+                            onClick = { dismissAssistantSheet() },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = DesignTokens.Spacing.sm)
+                                .size(DesignTokens.Touch.minTarget)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close assistant",
+                                tint = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     // Clamped so an upward release cannot spring the sheet past the top edge.
@@ -1784,82 +1932,34 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         paneTitle = "Assistant"
                         contentDescription = "Assistant panel"
                     }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(DesignTokens.Sheet.handleArea)
-                        .pointerInput(showBottomSheet, fullSheetHeightPx, animationsEnabled) {
-                            val velocityTracker = VelocityTracker()
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    velocityTracker.resetTracking()
-                                    assistantSheetOffset.snapTo(assistantSheetOffset.value)
-                                },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    velocityTracker.addPointerInputChange(change)
-                                    assistantSheetOffset.snapTo(
-                                        (assistantSheetOffset.value + dragAmount)
-                                            .coerceIn(0f, fullSheetHeightPx)
-                                    )
-                                },
-                                onDragEnd = { settleAssistantSheetDrag(velocityTracker.calculateVelocity().y) },
-                                onDragCancel = { settleAssistantSheetDrag(0f) }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(DesignTokens.Sheet.handleWidth)
-                            .height(DesignTokens.Sheet.handleHeight)
-                            .background(colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
-                    )
-                    IconButton(
-                        onClick = { dismissAssistantSheet() },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = DesignTokens.Spacing.sm)
-                            .size(DesignTokens.Touch.minTarget)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close assistant",
-                            tint = colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                AssistantPanel(
-                    viewModel = viewModel,
-                    rhymeContext = rhymeContext,
-                    onSuggestionInserted = { dismissAssistantSheet() },
-                    onModelSetup = viewModel::openModelSetup,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
-                )
-            }
+            )
         }
 
         if (viewModel.showSongNotebook) {
             com.rhymeai.app.ui.components.SongNotebookSheet(viewModel) { viewModel.showSongNotebook = false }
         }
 
+        // Both hosts clear the floating row or recording pill while it shows, so a message never covers Stop.
+        val floatingChromeSnackbarExtra = DesignTokens.EditorChrome.fabSize + pillBottomExtra
         SnackbarHost(
             hostState = insertionSnackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = keyboardAwareBottomPadding(extra = if (fabRowVisible) DesignTokens.EditorChrome.fabSize + DesignTokens.Rhythm.section else DesignTokens.Rhythm.standard))
+                .zIndex(1f)
+                .padding(bottom = keyboardAwareBottomPadding(extra = if (floatingChromeVisible) floatingChromeSnackbarExtra else DesignTokens.Rhythm.standard))
         )
 
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .bottomSafeActionPadding()
+                .zIndex(1f)
+                .then(
+                    if (floatingChromeVisible) {
+                        Modifier.padding(bottom = keyboardAwareBottomPadding(extra = floatingChromeSnackbarExtra))
+                    } else {
+                        Modifier.bottomSafeActionPadding()
+                    }
+                )
         )
     }
 }
@@ -2170,3 +2270,52 @@ private fun Modifier.animatedWidth(width: androidx.compose.runtime.State<android
  */
 internal fun isTitleSubmitKey(type: KeyEventType, key: Key, modified: Boolean): Boolean =
     type == KeyEventType.KeyDown && !modified && (key == Key.Enter || key == Key.NumPadEnter)
+
+/**
+ * Bottom padding applied to the clipping lyric viewport. Keeps the viewport clear of the
+ * opaque IME keyboard or rewrite bar, while letting lyrics scroll visibly underneath the
+ * floating UnBlock pill and mic button with no opaque band.
+ */
+internal fun editorViewportBottomInset(
+    keyboardVisible: Boolean,
+    imeBottom: Dp,
+    rewriteBarVisible: Boolean,
+    rewriteViewportInset: Dp
+): Dp = when {
+    rewriteBarVisible -> rewriteViewportInset
+    keyboardVisible -> imeBottom
+    else -> 0.dp
+}
+
+/** Vertical height reserved above the viewport bottom for the floating UnBlock/mic row. */
+internal fun editorFloatingChromeClearance(
+    fabRowVisible: Boolean,
+    navigationBarBottom: Dp,
+    keyboardVisible: Boolean
+): Dp = if (fabRowVisible) {
+    (if (keyboardVisible) 0.dp else navigationBarBottom) +
+        DesignTokens.Rhythm.section +
+        DesignTokens.EditorChrome.fabSize +
+        DesignTokens.Rhythm.related
+} else {
+    0.dp
+}
+
+/** Trailing scroll rest space inside the editor so the last lyric line can scroll clear of floating controls. */
+internal fun editorTrailingScrollSpace(
+    keyboardVisible: Boolean,
+    rewriteBarVisible: Boolean,
+    viewportMaxHeight: Dp,
+    floatingChromeClearance: Dp,
+    navigationBarBottom: Dp
+): Dp = if (keyboardVisible || rewriteBarVisible) {
+    maxOf(
+        DesignTokens.Editor.keyboardOffset + floatingChromeClearance,
+        viewportMaxHeight * (1f - DesignTokens.Phi.inverse)
+    )
+} else {
+    maxOf(
+        DesignTokens.Editor.bottomRest,
+        floatingChromeClearance + navigationBarBottom + DesignTokens.Rhythm.section
+    )
+}

@@ -4,11 +4,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.service.AIModel
@@ -21,6 +25,7 @@ import com.rhymeai.app.ui.components.gemmaDownloadTempFile
 import com.rhymeai.app.ui.theme.RhymeAITheme
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
@@ -66,7 +71,18 @@ class SettingsModelDeleteUiTest {
     @Test fun confirmingDeleteTurnsTheDownloadedRowBackIntoADownloadRow() {
         showSettings()
         compose.onNodeWithText("Downloaded - 3.43 GB").performScrollTo().assertIsDisplayed()
-        deleteButton().assertIsEnabled().performClick()
+        val cardBounds = compose.onNodeWithTag("gemmaCard.${model.fileName}").getUnclippedBoundsInRoot()
+        val deleteBounds = deleteButton().assertIsEnabled().getUnclippedBoundsInRoot()
+        assertTrue(
+            "Delete button must sit inside the model card bounds ($deleteBounds vs $cardBounds)",
+            deleteBounds.left >= cardBounds.left &&
+                deleteBounds.right <= cardBounds.right &&
+                deleteBounds.top >= cardBounds.top &&
+                deleteBounds.bottom <= cardBounds.bottom
+        )
+        assertTrue("Delete button must keep >= 48dp width", deleteBounds.width.value >= 48f)
+        assertTrue("Delete button must keep >= 48dp height", deleteBounds.height.value >= 48f)
+        deleteButton().performClick()
         compose.onNodeWithText("Delete ${model.label}?").assertIsDisplayed()
         compose.onNodeWithText("Frees 3.43 GB on this device. You can download it again later.").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()

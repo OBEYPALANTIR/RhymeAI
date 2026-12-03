@@ -22,8 +22,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.selection.toggleable
@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +45,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +73,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -86,6 +90,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -323,61 +328,72 @@ internal fun SettingsDialog(
                     contentColor = colorScheme.onSurface,
                     tonalElevation = 0.dp
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .padding(horizontal = DesignTokens.Rhythm.standard)
-                            .padding(top = DesignTokens.Rhythm.standard)
-                    ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Settings,
-                            null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(DesignTokens.Rhythm.standard)
-                        )
-                        Text(
-                            "Settings",
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 21.sp,
-                            color = colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { closePage() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
-                    }
-                }
+                    FrostedTopBarContainer(
+                        modifier = Modifier.fillMaxSize(),
+                        topBar = {
+                            // Tablets: the page keeps a readable measure, centred (phones fill the width).
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .wrapContentWidth(Alignment.CenterHorizontally)
+                                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                                    .statusBarsPadding()
+                                    .padding(horizontal = DesignTokens.Rhythm.standard)
+                                    .padding(top = DesignTokens.Rhythm.standard, bottom = DesignTokens.Rhythm.related)
+                            ) {
+                                // Header
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(DesignTokens.Rhythm.standard)
+                                        )
+                                        Text(
+                                            "Settings",
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 21.sp,
+                                            color = colorScheme.onSurface
+                                        )
+                                    }
+                                    IconButton(onClick = { closePage() }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
+                                    }
+                                }
 
-                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
+                                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
 
-                // General | Editor tab switcher
-                SlidingSegmentedControl(
-                    labels = listOf("General", "Editor"),
-                    selectedIndex = settingsTab,
-                    onSelect = { settingsTab = it },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
-
-                // Only the tab content scrolls; header, tabs, and Save stay pinned.
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = DesignTokens.Rhythm.section)
-                ) {
+                                // General | Editor tab switcher
+                                SlidingSegmentedControl(
+                                    labels = listOf("General", "Editor"),
+                                    selectedIndex = settingsTab,
+                                    onSelect = { settingsTab = it },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    ) { topPadding ->
+                        // Only the tab content scrolls; header and tabs stay pinned above the frosted edge.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .wrapContentWidth(Alignment.CenterHorizontally)
+                                .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                                .padding(horizontal = DesignTokens.Rhythm.standard)
+                                .padding(
+                                    top = topPadding + DesignTokens.Rhythm.tight,
+                                    bottom = navigationBarBottomPadding(extra = DesignTokens.Rhythm.section)
+                                )
+                        ) {
 
                 if (settingsTab == 1) {
                     // ── Editor tab ────────────────────────────────────────────
@@ -677,95 +693,134 @@ internal fun SettingsDialog(
                                     // Warn only when the model needs more RAM than this device has;
                                     // downloading is still allowed.
                                     val exceedsRam = gemmaModelNeedsMoreMemory(model, deviceTotalRamBytes)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (isInstalled) {
-                                                    onUseDownloadedGemma(model)
-                                                } else {
-                                                    onStartGemmaDownload(model)
-                                                }
-                                            },
-                                            enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = downloadFill,
-                                                disabledContainerColor = downloadFill
-                                            )
+                                    val rowActionEnabled = !localModelLoading && !copyingFile &&
+                                        gemmaDownloadingModel == null && gemmaDeletingModel == null
+                                    val deleteEnabled = !isDownloadingThis && !localModelLoading &&
+                                        !copyingFile && !localModelGenerating && gemmaDeletingModel == null
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("gemmaCard.${model.fileName}"),
+                                        shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                        color = downloadFill,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (rowActionEnabled) colorScheme.outline else colorScheme.outline.copy(alpha = 0.38f)
+                                        )
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            // The model name and icon slot stay put as progress changes.
-                                            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                                                if (isDownloadingThis) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(16.dp),
-                                                        color = colorScheme.primary,
-                                                        strokeWidth = 2.dp
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
-                                                        null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                            Column(
+                                            // A stock Material 3 button inside the card (AGENTS.md: no
+                                            // hand-built buttons); the card draws the border instead.
+                                            TextButton(
+                                                onClick = {
+                                                    if (isInstalled) {
+                                                        onUseDownloadedGemma(model)
+                                                    } else {
+                                                        onStartGemmaDownload(model)
+                                                    }
+                                                },
+                                                enabled = rowActionEnabled,
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(start = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    .heightIn(min = DesignTokens.Touch.minTarget),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                contentPadding = PaddingValues(
+                                                    start = 16.dp,
+                                                    top = 12.dp,
+                                                    bottom = 12.dp,
+                                                    end = if (isDeletable) 4.dp else 16.dp
+                                                )
                                             ) {
-                                                // Large font scales wrap the title and drop the badge below it instead of overlapping.
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+                                                val rowTint = if (rowActionEnabled) {
+                                                    colorScheme.primary
+                                                } else {
+                                                    colorScheme.onSurface.copy(alpha = 0.38f)
+                                                }
+                                                CompositionLocalProvider(LocalContentColor provides rowTint) {
+                                                    // The model name and icon slot stay put as progress changes.
+                                                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                                        if (isDownloadingThis) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(16.dp),
+                                                                color = colorScheme.primary,
+                                                                strokeWidth = 2.dp
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
+                                                                null,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(start = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    Text(model.label, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterVertically))
-                                                    if (isRecommended) {
+                                                    // Large font scales wrap the title and drop the badge below it instead of overlapping.
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+                                                    ) {
                                                         Text(
-                                                            "Recommended",
-                                                            fontSize = 12.sp,
+                                                            model.label,
                                                             fontWeight = FontWeight.Medium,
-                                                            color = colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier
-                                                                .align(Alignment.CenterVertically)
-                                                                .background(
-                                                                    colorScheme.surfaceVariant,
-                                                                    RoundedCornerShape(4.dp)
-                                                                )
-                                                                .padding(horizontal = DesignTokens.Spacing.xs, vertical = 2.dp)
+                                                            color = if (rowActionEnabled) colorScheme.onSurface else colorScheme.onSurface.copy(alpha = 0.38f),
+                                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                                        )
+                                                        if (isRecommended) {
+                                                            Text(
+                                                                "Recommended",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier
+                                                                    .align(Alignment.CenterVertically)
+                                                                    .background(
+                                                                        colorScheme.surfaceVariant,
+                                                                        RoundedCornerShape(4.dp)
+                                                                    )
+                                                                    .padding(horizontal = DesignTokens.Spacing.xs, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        when {
+                                                            isDownloadingThis && gemmaDownloadVerifying -> "Verifying download..."
+                                                            isDownloadingThis -> formatDownloadProgress(gemmaDownloadProgress)
+                                                            else -> installedLabel
+                                                        },
+                                                        fontSize = 12.sp,
+                                                        color = colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (exceedsRam) {
+                                                        Text(
+                                                            "May be slow on this device — needs more memory",
+                                                            fontSize = 12.sp,
+                                                            color = colorScheme.error
                                                         )
                                                     }
                                                 }
-                                                Text(
-                                                    when {
-                                                        isDownloadingThis && gemmaDownloadVerifying -> "Verifying download..."
-                                                        isDownloadingThis -> formatDownloadProgress(gemmaDownloadProgress)
-                                                        else -> installedLabel
-                                                    },
-                                                    fontSize = 12.sp,
-                                                    color = colorScheme.onSurfaceVariant
-                                                )
-                                                if (exceedsRam) {
-                                                    Text(
-                                                        "May be slow on this device — needs more memory",
-                                                        fontSize = 12.sp,
-                                                        color = colorScheme.error
-                                                    )
-                                                }
                                             }
-                                        }
-                                        if (isDeletable) {
-                                            // Disabled, not hidden, while this entry downloads or the
-                                            // local model is loading or generating.
-                                            IconButton(
-                                                onClick = { gemmaToDelete = model },
-                                                enabled = !isDownloadingThis && !localModelLoading &&
-                                                    !copyingFile && !localModelGenerating && gemmaDeletingModel == null,
-                                                colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
-                                            ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Delete ${model.label}")
+                                            if (isDeletable) {
+                                                // Disabled, not hidden, while this entry downloads or the
+                                                // local model is loading or generating.
+                                                IconButton(
+                                                    onClick = { gemmaToDelete = model },
+                                                    enabled = deleteEnabled,
+                                                    modifier = Modifier
+                                                        .padding(end = 4.dp)
+                                                        .size(DesignTokens.Touch.minTarget),
+                                                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${model.label}")
+                                                }
                                             }
                                         }
                                     }
