@@ -255,7 +255,7 @@ private struct ChipButton: View {
                 .padding(.vertical, Self.verticalPadding)
                 .background(
                     RoundedRectangle(cornerRadius: RhymeAITokens.Radius.pill, style: .continuous)
-                        .fill(Color.secondary.opacity(0.12))
+                        .fill(appearance.palette.raisedSurface)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: RhymeAITokens.Radius.pill, style: .continuous)

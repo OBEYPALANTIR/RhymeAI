@@ -35,7 +35,7 @@ struct WelcomeView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                        .strokeBorder(appearance.palette.outline, lineWidth: 1)
                                 )
                                 .shadow(color: appearance.palette.primaryInk.opacity(0.14), radius: 18, y: 8)
                                 .padding(10)

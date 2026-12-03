@@ -27,14 +27,14 @@ struct TemplatesView: View {
                                         .foregroundStyle(.primary)
                                     Text(template.theme)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(appearance.palette.secondaryInk)
                                 }
 
                                 Spacer()
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary.opacity(0.5))
+                                    .foregroundStyle(appearance.palette.secondaryInk)
                             }
                             .padding(RhymeAITokens.Spacing.lg)
                             .frame(minHeight: RhymeAITokens.Touch.minimum)

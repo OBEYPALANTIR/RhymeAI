@@ -58,6 +58,20 @@ struct VoiceMemoInterruptionTests {
         #expect(VoiceMemoRecordingBar.elapsedText(-1) == "0:00")
     }
 
+    @Test @MainActor func theMicPillShowsOnlyATakeForItsOwnSong() {
+        func state(_ recording: Bool, _ take: String?, _ open: String?) -> FloatingMicButton.RecordingState {
+            FloatingMicButton.recordingState(isRecording: recording, recordingProjectId: take, projectId: open)
+        }
+        #expect(state(false, nil, "a") == .idle)
+        #expect(state(false, nil, nil) == .idle)
+        // The take's own song: the full pill, whose Stop ends it.
+        #expect(state(true, "a", "a") == .recordingHere)
+        // Another song: an idle, disabled mic; the bar at the top stops the take.
+        #expect(state(true, "a", "b") == .recordingElsewhere)
+        // A new song not yet saved is never the take's song.
+        #expect(state(true, "a", nil) == .recordingElsewhere)
+    }
+
     // MARK: - The service
 
     @Test @MainActor func anInterruptedTakePausesItsClockAndResumesIntoTheSameFile() async throws {

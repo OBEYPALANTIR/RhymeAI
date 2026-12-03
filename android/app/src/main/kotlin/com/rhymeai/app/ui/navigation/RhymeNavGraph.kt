@@ -64,14 +64,14 @@ fun RhymeNavGraph(
                 },
                 onOneLiners = viewModel::requestOneLinerAction,
                 // A song memo still recording after Back: its pill and Stop stay on the start screen.
-                recordingBar = viewModel.voiceMemoSongTitle?.let { songTitle ->
-                    @Composable {
-                        com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
-                            songTitle = songTitle,
-                            elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
-                            onStop = viewModel::stopVoiceMemo
-                        )
-                    }
+                recording = viewModel.voiceMemoSongTitle != null,
+                recordingBar = {
+                    com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
+                        songTitle = viewModel.voiceMemoSongTitle,
+                        hand = viewModel.dominantHand,
+                        elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
+                        onStop = viewModel::stopVoiceMemo
+                    )
                 }
             )
         }

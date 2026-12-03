@@ -1506,7 +1506,7 @@ final class Writers_BlockUITests: XCTestCase {
         let loadSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load Song")).firstMatch
         XCTAssertTrue(loadSongButton.waitForExistence(timeout: 5))
         loadSongButton.tap()
-        XCTAssertTrue(app.staticTexts["Song Projects"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Songs"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
 
         let templatesButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch

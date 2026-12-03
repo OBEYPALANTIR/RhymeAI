@@ -14,11 +14,34 @@ import SwiftUI
 //
 // `accessibilityReduceMotion` collapses all transitions to instant swaps.
 //
+// The pill shows only a take recording for the song it sits in. While a take
+// records for another song, the mic stays an idle circle, disabled: the
+// recording bar at the top names that song and stops it.
+//
 struct FloatingMicButton: View {
+    /// What the mic shows for the open song.
+    enum RecordingState: Equatable {
+        case idle
+        /// A take is recording for this song: the full pill with Stop.
+        case recordingHere
+        /// A take is recording for another song: an idle, disabled circle.
+        case recordingElsewhere
+    }
+
+    static func recordingState(isRecording: Bool, recordingProjectId: String?, projectId: String?) -> RecordingState {
+        guard isRecording else { return .idle }
+        if let projectId, recordingProjectId == projectId { return .recordingHere }
+        return .recordingElsewhere
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
 
     let service: VoiceMemoService
+    /// The open song's id; nil before the song is first saved.
+    let projectId: String?
+    /// The title of the song a take is recording for, for the disabled mic's value.
+    var recordingSongTitle: (String) -> String = { _ in "another song" }
     /// The cluster sits on the leading edge (left hand in a left-to-right
     /// layout, right hand in a right-to-left one): the stop button stays at the
     /// leading edge and the pill grows toward the trailing side, the centre.
@@ -29,7 +52,7 @@ struct FloatingMicButton: View {
     // MARK: - Animation state
 
     // Single progress value: 0 = fully idle, 1 = fully recording.
-    // Driven by `service.isRecording` via onChange below.
+    // Driven by `isRecordingHere` via onChange below.
     @State private var progress: CGFloat = 0
 
     // Bar history is a scrolling level meter: newest sample lives at the right edge.
@@ -55,7 +78,7 @@ struct FloatingMicButton: View {
             // Background pill / circle — width interpolates with progress.
             Color.clear
                 .frame(width: interpolatedWidth, height: pillHeight)
-                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill)
+                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
                 .chromeShadow()
 
             // Content layer: idle glyph on the outer edge, recording controls
@@ -76,8 +99,12 @@ struct FloatingMicButton: View {
             .clipShape(Capsule())
         }
         .frame(width: interpolatedWidth, height: pillHeight)
-        // React to service state changes with a spring animation.
-        .onChange(of: service.isRecording) { _, isRecording in
+        // Shown mid-take (the cluster reappearing), the pill starts where the
+        // take is rather than animating from idle.
+        .onAppear { progress = isRecordingHere ? 1 : 0 }
+        // React to this song's take with a spring animation. Switching songs
+        // mid-take flips it too, so the pill folds back into the idle circle.
+        .onChange(of: isRecordingHere) { _, isRecording in
             // Starting, the pill waits out UnBlock's wordmark fade (EditorView),
             // so UnBlock narrows as the pill widens and the pair never outgrows
             // the row; stopping, both springs already run together.
@@ -86,21 +113,21 @@ struct FloatingMicButton: View {
                 progress = isRecording ? 1 : 0
             }
         }
-        .task(id: service.isRecording) {
-            guard service.isRecording else {
+        .task(id: isRecordingHere) {
+            guard isRecordingHere else {
                 barHistory = Array(repeating: 0, count: Self.barCount)
                 barCursor = 0
                 return
             }
 
-            while service.isRecording && !Task.isCancelled {
+            while isRecordingHere && !Task.isCancelled {
                 do {
                     try await Task.sleep(nanoseconds: 100_000_000)
                 } catch {
                     break
                 }
 
-                guard service.isRecording && !Task.isCancelled else { break }
+                guard isRecordingHere && !Task.isCancelled else { break }
                 barHistory[barCursor] = service.averagePowerNormalized
                 barCursor = (barCursor + 1) % Self.barCount
             }
@@ -124,15 +151,35 @@ struct FloatingMicButton: View {
         }
     }
 
+    // MARK: - Recording state
+
+    private var recordingState: RecordingState {
+        Self.recordingState(
+            isRecording: service.isRecording,
+            recordingProjectId: service.recordingProjectId,
+            projectId: projectId
+        )
+    }
+
+    private var isRecordingHere: Bool { recordingState == .recordingHere }
+
+    private var isRecordingElsewhere: Bool { recordingState == .recordingElsewhere }
+
+    /// "A memo is recording in <song>", while another song's take records.
+    private var elsewhereStatus: String {
+        guard isRecordingElsewhere, let recordingProjectId = service.recordingProjectId else { return "" }
+        return "A memo is recording in \(recordingSongTitle(recordingProjectId))"
+    }
+
     // MARK: - Pieces
 
     /// The 44-point control stays centred in the fixed outer slot while the
     /// recording content expands beside it.
     private var stopButton: some View {
         Button {
-            if service.isRecording {
+            if isRecordingHere {
                 service.stopRecording()
-            } else {
+            } else if !service.isRecording {
                 guard let projectId = ensureProjectId() else { return }
                 Task { await service.startRecording(projectId: projectId) }
             }
@@ -141,7 +188,7 @@ struct FloatingMicButton: View {
                 // Idle mic glyph
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(appearance.palette.onAction)
+                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.disabledInk : appearance.palette.onAction)
                     .opacity(Double(max(0, 1 - progress * 2.5)))
                     .scaleEffect(max(0.6, 1 - Double(progress) * 0.4))
 
@@ -167,8 +214,11 @@ struct FloatingMicButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isRecordingElsewhere)
         .frame(width: idleSize, height: pillHeight)
-        .accessibilityLabel(service.isRecording ? "Stop recording" : "Record voice memo")
+        .accessibilityLabel(isRecordingHere ? "Stop recording" : "Record voice memo")
+        .accessibilityValue(elsewhereStatus)
+        .accessibilityHint(isRecordingElsewhere ? "Stop it from the recording bar at the top first." : "")
         .accessibilityIdentifier("micButton")
     }
 

@@ -721,7 +721,7 @@ struct ProjectsDrawerView: View {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                 Text(folder.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(folder.title == "Deleted song" ? .secondary : .primary)
+                    .foregroundStyle(folder.title == "Deleted song" ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .lineLimit(1)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
@@ -764,7 +764,7 @@ struct ProjectsDrawerView: View {
                 } label: {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.action : Color.secondary)
+                        .foregroundStyle(isSelected ? appearance.palette.action : appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                 }
                 .buttonStyle(.rhymePress)
