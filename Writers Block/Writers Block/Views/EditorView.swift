@@ -264,7 +264,6 @@ struct EditorView: View {
                 VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
                     topBar
                     editorScrollView
-                        .padding(.bottom, iPadEditorBottomClearance)
                 }
                 .safeAreaInset(edge: .bottom, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
                     rewriteAccessoryBar
@@ -313,7 +312,7 @@ struct EditorView: View {
                 topBar
                     .onGeometryChange(for: CGFloat.self, of: \.size.height) { topBarHeight = $0 }
                 editorScrollView
-                    .padding(.bottom, iPhoneEditorBottomClearance)
+                    .padding(.bottom, Self.viewportBottomPadding(keyboardVisible: keyboardIsVisible, keyboardHeight: keyboardHeight))
             }
             .allowsHitTesting(!assistantSheetIsActive)
             .accessibilityHidden(assistantSheetIsActive)
@@ -430,18 +429,34 @@ struct EditorView: View {
         }
     }
 
-    private var iPadEditorBottomClearance: CGFloat {
-        guard editorActionsVisible else { return 0 }
-        let actionHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 96 : RhymeAITokens.Touch.comfortable
+    static func viewportBottomPadding(keyboardVisible: Bool, keyboardHeight: CGFloat) -> CGFloat {
+        keyboardVisible ? keyboardHeight : 0
+    }
+
+    static func iPadFloatingActionClearance(actionsVisible: Bool, isAccessibilitySize: Bool) -> CGFloat {
+        guard actionsVisible else { return 0 }
+        let actionHeight: CGFloat = isAccessibilitySize ? 96 : RhymeAITokens.Touch.comfortable
         return actionHeight + RhymeAITokens.Spacing.md + RhymeAITokens.Spacing.sm
     }
 
-    private var iPhoneEditorBottomClearance: CGFloat {
-        let keyboardClearance = keyboardIsVisible ? keyboardHeight : 0
-        guard editorActionsVisible else { return keyboardClearance }
-        let actionBottomSpacing = keyboardIsVisible ? RhymeAITokens.Spacing.sm : RhymeAITokens.Spacing.md
-        return keyboardClearance + actionBottomSpacing
-            + RhymeAITokens.Touch.comfortable + RhymeAITokens.Spacing.sm
+    static func iPhoneFloatingActionClearance(actionsVisible: Bool, keyboardVisible: Bool) -> CGFloat {
+        guard actionsVisible else { return 0 }
+        let actionBottomSpacing = keyboardVisible ? RhymeAITokens.Spacing.sm : RhymeAITokens.Spacing.md
+        return actionBottomSpacing + RhymeAITokens.Touch.comfortable + RhymeAITokens.Spacing.sm
+    }
+
+    private var activeFloatingActionClearance: CGFloat {
+        if horizontalSizeClass == .regular {
+            return Self.iPadFloatingActionClearance(
+                actionsVisible: editorActionsVisible,
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+            )
+        } else {
+            return Self.iPhoneFloatingActionClearance(
+                actionsVisible: editorActionsVisible,
+                keyboardVisible: keyboardIsVisible
+            )
+        }
     }
 
     private var dominantHand: DominantHand { DominantHand.resolve(dominantHandRawValue) }
@@ -522,19 +537,17 @@ struct EditorView: View {
     private var assistantSheetOverlay: some View {
         GeometryReader { proxy in
             if viewModel.showAssistantSheet {
-                VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    assistantSheetDragHandle(sheetHeight: proxy.size.height)
-                        .padding(.top, proxy.safeAreaInsets.top)
-
-                    // The sheet ignores the safe area, so the panel's pinned
-                    // action is told what to clear: the keyboard while it is
-                    // up, otherwise the home-indicator inset.
-                    AssistantPanelView(
-                        bottomInset: keyboardIsVisible ? keyboardHeight : proxy.safeAreaInsets.bottom,
-                        onDismiss: dismissAssistantSheetWithAnimation
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                // The sheet ignores the safe area, so the panel's top bar
+                // includes the status-bar inset and its pinned action clears
+                // the keyboard or home indicator.
+                AssistantPanelView(
+                    bottomInset: keyboardIsVisible ? keyboardHeight : proxy.safeAreaInsets.bottom,
+                    topHandle: AnyView(
+                        assistantSheetDragHandle(sheetHeight: proxy.size.height)
+                            .padding(.top, proxy.safeAreaInsets.top)
+                    ),
+                    onDismiss: dismissAssistantSheetWithAnimation
+                )
                 // The proxy reports the safe-area size, but the sheet covers
                 // the whole screen: without the insets its content stopped
                 // short of the bottom edge by their combined height.
@@ -721,6 +734,7 @@ struct EditorView: View {
             isFocusMode: isFocusMode,
             sidePadding: editorSidePadding,
             bottomOverlayHeight: selectionAvoidanceInset,
+            floatingActionClearance: activeFloatingActionClearance,
             lyricsEditorIsFocused: $lyricsEditorIsFocused,
             scrollPosition: $writingScrollPosition,
             focusedNewSongOpen: $focusedNewSongOpen,
@@ -982,6 +996,7 @@ struct EditorWritingColumn: View {
     let isFocusMode: Bool
     let sidePadding: CGFloat
     let bottomOverlayHeight: CGFloat
+    var floatingActionClearance: CGFloat = 0
     @Binding var lyricsEditorIsFocused: Bool
     @Binding var scrollPosition: ScrollPosition
     /// The New Song open whose title focus has already been granted, so a
@@ -1016,7 +1031,7 @@ struct EditorWritingColumn: View {
 
                 lyricsEditorInput
 
-                Spacer(minLength: RhymeAITokens.Layout.editorBottomRest)
+                Spacer(minLength: RhymeAITokens.Layout.editorBottomRest + floatingActionClearance)
             }
             .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
             .frame(maxWidth: .infinity)
@@ -1125,7 +1140,7 @@ struct EditorWritingColumn: View {
             onEditingChange: { isEditing in
                 lyricsEditorIsFocused = isEditing
             },
-            bottomOverlayHeight: bottomOverlayHeight,
+            bottomOverlayHeight: max(bottomOverlayHeight, floatingActionClearance),
             rhymeHighlightEnabled: overlayActive && !viewModel.hasActiveRewrite && viewModel.isRhymeHighlightEnabled,
             syllableColoringEnabled: overlayActive && !viewModel.hasActiveRewrite && viewModel.isSyllableColoringEnabled,
             isEditable: !viewModel.hasActiveRewrite,

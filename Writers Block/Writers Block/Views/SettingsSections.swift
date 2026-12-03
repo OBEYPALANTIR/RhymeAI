@@ -359,100 +359,106 @@ struct SettingsLocalModelSection: View {
         let isDownloading = ggufDownloadManager.activeDownloadID == option.id
         let isOnDisk = ggufDownloadManager.catalogBytesOnDisk[option.fileName] != nil
 
-        return Button {
-            if isDownloading {
-                ggufDownloadManager.pauseDownload()
-            } else if isDownloaded {
-                viewModel.cancelEditorAIWork()
-                ggufDownloadManager.select(option)
-            } else {
-                ggufDownloadManager.start(option)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
-                // Beside each other at standard sizes; stacked at accessibility
-                // sizes, where a row left the title one or two letters wide.
-                let stacked = dynamicTypeSize.isAccessibilitySize
-                let rowLayout = stacked
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: RhymeAITokens.Spacing.sm))
-                    : AnyLayout(HStackLayout(alignment: .center, spacing: RhymeAITokens.Spacing.md))
-                rowLayout {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.action)
-                        .frame(width: 36, height: 36)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if isDownloading {
+                    ggufDownloadManager.pauseDownload()
+                } else if isDownloaded {
+                    viewModel.cancelEditorAIWork()
+                    ggufDownloadManager.select(option)
+                } else {
+                    ggufDownloadManager.start(option)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
+                    // Beside each other at standard sizes; stacked at accessibility
+                    // sizes, where a row left the title one or two letters wide.
+                    let stacked = dynamicTypeSize.isAccessibilitySize
+                    let rowLayout = stacked
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: RhymeAITokens.Spacing.sm))
+                        : AnyLayout(HStackLayout(alignment: .center, spacing: RhymeAITokens.Spacing.md))
+                    rowLayout {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.action)
+                            .frame(width: 36, height: 36)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(option.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(option.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
 
-                        if option.isRecommended {
-                            Text("Recommended")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(appearance.palette.action)
+                            if option.isRecommended {
+                                Text("Recommended")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(appearance.palette.action)
+                            }
+
+                            Text("\(option.subtitle) · \(option.size)")
+                                .font(.caption)
+                                .foregroundStyle(appearance.palette.secondaryInk)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        if !stacked {
+                            Spacer(minLength: RhymeAITokens.Spacing.sm)
                         }
 
-                        Text("\(option.subtitle) · \(option.size)")
-                            .font(.caption)
-                            .foregroundStyle(appearance.palette.secondaryInk)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    if !stacked {
-                        Spacer(minLength: RhymeAITokens.Spacing.sm)
+                        Text(downloadActionTitle(isDownloaded: isDownloaded, isSelected: isSelected, isDownloading: isDownloading))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.primaryInk)
+                            .fixedSize()
+                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                            .padding(.vertical, 7)
+                            .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius, tint: .white.opacity(0.05), fallbackOpacity: 0.07)
                     }
 
-                    Text(downloadActionTitle(isDownloaded: isDownloaded, isSelected: isSelected, isDownloading: isDownloading))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.primaryInk)
-                        .fixedSize()
-                        .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                        .padding(.vertical, 7)
-                        .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius, tint: .white.opacity(0.05), fallbackOpacity: 0.07)
+                    if isDownloading {
+                        ProgressView(value: ggufDownloadManager.progress)
+                            .tint(appearance.palette.action)
+                            .accessibilityValue("\(Int(ggufDownloadManager.progress * 100)) percent")
+                    }
                 }
-
-                if isDownloading {
-                    ProgressView(value: ggufDownloadManager.progress)
-                        .tint(appearance.palette.action)
-                        .accessibilityValue("\(Int(ggufDownloadManager.progress * 100)) percent")
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, RhymeAITokens.Spacing.md)
+                .padding(.horizontal, RhymeAITokens.Spacing.md)
+                .padding(.bottom, isOnDisk ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.md)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Room for the overlaid Delete control (44pt tall over the 16pt padding).
-            .padding(.bottom, isOnDisk ? RhymeAITokens.Touch.minimum - RhymeAITokens.Spacing.md : 0)
-            .padding(RhymeAITokens.Spacing.md)
-            .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, tint: .teal.opacity(0.08), interactive: !isSelected, fallbackOpacity: 0.05)
-        }
-        .buttonStyle(.rhymePress)
-        .disabled(ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isPausing ||
-                  ggufDownloadManager.isVerifying || ggufDownloadManager.deletingModelFileName != nil ||
-                  (ggufDownloadManager.activeDownloadID != nil && !isDownloading))
-        .accessibilityIdentifier("gemmaDownload.\(option.id)")
-        // A stale same-name file (previous version) is not installed but is still deletable.
-        // Laid over the card instead of beside it, so the title keeps its width on narrow screens.
-        .overlay(alignment: .bottomTrailing) {
+            .buttonStyle(.rhymePress)
+            .disabled(ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isPausing ||
+                      ggufDownloadManager.isVerifying || ggufDownloadManager.deletingModelFileName != nil ||
+                      (ggufDownloadManager.activeDownloadID != nil && !isDownloading))
+            .accessibilityIdentifier("gemmaDownload.\(option.id)")
+
+            // A stale same-name file (previous version) is not installed but is still deletable.
+            // Placed inside the card below the action row so it never overlaps at XXXL sizes.
             if isOnDisk {
-                Button {
-                    modelToDelete = option
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.palette.error)
-                        .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
-                        .contentShape(Rectangle())
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        modelToDelete = option
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.palette.error)
+                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.rhymePress)
+                    // Off while this entry downloads (cancel that first) or a local model is loading or generating.
+                    .disabled(isDownloading || ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isVerifying ||
+                              ggufDownloadManager.deletingModelFileName != nil || inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
+                    .accessibilityLabel("Delete \(option.title)")
+                    .accessibilityIdentifier("gemmaDelete.\(option.id)")
                 }
-                .buttonStyle(.rhymePress)
-                // Off while this entry downloads (cancel that first) or a local model is loading or generating.
-                .disabled(isDownloading || ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isVerifying ||
-                          ggufDownloadManager.deletingModelFileName != nil || inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
-                .accessibilityLabel("Delete \(option.title)")
-                .accessibilityIdentifier("gemmaDelete.\(option.id)")
                 .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                .padding(.bottom, RhymeAITokens.Spacing.xs)
             }
         }
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, tint: .teal.opacity(0.08), interactive: !isSelected, fallbackOpacity: 0.05)
     }
 
     private func downloadActionTitle(isDownloaded: Bool, isSelected: Bool, isDownloading: Bool) -> String {

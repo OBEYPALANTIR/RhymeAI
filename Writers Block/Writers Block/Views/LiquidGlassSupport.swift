@@ -278,6 +278,49 @@ private struct ChromeShadowModifier: ViewModifier {
     }
 }
 
+/// Policy for frosted top-bar surfaces over scrolled content.
+enum FrostedBarSurfacePolicy {
+    static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
+        reduceTransparency || increasedContrast
+    }
+}
+
+private struct FrostedBarSurfaceModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let showsDivider: Bool
+
+    func body(content: Content) -> some View {
+        let solid = FrostedBarSurfacePolicy.usesSolidFallback(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: colorSchemeContrast == .increased
+        )
+
+        content
+            .background {
+                Group {
+                    if solid {
+                        appearance.palette.canvas
+                    } else {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .overlay(
+                                appearance.palette.canvas.opacity(appearance == .graphite ? 0.35 : 0.40)
+                            )
+                    }
+                }
+                .ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .bottom) {
+                if showsDivider {
+                    Divider()
+                }
+            }
+    }
+}
+
 extension View {
     func surfaceLevel<S: InsettableShape>(_ level: SurfaceLevel, shape: S) -> some View {
         modifier(SurfaceLevelModifier(level: level, shape: shape))
@@ -316,5 +359,9 @@ extension View {
     @ViewBuilder
     func liquidGlassGroup(spacing: CGFloat = 16) -> some View {
         self
+    }
+
+    func frostedBarSurface(showsDivider: Bool = true) -> some View {
+        modifier(FrostedBarSurfaceModifier(showsDivider: showsDivider))
     }
 }

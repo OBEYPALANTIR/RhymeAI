@@ -19,6 +19,9 @@ struct AssistantPanelView: View {
     /// or the keyboard while it is up. The compact sheet ignores the safe
     /// area, so its host has to pass this in; the inline column leaves it 0.
     var bottomInset: CGFloat = 0
+    /// Optional sheet grabber pinned above the Assistant title inside the
+    /// frosted header so scrolled content blurs beneath both.
+    var topHandle: AnyView? = nil
     var onDismiss: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
@@ -63,25 +66,28 @@ struct AssistantPanelView: View {
     }
 
     private func sheetContent(rhymeContext: RhymeContext) -> some View {
-        VStack(spacing: 0) {
-            // A plain title row rather than a navigation bar: the bar added a
-            // second band of top chrome under the drag handle.
-            HStack {
-                Text("Assistant")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-
-                if let onDismiss {
-                    closeButton(label: "Close Assistant", identifier: "closeAssistantButton", action: onDismiss)
+        panelScrollView(rhymeContext: rhymeContext) {
+            VStack(spacing: 0) {
+                if let topHandle {
+                    topHandle
                 }
-            }
-            .padding(.leading, RhymeAITokens.Rhythm.section)
-            .padding(.trailing, RhymeAITokens.Rhythm.tight)
-            .frame(minHeight: RhymeAITokens.Touch.minimum)
-            .overlay(Divider(), alignment: .bottom)
+                // A plain title row rather than a navigation bar: the bar added a
+                // second band of top chrome under the drag handle.
+                HStack {
+                    Text("Assistant")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
 
-            panelScrollView(rhymeContext: rhymeContext)
+                    if let onDismiss {
+                        closeButton(label: "Close Assistant", identifier: "closeAssistantButton", action: onDismiss)
+                    }
+                }
+                .padding(.leading, RhymeAITokens.Rhythm.section)
+                .padding(.trailing, RhymeAITokens.Rhythm.tight)
+                .frame(minHeight: RhymeAITokens.Touch.minimum)
+            }
+            .frostedBarSurface()
         }
         .background {
             AppWritingBackground()
@@ -89,7 +95,7 @@ struct AssistantPanelView: View {
     }
 
     private func inlineContent(rhymeContext: RhymeContext) -> some View {
-        VStack(spacing: 0) {
+        panelScrollView(rhymeContext: rhymeContext) {
             HStack {
                 // The icon gives way at accessibility sizes so the word
                 // "Assistant" keeps one line in the 380pt column.
@@ -113,11 +119,8 @@ struct AssistantPanelView: View {
             .padding(.vertical, RhymeAITokens.Spacing.xs)
             .padding(.leading, RhymeAITokens.Rhythm.section)
             .padding(.trailing, RhymeAITokens.Rhythm.tight)
-            // Flat on the canvas like the editor top bar: a bordered surface
-            // here drew a box beside the column divider and under the status bar.
-            .overlay(Divider(), alignment: .bottom)
-
-            panelScrollView(rhymeContext: rhymeContext)
+            // Frosted over scrolled controls, flat against the column divider.
+            .frostedBarSurface()
         }
         .background {
             AppWritingBackground()
@@ -136,8 +139,12 @@ struct AssistantPanelView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func panelScrollView(rhymeContext: RhymeContext) -> some View {
-        ScrollViewReader { scroll in
+    private func panelScrollView<TopHeader: View>(
+        rhymeContext: RhymeContext,
+        @ViewBuilder topHeader: () -> TopHeader
+    ) -> some View {
+        let headerView = topHeader()
+        return ScrollViewReader { scroll in
             // The primary action stays reachable below the scrolling controls.
             // The scroll view ends at the bar rather than running under it, so
             // the last content is never hidden and nothing sits behind the
@@ -147,6 +154,9 @@ struct AssistantPanelView: View {
                     panelControls(rhymeContext: rhymeContext)
                         .padding(RhymeAITokens.Rhythm.section)
                         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    headerView
                 }
                 .accessibilityIdentifier("assistantScrollView")
 
