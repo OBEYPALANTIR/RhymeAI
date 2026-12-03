@@ -159,9 +159,10 @@ fun AssistantPanel(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
+                    // widthIn first: after fillMaxWidth the exact width would override the cap.
                     modifier = Modifier
-                        .fillMaxWidth()
                         .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                        .fillMaxWidth()
                 ) {
         Column(
             modifier = Modifier
@@ -766,8 +767,8 @@ fun AssistantPanel(
             },
             enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                .fillMaxWidth()
                 .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
                 .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
                 .height(DesignTokens.Touch.minTarget)

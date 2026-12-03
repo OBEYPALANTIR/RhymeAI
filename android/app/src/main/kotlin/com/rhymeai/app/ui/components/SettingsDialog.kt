@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -711,27 +712,27 @@ internal fun SettingsDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
+                                            // A stock Material 3 button inside the card (AGENTS.md: no
+                                            // hand-built buttons); the card draws the border instead.
+                                            TextButton(
+                                                onClick = {
+                                                    if (isInstalled) {
+                                                        onUseDownloadedGemma(model)
+                                                    } else {
+                                                        onStartGemmaDownload(model)
+                                                    }
+                                                },
+                                                enabled = rowActionEnabled,
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = DesignTokens.Touch.minTarget)
-                                                    .clickable(
-                                                        enabled = rowActionEnabled,
-                                                        role = Role.Button
-                                                    ) {
-                                                        if (isInstalled) {
-                                                            onUseDownloadedGemma(model)
-                                                        } else {
-                                                            onStartGemmaDownload(model)
-                                                        }
-                                                    }
-                                                    .padding(
-                                                        start = 16.dp,
-                                                        top = 12.dp,
-                                                        bottom = 12.dp,
-                                                        end = if (isDeletable) 4.dp else 16.dp
-                                                    )
+                                                    .heightIn(min = DesignTokens.Touch.minTarget),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                contentPadding = PaddingValues(
+                                                    start = 16.dp,
+                                                    top = 12.dp,
+                                                    bottom = 12.dp,
+                                                    end = if (isDeletable) 4.dp else 16.dp
+                                                )
                                             ) {
                                                 val rowTint = if (rowActionEnabled) {
                                                     colorScheme.primary
