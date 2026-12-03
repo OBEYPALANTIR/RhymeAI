@@ -44,6 +44,19 @@ class AppearanceThemeTest {
     }
 
     @Test
+    fun `light appearances use a light error container and graphite keeps its dark one`() {
+        listOf(AppAppearance.INK, AppAppearance.PAPER).forEach { appearance ->
+            val scheme = colorSchemeFor(appearance)
+            assertEquals(Color(0xFFF9DEDC), scheme.errorContainer, "$appearance errorContainer")
+            assertEquals(Color(0xFF410E0B), scheme.onErrorContainer, "$appearance onErrorContainer")
+            assertTrue(scheme.errorContainer.luminance() > 0.5f, "$appearance errorContainer reads light")
+        }
+        val graphite = colorSchemeFor(AppAppearance.GRAPHITE)
+        assertEquals(OnErrorDark, graphite.errorContainer)
+        assertEquals(ErrorDark, graphite.onErrorContainer)
+    }
+
+    @Test
     fun `placeholder colors remain readable on interactive surfaces`() {
         assertEquals(InkOutlineStrong, placeholderColorFor(AppAppearance.INK))
         assertEquals(PaperMuted, placeholderColorFor(AppAppearance.PAPER))

@@ -10,6 +10,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -130,10 +137,13 @@ class RecordingFailureUiTest {
         TestRecordings.startMarker(take, id)
         compose.runOnIdle { service.seedRecordingForTesting(take) }
 
-        // Another song opens while the take records: the pill names the recording song.
+        // Another song opens while the take records: the pill names the recording song, and
+        // TalkBack reads it as one label on the pill.
         compose.runOnIdle { viewModel.newProject {} }
         compose.waitUntil(10_000) { viewModel.currentProjectId != projectId }
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("memoRecordingSong", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("Stop recording in ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
         assertEquals(projectId, service.recordingProjectId)
 
         compose.onAllNodesWithTag("micButton").onFirst().performClick()
@@ -141,6 +151,34 @@ class RecordingFailureUiTest {
         // Saved to the song it was started in, not the one on screen.
         assertEquals(listOf("$id.m4a"), RecordingFiles.memoDirectory(filesDir, projectId).list().orEmpty().toList())
         assertEquals(projectId, failing.records.single().projectId)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun theRecordingPillStaysAboveTheRewriteChipsWhileTextIsSelected() {
+        failing.failWrites = false
+        val service = viewModel.voiceMemoService
+        val id = "5e2d8c1a-7b3f-4a6e-9d0c-1f2e3d4c5b6a"
+        val take = File(RecordingFiles.stagingDirectory(filesDir, projectId).apply { mkdirs() }, "$id.m4a")
+            .apply { writeBytes(ByteArray(64) { it.toByte() }) }
+        TestRecordings.startMarker(take, id)
+        compose.runOnIdle { service.seedRecordingForTesting(take) }
+
+        // A selection raises the chip bar: UnBlock steps aside, but Stop stays reachable above the chips.
+        val editor = compose.onNodeWithTag("lyricsEditor")
+        editor.performClick().performTextInput("The harbor lights are burning low")
+        editor.performTextInputSelection(TextRange(4, 10))
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("rewriteChipBar").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("unBlockAction").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+        val chips = compose.onNodeWithTag("rewriteChipBar").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithTag("micButton")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Stop recording")
+            .getUnclippedBoundsInRoot()
+        assertTrue("The recording pill must sit above the rewrite chips", pill.bottom <= chips.top)
+
+        compose.onNodeWithTag("micButton").performClick()
+        compose.waitUntil(10_000) { !service.isRecording && !take.exists() }
     }
 
     @Test fun aRenameWhoseRecordCannotBeWrittenShowsAnErrorAndKeepsTheName() {
