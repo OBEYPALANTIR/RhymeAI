@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -328,9 +330,12 @@ internal fun SettingsDialog(
                     FrostedTopBarContainer(
                         modifier = Modifier.fillMaxSize(),
                         topBar = {
+                            // Tablets: the page keeps a readable measure, centred (phones fill the width).
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .wrapContentWidth(Alignment.CenterHorizontally)
+                                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
                                     .statusBarsPadding()
                                     .padding(horizontal = DesignTokens.Rhythm.standard)
                                     .padding(top = DesignTokens.Rhythm.standard, bottom = DesignTokens.Rhythm.related)
@@ -380,6 +385,8 @@ internal fun SettingsDialog(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .wrapContentWidth(Alignment.CenterHorizontally)
+                                .widthIn(max = DesignTokens.Drawer.expandedWidth)
                                 .padding(horizontal = DesignTokens.Rhythm.standard)
                                 .padding(
                                     top = topPadding + DesignTokens.Rhythm.tight,

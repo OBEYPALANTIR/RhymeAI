@@ -48,6 +48,9 @@ val ErrorLight = Color(0xFFB3261E)
 val OnErrorLight = Color(0xFFFFFFFF)
 val ErrorDark = Color(0xFFFFB4AB)
 val OnErrorDark = Color(0xFF690005)
+// Light appearances' error container: a pale rose panel with dark maroon content (M3 baseline).
+val ErrorContainerLight = Color(0xFFF9DEDC)
+val OnErrorContainerLight = Color(0xFF410E0B)
 
 val SuccessLight = Color(0xFF047857)
 val OnSuccessLight = Color(0xFFFFFFFF)

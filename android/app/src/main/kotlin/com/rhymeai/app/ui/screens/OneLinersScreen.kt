@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -129,6 +130,7 @@ import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
+import com.rhymeai.app.ui.components.navigationBarBottomPadding
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
@@ -206,7 +208,14 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         contentColor = colorScheme.onSurface
     ) {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = DesignTokens.Rhythm.standard)) {
+            // Tablets: the list and search keep a readable measure, centred (phones fill the width).
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                    .padding(horizontal = DesignTokens.Rhythm.standard)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to songs")
@@ -254,10 +263,12 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    // Room under the last row for the floating Record and Type actions.
+                    // Room under the last row for the floating Record and Type actions, which sit
+                    // above the navigation bar (3-button nav included).
                     contentPadding = PaddingValues(
                         top = DesignTokens.Rhythm.related,
-                        bottom = DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
+                        bottom = navigationBarBottomPadding(extra = 0.dp) +
+                            DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
                             (if (memoSongTitle != null) DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related else 0.dp)
                     ),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
@@ -297,18 +308,17 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 SnackbarHost(snackbarHostState, Modifier.padding(horizontal = DesignTokens.Spacing.lg))
-                if (memoSongTitle != null) {
-                    com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
-                        songTitle = memoSongTitle,
-                        elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
-                        onStop = viewModel::stopVoiceMemo,
-                        modifier = Modifier
-                            .padding(horizontal = DesignTokens.Rhythm.standard)
-                            .padding(bottom = DesignTokens.Rhythm.related)
-                    )
-                }
                 // The editor's UnBlock + mic geometry: trailing edge (leading for the left hand).
                 val hand = viewModel.dominantHand
+                com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
+                    songTitle = memoSongTitle,
+                    hand = hand,
+                    elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
+                    onStop = viewModel::stopVoiceMemo,
+                    modifier = Modifier
+                        .padding(horizontal = DesignTokens.Rhythm.standard)
+                        .padding(bottom = DesignTokens.Rhythm.related)
+                )
                 CaptureButtons(
                     hand = hand,
                     recording = captures.current?.recorder?.isRecording == true,
