@@ -9,6 +9,7 @@ import { Hairline } from '../atoms/Hairline';
 export interface FrostedHeaderProps {
   readonly children: React.ReactNode;
   readonly topInset?: number;
+  readonly blurTarget?: React.RefObject<React.ComponentRef<typeof View> | null>;
   readonly onMeasureHeight: (height: number) => void;
   readonly testID?: string;
 }
@@ -16,6 +17,7 @@ export interface FrostedHeaderProps {
 export const FrostedHeader: React.FC<FrostedHeaderProps> = ({
   children,
   topInset = 0,
+  blurTarget,
   onMeasureHeight,
   testID,
 }) => {
@@ -39,10 +41,11 @@ export const FrostedHeader: React.FC<FrostedHeaderProps> = ({
       {mode === 'frosted' ? (
         <>
           <BlurView
-            intensity={40}
+            intensity={55}
             tint={name === 'graphite' ? 'dark' : 'light'}
-            experimentalBlurMethod={
-              Platform.OS === 'android' ? 'dimezisBlurView' : undefined
+            blurTarget={blurTarget}
+            blurMethod={
+              Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined
             }
             style={StyleSheet.absoluteFill}
           />

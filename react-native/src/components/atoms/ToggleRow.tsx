@@ -45,7 +45,7 @@ export const ToggleRow: React.FC<ToggleRowProps> = ({
           false: palette.surfaceContainerHighest,
           true: palette.primary,
         }}
-        thumbColor={palette.onPrimary}
+        thumbColor={value ? palette.onPrimary : palette.onSurfaceMuted}
         accessible={false}
       />
     </Pressable>

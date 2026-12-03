@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { BlurTargetView } from 'expo-blur';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SegmentedControl } from '../components/atoms/SegmentedControl';
 import { FrostedHeader } from '../components/organisms/FrostedHeader';
@@ -26,6 +27,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const settings = useAppSettings();
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState<number>(124);
+  const blurTargetRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const headerTopInset = Platform.OS === 'ios' ? spacing.sm : insets.top + spacing.xs;
 
@@ -36,35 +38,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       style={[styles.safeArea, { backgroundColor: palette.background }]}
     >
       <View style={styles.container}>
-        <ScrollView
-          testID="settingsScrollView"
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingTop: headerHeight + spacing.md,
-              paddingBottom: Math.max(insets.bottom, spacing.xl),
-            },
-          ]}
-        >
-          {settings.activeTab === 'general' ? (
-            <SettingsGeneralTab
-              selectedProvider={settings.selectedProvider}
-              models={settings.models}
-              onSelectProvider={settings.setSelectedProvider}
-              onSelectOrDownloadModel={settings.selectOrDownloadModel}
-              onDeleteModel={settings.deleteModel}
-            />
-          ) : (
-            <SettingsEditorTab
-              toggles={settings.toggles}
-              onToggle={settings.toggleSetting}
-            />
-          )}
-        </ScrollView>
+        <BlurTargetView ref={blurTargetRef} style={styles.scroll}>
+          <ScrollView
+            testID="settingsScrollView"
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingTop: headerHeight + spacing.md,
+                paddingBottom: Math.max(insets.bottom, spacing.xl),
+              },
+            ]}
+          >
+            {settings.activeTab === 'general' ? (
+              <SettingsGeneralTab
+                selectedProvider={settings.selectedProvider}
+                models={settings.models}
+                onSelectProvider={settings.setSelectedProvider}
+                onSelectOrDownloadModel={settings.selectOrDownloadModel}
+                onDeleteModel={settings.deleteModel}
+              />
+            ) : (
+              <SettingsEditorTab
+                toggles={settings.toggles}
+                onToggle={settings.toggleSetting}
+              />
+            )}
+          </ScrollView>
+        </BlurTargetView>
 
         <FrostedHeader
           topInset={headerTopInset}
+          blurTarget={blurTargetRef}
           onMeasureHeight={setHeaderHeight}
           testID="settingsFrostedHeader"
         >

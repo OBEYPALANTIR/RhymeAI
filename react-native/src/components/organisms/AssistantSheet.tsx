@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Modal,
   Platform,
@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { BlurTargetView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ASSISTANT_COPY, MockSuggestion } from '../../data/mockData';
 import { ComplexityId, DensityId } from '../../hooks/useAssistant';
@@ -67,6 +68,7 @@ export const AssistantSheet: React.FC<AssistantSheetProps> = ({
   const { name, palette, reduceMotion, highContrast } = useAppearance();
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState<number>(84);
+  const blurTargetRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const isIos = Platform.OS === 'ios';
   const scrimAlpha = name === 'graphite' ? opacity.graphiteScrim : opacity.scrim;
@@ -82,14 +84,15 @@ export const AssistantSheet: React.FC<AssistantSheetProps> = ({
       ]}
     >
       <View style={styles.scrollWrapper}>
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingTop: headerHeight + spacing.md },
-          ]}
-          keyboardShouldPersistTaps="handled"
-        >
+        <BlurTargetView ref={blurTargetRef} style={styles.scroll}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingTop: headerHeight + spacing.md },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
           <View
             style={[
               styles.readinessPill,
@@ -170,9 +173,11 @@ export const AssistantSheet: React.FC<AssistantSheetProps> = ({
               </View>
             )}
           </View>
-        </ScrollView>
+          </ScrollView>
+        </BlurTargetView>
 
         <FrostedHeader
+          blurTarget={blurTargetRef}
           onMeasureHeight={setHeaderHeight}
           testID="assistantFrostedHeader"
         >
