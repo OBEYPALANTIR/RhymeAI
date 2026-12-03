@@ -210,6 +210,15 @@ struct EditorView: View {
             if viewModel.showAssistantSheet {
                 assistantSheetDragOffset = EditorViewConstants.AssistantSheet.restingOffset
             }
+            // Reopened mid-take, the mic pill starts expanded (FloatingMicButton.onAppear),
+            // so UnBlock starts collapsed too; onChange below only sees later changes.
+            if viewModel.voiceMemoService.isRecording {
+                let chrome = EditorViewConstants.UnBlockChrome.self
+                unblockWordmarkOpacity = chrome.hiddenWordmarkOpacity
+                unblockButtonWidth = RhymeAITokens.Touch.comfortable
+                unblockWordmarkWidth = chrome.collapsedWordmarkWidth
+                unblockCollapsed = true
+            }
         }
         .onChange(of: viewModel.voiceMemoService.isRecording) { _, isRecording in
             let chrome = EditorViewConstants.UnBlockChrome.self
@@ -457,6 +466,8 @@ struct EditorView: View {
     private var micButton: some View {
         FloatingMicButton(
             service: viewModel.voiceMemoService,
+            projectId: viewModel.currentProjectId,
+            recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
             growsTowardTrailing: clusterOnLeadingEdge,
             ensureProjectId: { viewModel.ensureProjectForRecording() }
         )
@@ -1524,7 +1535,7 @@ private struct InlineRewriteReviewBar: View {
         Button(action: onCancel) {
             Text("Cancel")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
                 .frame(minWidth: RhymeAITokens.Spacing.xxl, minHeight: RhymeAITokens.Touch.minimum)
                 .fixedSize()
         }
