@@ -489,6 +489,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     }
 
     val context = LocalContext.current
+    val voiceMemoRecordFailed = stringResource(R.string.voice_memo_record_failed)
+    val voiceMemoPermissionDenied = stringResource(R.string.voice_memo_permission_denied)
+    val voiceMemoFinishFailed = stringResource(R.string.voice_memo_finish_failed)
+    val voiceMemoSaveFailed = stringResource(R.string.voice_memo_save_failed)
+    val voiceMemoRetry = stringResource(R.string.voice_memo_retry)
     var pendingExport by remember { mutableStateOf<Pair<ExportFormat, SongProject>?>(null) }
 
     fun writeExport(format: ExportFormat, project: SongProject, uri: android.net.Uri) {
@@ -556,7 +561,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             .onSuccess { askToShowRecordingNotification() }
                             .onFailure {
                                 snackbarHostState.showSnackbar(
-                                    context.getString(R.string.voice_memo_record_failed)
+                                    voiceMemoRecordFailed
                                 )
                             }
                     } finally {
@@ -565,7 +570,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 }
             }
         } else {
-            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.voice_memo_permission_denied)) }
+            scope.launch { snackbarHostState.showSnackbar(voiceMemoPermissionDenied) }
         }
     }
 
@@ -573,12 +578,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     // could not be written stays in staging and Retry saves it (A22/A24).
     suspend fun reportRecordingFailure(error: Exception) {
         if (error is com.rhymeai.app.service.VoiceMemoService.RecordingNotFinishedException) {
-            snackbarHostState.showSnackbar(context.getString(R.string.voice_memo_finish_failed))
+            snackbarHostState.showSnackbar(voiceMemoFinishFailed)
             return
         }
         val retry = snackbarHostState.showSnackbar(
-            context.getString(R.string.voice_memo_save_failed),
-            actionLabel = context.getString(R.string.voice_memo_retry),
+            voiceMemoSaveFailed,
+            actionLabel = voiceMemoRetry,
             withDismissAction = true,
             duration = SnackbarDuration.Long
         ) == SnackbarResult.ActionPerformed
@@ -611,7 +616,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         .onSuccess { askToShowRecordingNotification() }
                         .onFailure {
                             snackbarHostState.showSnackbar(
-                                context.getString(R.string.voice_memo_record_failed)
+                                voiceMemoRecordFailed
                             )
                         }
                 } finally {
@@ -1605,6 +1610,14 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val micButton: @Composable () -> Unit = {
                     val micPillInteractionSource = remember { MutableInteractionSource() }
                     val micPressScale = rememberPressScale(micPillInteractionSource)
+                    val micContentDescription = when {
+                        !memoService.isRecording -> stringResource(R.string.voice_memo_open_sheet)
+                        recordingOtherSong != null -> stringResource(
+                            R.string.voice_memo_stop_recording_in,
+                            recordingOtherSong
+                        )
+                        else -> stringResource(R.string.voice_memo_stop_recording)
+                    }
                     Box(
                         modifier = Modifier
                             .testTag("micButton")
@@ -1650,11 +1663,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 }
                             }
                             .semantics {
-                                contentDescription = when {
-                                    !memoService.isRecording -> context.getString(R.string.voice_memo_open_sheet)
-                                    recordingOtherSong != null -> context.getString(R.string.voice_memo_stop_recording_in, recordingOtherSong)
-                                    else -> context.getString(R.string.voice_memo_stop_recording)
-                                }
+                                contentDescription = micContentDescription
                             }
                     ) {
                         // Spectralizer content fades in from the same spring progress.
