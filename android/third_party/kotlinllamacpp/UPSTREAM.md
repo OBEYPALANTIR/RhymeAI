@@ -5,7 +5,7 @@
 - Published source reference: `io.github.ljcamargo:llamacpp-kotlin:0.4.0`
 - Imported path: upstream `llamaCpp/`
 - Shipped ABIs: `arm64-v8a`, `x86_64`
-- Local build: Android Gradle Plugin 8.9.1, Kotlin 2.3.20, CMake 3.22.1, NDK 27.0.12077973
+- Local build: Android Gradle Plugin 9.5.3, Kotlin 2.5.0, CMake 3.22.1, NDK 27.0.12077973
 
 The imported `llamaCpp/` tree at the pinned revision is byte-identical to
 revision `7bfeb37cca27e3d1daed3da8ef2c2fdf4e7ff81b`, whose project metadata declares
