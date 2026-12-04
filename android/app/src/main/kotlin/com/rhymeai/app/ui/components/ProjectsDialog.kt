@@ -102,6 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
@@ -719,7 +720,7 @@ internal fun RecordingMemoRow(
     onMemoListChanged: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
+    val renameFailedMessage = stringResource(R.string.voice_memo_rename_failed)
     val isPlaying = service.playingFile == memo.file
     // Playing or paused part way: the row shows where it is.
     val showsPosition = isPlaying || service.pausedFile == memo.file
@@ -751,7 +752,7 @@ internal fun RecordingMemoRow(
                             if (renamed != null) {
                                 onMemoListChanged()
                             } else {
-                                snackbarHostState.showSnackbar(context.getString(R.string.voice_memo_rename_failed))
+                                snackbarHostState.showSnackbar(renameFailedMessage)
                             }
                         }
                     }
