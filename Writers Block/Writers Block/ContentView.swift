@@ -9,7 +9,7 @@ struct ContentView: View {
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appAppearanceStyle) private var appearance
-    /// One Liners opened by a shortcut, widget, control or link, over whatever is on screen.
+    /// One Liners sheet presented at the root for every entry point (drawer, toolbar, welcome, shortcut, widget, control, or link).
     @State private var oneLinersCoverPresented = false
 
     /// What the root does with a request for the One Liners screen.
@@ -60,11 +60,14 @@ struct ContentView: View {
         .onChange(of: OneLinerRouter.shared.pending, initial: true) { _, _ in presentOneLinersIfRequested() }
         .onChange(of: viewModel.firstRunRestoreOffer == nil) { _, _ in presentOneLinersIfRequested() }
         // The screen takes the request once it is up, so a request that could not be shown stays pending.
-        .fullScreenCover(isPresented: $oneLinersCoverPresented) {
-            OneLinersView(onDismiss: { oneLinersCoverPresented = false }, takesRequests: true)
+        .sheet(isPresented: $oneLinersCoverPresented) {
+            OneLinersView(takesRequests: true)
                 .voiceMemoRecordingBar()
                 .environmentObject(viewModel)
                 .environment(\.appAppearanceStyle, appearance)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(appearance.palette.canvas)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {

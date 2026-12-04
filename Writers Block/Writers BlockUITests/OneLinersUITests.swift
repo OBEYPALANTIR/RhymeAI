@@ -255,9 +255,10 @@ final class OneLinersUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No one liners yet."].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Record a one liner"].exists)
         XCTAssertFalse(app.staticTexts["New one liner"].exists, "Open shows the list, not a capture")
+        XCTAssertFalse(app.buttons["Back to songs"].exists, "One Liners dismisses as a sheet with no back button")
         attach(app, "shortcut-open")
-        app.buttons["Back to songs"].tap()
-        XCTAssertFalse(app.staticTexts["No one liners yet."].waitForExistence(timeout: 2))
+        dismissOneLinersSheet(in: app)
+        XCTAssertTrue(app.staticTexts["No one liners yet."].waitForNonExistence(timeout: 5))
     }
 
     /// The first screen offers One Liners without opening a song.
@@ -274,8 +275,9 @@ final class OneLinersUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["No one liners yet."].waitForExistence(timeout: 5))
         attach(app, "welcome-one-liners")
-        app.buttons["Back to songs"].tap()
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "Back returns to the welcome screen")
+        dismissOneLinersSheet(in: app)
+        XCTAssertTrue(app.staticTexts["No one liners yet."].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "Swiping down returns to the welcome screen")
     }
 
     @MainActor
@@ -340,8 +342,17 @@ final class OneLinersUITests: XCTestCase {
         button.tap()
 
         XCTAssertTrue(app.staticTexts["No one liners yet."].waitForExistence(timeout: 5))
-        app.buttons["Back to songs"].tap()
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "Back returns to the editor")
+        dismissOneLinersSheet(in: app)
+        XCTAssertTrue(app.staticTexts["No one liners yet."].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "Swiping down returns to the editor")
+    }
+
+    @MainActor
+    private func dismissOneLinersSheet(in app: XCUIApplication) {
+        let heading = app.staticTexts["oneLinersTitle"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), "One Liners heading should be visible on the sheet")
+        let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 700)))
     }
 
     @MainActor

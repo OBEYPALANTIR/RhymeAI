@@ -203,7 +203,7 @@ struct EditorView: View {
             }
         }
         // A memo recording another song (or held by an interruption) shows above the
-        // editor; with the drawer open it shows over the drawer, its One Liners and Trash.
+        // editor; with the drawer open it shows over the drawer and its Trash.
         .voiceMemoRecordingBar(songShowingMic: projectDrawerOpen ? nil : viewModel.currentProjectId)
         .onAppear {
             viewModel.modelContext = modelContext

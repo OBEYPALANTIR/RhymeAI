@@ -165,7 +165,7 @@ struct WelcomeView: View {
     }
 
     private var oneLinersCard: some View {
-        // The root's full-screen cover is the one path to the screen, so its routing guards apply.
+        // The root's sheet is the one path to the screen, so its routing guards apply.
         WelcomeCard(
             icon: "text.quote",
             title: "One Liners",
