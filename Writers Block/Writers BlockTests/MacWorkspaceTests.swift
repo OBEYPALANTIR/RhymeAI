@@ -1255,7 +1255,7 @@ extension OneLinerRouterSuites {
         func oneLinersFitsTheDefaultWindow() throws {
             let schema = Schema([SongProject.self, TrashedSongProject.self, OneLiner.self, TrashedOneLiner.self])
             let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
-            let host = NSHostingController(rootView: OneLinersView(onDismiss: {})
+            let host = NSHostingController(rootView: OneLinersView()
                 .environmentObject(EditorViewModel())
                 .modelContainer(container))
 

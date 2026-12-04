@@ -178,7 +178,7 @@ struct MacWorkspaceView: View {
                 MacEditorDetail()
             }
         case .oneLiners:
-            OneLinersView(onDismiss: { workspace.detail = .editor }, takesRequests: true)
+            OneLinersView(takesRequests: true)
         case .trash:
             TrashBinView(onDismiss: { workspace.detail = .editor })
         }

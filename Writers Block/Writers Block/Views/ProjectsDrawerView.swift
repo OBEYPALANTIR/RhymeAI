@@ -34,7 +34,6 @@ struct ProjectsDrawerView: View {
     @State private var isClosing = false
     @State private var undoToast: UndoToast?
     @State private var trashBinPresented = false
-    @State private var oneLinersPresented = false
     @Query(sort: \OneLiner.createdAt, order: .reverse) private var oneLiners: [OneLiner]
     @State private var activeTab: DrawerTab = .songs
     // Recordings folders refresh when the Recordings tab is shown and after delete/rename.
@@ -242,13 +241,13 @@ struct ProjectsDrawerView: View {
                         // Push-style reveal: while the trash screen slides in from
                         // the right, the drawer slides toward the left like a
                         // navigation push instead of sitting still under an overlay.
-                        .offset(x: drawerVisible ? (coveringScreenPresented ? -drawerWidth * 0.3 : 0) : -drawerWidth)
+                        .offset(x: drawerVisible ? (trashBinPresented ? -drawerWidth * 0.3 : 0) : -drawerWidth)
                 }
             }
             .ignoresSafeArea()
             // The Trash screen covers the drawer; keep VoiceOver from reaching
             // the drawer's controls beneath it.
-            .accessibilityHidden(coveringScreenPresented)
+            .accessibilityHidden(trashBinPresented)
 
             if trashBinPresented {
                 TrashBinView(onDismiss: {
@@ -268,10 +267,6 @@ struct ProjectsDrawerView: View {
                 })
                 .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 .zIndex(2)
-            }
-
-            if oneLinersPresented {
-                oneLinersScreen
             }
 
             if let toast = undoToast {
@@ -302,22 +297,6 @@ struct ProjectsDrawerView: View {
         }
     }
 
-    /// The Trash or One Liners screen covers the drawer.
-    private var coveringScreenPresented: Bool {
-        trashBinPresented || oneLinersPresented
-    }
-
-    /// Slides in over the drawer the way the Trash screen does.
-    private var oneLinersScreen: some View {
-        OneLinersView(onDismiss: {
-            withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
-                oneLinersPresented = false
-            }
-        })
-        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-        .zIndex(2)
-    }
-
     /// Full width on compact; on regular width a leading side panel on the
     /// golden split, with the scrim over the rest of the window.
     private func overlayPanelWidth(for windowWidth: CGFloat) -> CGFloat {
@@ -334,11 +313,6 @@ struct ProjectsDrawerView: View {
                     bottomInset: proxy.safeAreaInsets.bottom
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityHidden(oneLinersPresented)
-
-                if oneLinersPresented {
-                    oneLinersScreen
-                }
 
                 if let toast = undoToast {
                     undoToastView(toast)
@@ -520,9 +494,8 @@ struct ProjectsDrawerView: View {
             withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
                 undoToast = nil
             }
-            withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
-                oneLinersPresented = true
-            }
+            // Route through the root sheet in ContentView so only one One Liners sheet exists.
+            OneLinerRouter.shared.request(.open)
         } label: {
             HStack(spacing: RhymeAITokens.Rhythm.related) {
                 Image(systemName: "text.quote")

@@ -162,7 +162,7 @@ final class DominantHandUITests: XCTestCase {
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), line: line)
         entry.tap()
-        if mirrored { assertLayoutIsMirrored(app, element: app.buttons["Back to songs"], line: line) }
+        if mirrored { assertLayoutIsMirrored(app, element: app.staticTexts["oneLinersTitle"], line: line) }
 
         let type = app.buttons["Type a one liner"]
         let record = app.buttons["Record a one liner"]
