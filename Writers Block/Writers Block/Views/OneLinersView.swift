@@ -198,8 +198,8 @@ struct OneLinersView: View {
         .accessibilityLabel(label)
     }
     #else
-    // Clears the bottom sheet's drag-indicator handle area on iOS.
-    private static let headerTopInset = RhymeAITokens.Layout.assistantSheetHandleArea
+    // The sheet's safe-area padding (ContentView) already clears the drag indicator.
+    private static let headerTopInset: CGFloat = 0
     private static let listBottomInset = RhymeAITokens.Rhythm.primary + RhymeAITokens.Rhythm.section
     #endif
 
