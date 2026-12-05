@@ -48,7 +48,7 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
     @Namespace private var selectionAnimation
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var suppressSelectionAnimation = false
 
     let options: [Option]
     @Binding var selection: Option
@@ -97,6 +97,16 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
                 RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
                     .strokeBorder(appearance.palette.outline, lineWidth: 1)
             }
+            // Inner modifier runs after the outer `.rhymeAnimation` in SwiftUI's
+            // top-down transaction flow, so any light/dark polarity change
+            // (including sync from another iPad window) cancels animation here.
+            .animation(nil, value: appearance.preferredColorScheme)
+            // Only the sliding selection animates, scoped strictly inside this
+            // control so parent tab switches (such as Trash) remain instant.
+            .rhymeAnimation(
+                suppressSelectionAnimation ? nil : RhymeAITokens.Motion.presentation,
+                value: selection
+            )
 
         if stacked {
             // Stacked segments no longer line up with a one-row segmented
@@ -126,15 +136,8 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
 
     private func select(_ option: Option) {
         guard option != selection else { return }
-        if animatesSelection(selection, option) {
-            withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
-                selection = option
-            }
-        } else {
-            withRhymeAnimation(nil, reduceMotion: true) {
-                selection = option
-            }
-        }
+        suppressSelectionAnimation = !animatesSelection(selection, option)
+        selection = option
     }
 
     @ViewBuilder
