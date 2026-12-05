@@ -1314,6 +1314,15 @@ class ProjectRepositoryTest {
     }
 
     @Test
+    fun dominantHandEntriesReadLeftThenRightForTheSettingsControl() {
+        // The Settings control lists the entries in order; Left must sit on the left.
+        assertEquals(
+            listOf(com.rhymeai.app.data.model.DominantHand.LEFT, com.rhymeai.app.data.model.DominantHand.RIGHT),
+            com.rhymeai.app.data.model.DominantHand.entries.toList()
+        )
+    }
+
+    @Test
     fun dominantHandDefaultsToRightAndRoundTripsThroughAFreshRepository() = runBlocking {
         val directory = kotlin.io.path.createTempDirectory("rhymeai-dominant-hand").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
