@@ -31,6 +31,28 @@ class AppearanceThemeTest {
     }
 
     @Test
+    fun `paper tone blends canonical palettes with readable ink throughout`() {
+        assertEquals(InkColorScheme, lightAppearanceBlend(0f))
+        assertEquals(PaperColorScheme, lightAppearanceBlend(1f))
+        assertTrue(lightAppearanceBlend(0.5f).background !in listOf(PaperWhite, PaperIvory))
+        for (step in 0..20) {
+            val scheme = lightAppearanceBlend(step / 20f)
+            val pairs = listOf(
+                scheme.background to scheme.onBackground,
+                scheme.surface to scheme.onSurface,
+                scheme.surfaceContainerLow to scheme.onSurfaceVariant,
+                scheme.surfaceContainerHigh to scheme.onSurfaceVariant,
+                scheme.primary to scheme.onPrimary
+            )
+            pairs.forEach { (fill, ink) ->
+                val (light, dark) = listOf(fill.luminance(), ink.luminance()).sortedDescending()
+                val ratio = (light + 0.05f) / (dark + 0.05f)
+                assertTrue(ratio >= 4.5f, "Blend step $step has $ratio:1 for $ink on $fill")
+            }
+        }
+    }
+
+    @Test
     fun `selected song row secondary text clears 5 to 1 in every appearance`() {
         AppAppearance.entries.forEach { appearance ->
             val scheme = colorSchemeFor(appearance)

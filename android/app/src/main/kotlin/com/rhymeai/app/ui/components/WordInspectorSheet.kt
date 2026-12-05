@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rhymeai.app.ui.theme.DesignTokens
+import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
+import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.util.RhymeMatches
 import com.rhymeai.app.util.WordProsody
@@ -83,6 +86,7 @@ fun WordInspectorSheet(
     val colorScheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val animationsEnabled = LocalAnimationsEnabled.current
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
     var isClosing by remember { mutableStateOf(false) }
 
@@ -115,24 +119,24 @@ fun WordInspectorSheet(
                 visibleState = visibility,
                 enter = fadeIn(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.standardMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.standardMillis else 0,
                         easing = DesignTokens.Motion.emphasizedEasing
                     )
                 ) + slideInVertically(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.standardMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.standardMillis else 0,
                         easing = DesignTokens.Motion.emphasizedEasing
                     ),
                     initialOffsetY = { it }
                 ),
                 exit = fadeOut(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.dismissMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.dismissMillis else 0,
                         easing = DesignTokens.Motion.exitEasing
                     )
                 ) + slideOutVertically(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.dismissMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.dismissMillis else 0,
                         easing = DesignTokens.Motion.exitEasing
                     ),
                     targetOffsetY = { it }
@@ -424,27 +428,30 @@ private fun ResultChip(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(DesignTokens.Radius.pill)
     // Tap and long-press own the 48 dp slot; the pill and its ripple keep their drawn size, centred in it.
     Box(
         modifier = Modifier
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
+                onClickLabel = "Replace selected word",
                 onClick = onTap,
+                onLongClickLabel = "Copy",
                 onLongClick = onLongPress
             )
             .minimumInteractiveComponentSize()
-            .background(
-                colorScheme.surfaceContainerHigh,
-                RoundedCornerShape(DesignTokens.Radius.pill)
-            )
+            .clip(shape)
+            .background(colorScheme.surfaceContainerHigh)
             .border(
                 1.dp,
-                colorScheme.primary.copy(alpha = 0.24f),
-                RoundedCornerShape(DesignTokens.Radius.pill)
+                if (LocalHighTextContrastEnabled.current) colorScheme.outlineVariant
+                else colorScheme.primary.copy(alpha = 0.24f),
+                shape
             )
             .indication(interactionSource, LocalIndication.current)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = DesignTokens.Rhythm.related, vertical = DesignTokens.Rhythm.tight)
     ) {
         Text(
             label,

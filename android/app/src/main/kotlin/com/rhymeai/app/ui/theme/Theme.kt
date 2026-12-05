@@ -1,5 +1,7 @@
 package com.rhymeai.app.ui.theme
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -9,7 +11,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.lerp
 import com.rhymeai.app.data.model.AppAppearance
 
 val InkColorScheme = lightColorScheme(
@@ -143,6 +147,56 @@ internal fun colorSchemeFor(appearance: AppAppearance): ColorScheme = when (appe
     AppAppearance.GRAPHITE -> GraphiteColorScheme
 }
 
+internal fun lightAppearanceBlend(paperFraction: Float): ColorScheme {
+    val ink = InkColorScheme
+    val paper = PaperColorScheme
+    if (paperFraction <= 0f) return ink
+    if (paperFraction >= 1f) return paper
+    return ink.copy(
+        primary = lerp(ink.primary, paper.primary, paperFraction),
+        onPrimary = lerp(ink.onPrimary, paper.onPrimary, paperFraction),
+        primaryContainer = lerp(ink.primaryContainer, paper.primaryContainer, paperFraction),
+        onPrimaryContainer = lerp(ink.onPrimaryContainer, paper.onPrimaryContainer, paperFraction),
+        secondary = lerp(ink.secondary, paper.secondary, paperFraction),
+        onSecondary = lerp(ink.onSecondary, paper.onSecondary, paperFraction),
+        secondaryContainer = lerp(ink.secondaryContainer, paper.secondaryContainer, paperFraction),
+        onSecondaryContainer = lerp(ink.onSecondaryContainer, paper.onSecondaryContainer, paperFraction),
+        background = lerp(ink.background, paper.background, paperFraction),
+        onBackground = lerp(ink.onBackground, paper.onBackground, paperFraction),
+        surface = lerp(ink.surface, paper.surface, paperFraction),
+        onSurface = lerp(ink.onSurface, paper.onSurface, paperFraction),
+        surfaceVariant = lerp(ink.surfaceVariant, paper.surfaceVariant, paperFraction),
+        onSurfaceVariant = lerp(ink.onSurfaceVariant, paper.onSurfaceVariant, paperFraction),
+        surfaceTint = lerp(ink.surfaceTint, paper.surfaceTint, paperFraction),
+        inverseSurface = lerp(ink.inverseSurface, paper.inverseSurface, paperFraction),
+        inverseOnSurface = lerp(ink.inverseOnSurface, paper.inverseOnSurface, paperFraction),
+        outline = lerp(ink.outline, paper.outline, paperFraction),
+        outlineVariant = lerp(ink.outlineVariant, paper.outlineVariant, paperFraction),
+        scrim = lerp(ink.scrim, paper.scrim, paperFraction),
+        surfaceBright = lerp(ink.surfaceBright, paper.surfaceBright, paperFraction),
+        surfaceDim = lerp(ink.surfaceDim, paper.surfaceDim, paperFraction),
+        surfaceContainer = lerp(ink.surfaceContainer, paper.surfaceContainer, paperFraction),
+        surfaceContainerHigh = lerp(ink.surfaceContainerHigh, paper.surfaceContainerHigh, paperFraction),
+        surfaceContainerHighest = lerp(ink.surfaceContainerHighest, paper.surfaceContainerHighest, paperFraction),
+        surfaceContainerLow = lerp(ink.surfaceContainerLow, paper.surfaceContainerLow, paperFraction),
+        surfaceContainerLowest = lerp(ink.surfaceContainerLowest, paper.surfaceContainerLowest, paperFraction)
+    )
+}
+
+@Composable
+private fun appearanceColors(appearance: AppAppearance): ColorScheme {
+    // Graphite changes ink and canvas polarity together. Mixing opposite palettes makes both converge.
+    if (appearance.isDark || !LocalAnimationsEnabled.current || LocalHighTextContrastEnabled.current) {
+        return colorSchemeFor(appearance)
+    }
+    val paperFraction by animateFloatAsState(
+        targetValue = if (appearance == AppAppearance.PAPER) 1f else 0f,
+        animationSpec = tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing),
+        label = "paperTone"
+    )
+    return lightAppearanceBlend(paperFraction)
+}
+
 internal fun placeholderColorFor(appearance: AppAppearance) = when (appearance) {
     AppAppearance.INK -> InkOutlineStrong
     AppAppearance.PAPER -> PaperMuted
@@ -172,14 +226,14 @@ fun RhymeAITheme(
     appearance: AppAppearance = AppAppearance.INK,
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalAppAppearance provides appearance) {
-        MaterialTheme(
-            colorScheme = colorSchemeFor(appearance),
-            typography = RhymeTypography,
-            shapes = RhymeShapes
-        ) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                ProvideAccessibleAnimations(content = content)
+    ProvideAccessibleAnimations {
+        CompositionLocalProvider(LocalAppAppearance provides appearance) {
+            MaterialTheme(
+                colorScheme = appearanceColors(appearance),
+                typography = RhymeTypography,
+                shapes = RhymeShapes
+            ) {
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
             }
         }
     }

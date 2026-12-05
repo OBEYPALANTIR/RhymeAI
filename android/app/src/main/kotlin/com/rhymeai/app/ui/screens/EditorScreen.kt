@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -32,7 +33,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -180,6 +180,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
@@ -223,6 +224,7 @@ import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
 import com.rhymeai.app.ui.motion.rewriteLoadingHighlight
+import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.util.LyricsExporter
 import com.rhymeai.app.util.SectionMap
 import com.rhymeai.app.util.SyllableCounter
@@ -378,8 +380,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     val assistantSheetDecay = rememberSplineBasedDecay<Float>()
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
     var pendingAssistantSheet by remember { mutableStateOf(false) }
-    var rewriteChipBarHeightPx by remember { mutableIntStateOf(0) }
-    var rewriteReviewBarHeightPx by remember { mutableIntStateOf(0) }
+    var rewriteBarHeightPx by remember { mutableIntStateOf(0) }
 
     val insertion = viewModel.suggestionInsertion
     LaunchedEffect(insertion?.id, showBottomSheet, pendingAssistantSheet) {
@@ -703,13 +704,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
         val floatingChromeVisible = fabRowVisible || memoService.isRecording
         // With the chip bar or rewrite review up, the pill sits just above it.
         val rewriteSurfaceUp = rewriteVisible || rewriteReviewVisible
-        val rewriteSurfaceHeight = with(density) {
-            when {
-                rewriteReviewVisible -> rewriteReviewBarHeightPx
-                rewriteVisible -> rewriteChipBarHeightPx
-                else -> 0
-            }.toDp()
-        }
+        val rewriteSurfaceHeight = with(density) { rewriteBarHeightPx.toDp() }
         // Over the assistant sheet the pill sits above its pinned primary button (a 48dp
         // button with 8dp above and below), so Suggest Next Line and Stop stay tappable.
         val assistantSheetUp = showBottomSheet || pendingAssistantSheet
@@ -826,10 +821,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     // Below a standard phone width the bar cannot fit another action beside the save
                     // indicator, so One Liners moves into Song actions there.
                     val oneLinersInBar = configuration.screenWidthDp >= 360
-                    if (!focusMode && oneLinersInBar) IconButton(
+                    val writingToolsAlpha by animateFloatAsState(
+                        targetValue = if (focusMode) 0f else 1f,
+                        animationSpec = if (animationsEnabled) {
+                            tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
+                        } else snap(),
+                        label = "focusWritingTools"
+                    )
+                    val writingToolVisibility = Modifier
+                        .graphicsLayer { alpha = writingToolsAlpha }
+                        .then(if (focusMode) Modifier.clearAndSetSemantics { } else Modifier)
+                    if (oneLinersInBar) IconButton(
                         onClick = { viewModel.showOneLiners = true },
-                        enabled = !viewModel.hasActiveRewrite,
-                        modifier = Modifier.testTag("oneLinersButton")
+                        enabled = !focusMode && !viewModel.hasActiveRewrite,
+                        modifier = writingToolVisibility.then(if (focusMode) Modifier else Modifier.testTag("oneLinersButton"))
                     ) {
                         Icon(
                             imageVector = Icons.Default.FormatQuote,
@@ -837,11 +842,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             tint = colorScheme.onSurfaceVariant
                         )
                     }
-                    if (!focusMode) Box {
+                    Box {
                         IconButton(
                             onClick = { songActionsExpanded = true },
-                            enabled = !viewModel.hasActiveRewrite,
-                            modifier = Modifier.testTag("songActionsMenuButton")
+                            enabled = !focusMode && !viewModel.hasActiveRewrite,
+                            modifier = writingToolVisibility.then(if (focusMode) Modifier else Modifier.testTag("songActionsMenuButton"))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
@@ -981,14 +986,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     viewModel.rememberEditorPosition(with(density) { offset.toDp().value })
                 }
             }
-            val activeRewriteSurfaceHeightPx = when {
-                rewriteReviewVisible -> rewriteReviewBarHeightPx
-                rewriteVisible -> rewriteChipBarHeightPx
-                else -> 0
-            }
-            val activeRewriteSurfaceHeight = with(density) {
-                activeRewriteSurfaceHeightPx.toDp()
-            }
             val imeBottom = maxOf(
                 LocalImeBottom.current,
                 with(density) { WindowInsets.ime.getBottom(density).toDp() }
@@ -998,7 +995,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val rewriteViewportInset = if (rewriteVisible || rewriteReviewVisible) {
                 baseViewportInset +
                     DesignTokens.Rhythm.standard +
-                    activeRewriteSurfaceHeight +
+                    rewriteSurfaceHeight +
                     DesignTokens.Spacing.md +
                     // A recording pill stacked above the bar.
                     (if (memoService.isRecording) DesignTokens.EditorChrome.fabSize + DesignTokens.Spacing.md else 0.dp)
@@ -1013,7 +1010,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             )
             val floatingChromeClearance = editorFloatingChromeClearance(
                 // The recording pill floats in the same row as UnBlock and the mic.
-                fabRowVisible = floatingChromeVisible,
+                // Keep the lyric scroll range fixed when the writer toggles Focus.
+                fabRowVisible = floatingChromeVisible || focusMode,
                 navigationBarBottom = navBarBottom,
                 keyboardVisible = keyboardVisible
             )
@@ -1101,7 +1099,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     activeRangeEnd,
                     activeRangeContentTopY,
                     activeRangeContentBottomY,
-                    activeRewriteSurfaceHeightPx,
                     editorViewportBottomInset,
                     scrollState.maxValue,
                     viewportHeightPx,
@@ -1219,6 +1216,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         },
                         fontSize = DesignTokens.Editor.metadataFontSize,
                         lineHeight = DesignTokens.Editor.metadataLineHeight,
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                         modifier = Modifier
                             .fillMaxWidth()
                             .onSizeChanged { metadataHeightPx = it.height }
@@ -1397,13 +1395,18 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             }
         }
 
-        if (!focusMode || memoService.isRecording) {
+        run {
+            val chromeFade = tween<Float>(
+                durationMillis = if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0,
+                easing = DesignTokens.Motion.standardEasing
+            )
             AnimatedVisibility(
                 visible = floatingChromeVisible,
-                enter = fadeIn(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
-                exit = fadeOut(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
+                enter = fadeIn(chromeFade),
+                exit = fadeOut(chromeFade),
                 modifier = Modifier
                     .align(chromeEdge(viewModel.dominantHand))
+                    .then(if (floatingChromeVisible) Modifier else Modifier.clearAndSetSemantics { })
                     // Drawn above the in-window assistant sheet, so a recording can be stopped from there.
                     .zIndex(1f)
             ) {
@@ -1566,6 +1569,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 RoundedCornerShape(DesignTokens.Radius.pill)
                             )
                             .clickable(
+                                enabled = floatingChromeVisible,
                                 interactionSource = unBlockInteractionSource,
                                 indication = ripple()
                             ) {
@@ -1639,6 +1643,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             )
                             .clip(RoundedCornerShape(DesignTokens.Radius.pill))
                             .clickable(
+                                enabled = floatingChromeVisible,
                                 interactionSource = micPillInteractionSource,
                                 indication = ripple()
                             ) {
@@ -1775,8 +1780,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     val unBlockSlot: @Composable RowScope.() -> Unit = {
                         AnimatedVisibility(
                             visible = showUnBlock,
-                            enter = fadeIn(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0)),
-                            exit = fadeOut(tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0))
+                            enter = fadeIn(chromeFade),
+                            exit = fadeOut(chromeFade)
                         ) {
                             unBlockButton()
                         }
@@ -1810,30 +1815,40 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     .padding(horizontal = DesignTokens.Spacing.lg),
                 extra = DesignTokens.Spacing.lg
             ) {
-                if (rewriteVisible) {
-                    RewriteChipBar(
-                        onAction = { viewModel.requestRewrite(it) },
-                        onInspect = singleWordSelection?.let { { viewModel.openInspectorForSelection() } },
-                        modifier = Modifier.onSizeChanged { rewriteChipBarHeightPx = it.height }
-                    )
-                } else {
-                    viewModel.rewriteAction?.let { action ->
-                    InlineRewriteReviewBar(
-                        action = action,
-                        loading = viewModel.rewriteLoading,
-                        preview = viewModel.rewritePreview,
-                        error = viewModel.rewriteError,
-                        onApply = { viewModel.applyRewrite() },
-                        onCancel = { viewModel.cancelRewriteReview() },
-                        onRetry = { viewModel.retryRewrite() },
-                        needsModelSetup = viewModel.rewriteNeedsModelSetup,
-                        // As on iOS: close the no-model bar, keep the selection, then open AI setup.
-                        onModelSetup = {
-                            viewModel.cancelRewriteReview()
-                            viewModel.openModelSetup()
-                        },
-                        modifier = Modifier.onSizeChanged { rewriteReviewBarHeightPx = it.height }
-                    )
+                Box(
+                    // The viewport and recording pill follow the bar's displayed height.
+                    modifier = Modifier
+                        .onSizeChanged { rewriteBarHeightPx = it.height }
+                        .then(
+                            if (animationsEnabled) Modifier.animateContentSize(
+                                animationSpec = DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold),
+                                alignment = Alignment.BottomCenter
+                            ) else Modifier
+                        )
+                ) {
+                    if (rewriteVisible) {
+                        RewriteChipBar(
+                            onAction = { viewModel.requestRewrite(it) },
+                            onInspect = singleWordSelection?.let { { viewModel.openInspectorForSelection() } }
+                        )
+                    } else {
+                        viewModel.rewriteAction?.let { action ->
+                            InlineRewriteReviewBar(
+                                action = action,
+                                loading = viewModel.rewriteLoading,
+                                preview = viewModel.rewritePreview,
+                                error = viewModel.rewriteError,
+                                onApply = { viewModel.applyRewrite() },
+                                onCancel = { viewModel.cancelRewriteReview() },
+                                onRetry = { viewModel.retryRewrite() },
+                                needsModelSetup = viewModel.rewriteNeedsModelSetup,
+                                // Close the no-model bar, keep the selection, then open AI setup.
+                                onModelSetup = {
+                                    viewModel.cancelRewriteReview()
+                                    viewModel.openModelSetup()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -2178,24 +2193,6 @@ private fun SavedFlourish(
             cap = StrokeCap.Round
         )
     }
-}
-
-@Composable
-private fun rememberPressScale(interactionSource: MutableInteractionSource): androidx.compose.runtime.State<Float> {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val animationsEnabled = LocalAnimationsEnabled.current
-    return animateFloatAsState(
-        targetValue = if (animationsEnabled && pressed) 0.97f else 1f,
-        animationSpec = if (animationsEnabled) {
-            tween(
-                durationMillis = DesignTokens.Motion.feedbackMillis,
-                easing = DesignTokens.Motion.standardEasing
-            )
-        } else {
-            snap()
-        },
-        label = "writerActionPress"
-    )
 }
 
 @Composable

@@ -1,7 +1,5 @@
 package com.rhymeai.app.ui.components
 
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.ui.unit.IntSize
 import com.rhymeai.app.data.sync.backupStatusLine
 import android.app.ActivityManager
 import android.content.Context
@@ -18,7 +16,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -58,7 +55,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -101,8 +97,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -459,19 +453,14 @@ internal fun SettingsDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (aiSetupExpanded) "Collapse AI setup" else "Expand AI setup",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.rotate(if (aiSetupExpanded) 180f else 0f)
+                    DisclosureChevron(
+                        aiSetupExpanded,
+                        description = if (aiSetupExpanded) "Collapse AI setup" else "Expand AI setup",
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = aiSetupExpanded,
-                    enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else androidx.compose.animation.EnterTransition.None,
-                    exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else androidx.compose.animation.ExitTransition.None
-                ) {
+                DisclosureContent(aiSetupExpanded) {
                 Column(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(DesignTokens.Spacing.sm))
                 if (selectedProvider != AIProvider.LOCAL) {
@@ -1123,7 +1112,7 @@ internal fun SettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { syncSectionExpanded = !syncSectionExpanded }
-                        .heightIn(min = 44.dp),
+                        .heightIn(min = DesignTokens.Touch.minTarget),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -1139,28 +1128,14 @@ internal fun SettingsDialog(
                             Text(backupLine, fontSize = 12.sp, color = subtleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (syncSectionExpanded) 180f else 0f,
-                        animationSpec = if (animationsEnabled) {
-                            tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
-                        } else {
-                            androidx.compose.animation.core.snap()
-                        },
-                        label = "syncChevron"
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                    DisclosureChevron(
+                        syncSectionExpanded,
+                        description = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup",
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = syncSectionExpanded,
-                    enter = expandVertically(animationSpec = DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top),
-                    exit = shrinkVertically(animationSpec = tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top)
-                ) {
+                DisclosureContent(syncSectionExpanded) {
                     BackupSection(
                         state = backup,
                         actions = backupActions,
@@ -1185,18 +1160,13 @@ internal fun SettingsDialog(
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (aboutExpanded) "Collapse About" else "Expand About",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.rotate(if (aboutExpanded) 180f else 0f)
+                    DisclosureChevron(
+                        aboutExpanded,
+                        description = if (aboutExpanded) "Collapse About" else "Expand About",
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
-                AnimatedVisibility(
-                    visible = aboutExpanded,
-                    enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else androidx.compose.animation.EnterTransition.None,
-                    exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else androidx.compose.animation.ExitTransition.None
-                ) {
+                DisclosureContent(aboutExpanded) {
                     Text(
                         "Writers Block ${com.rhymeai.app.BuildConfig.VERSION_NAME} (${com.rhymeai.app.BuildConfig.VERSION_CODE}) · Product of Tyler Manring",
                         fontSize = 12.sp,

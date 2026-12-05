@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -14,6 +15,7 @@ object DesignTokens {
         const val inverse = 0.6180339f
         const val major = ratio
         const val minor = inverse
+        const val complement = 1f - inverse
     }
 
     object Spacing {
@@ -102,9 +104,12 @@ object DesignTokens {
     }
 
     object Drawer {
-        val compactWidth = 304.dp
         val width = 360.dp
         val expandedWidth = 584.dp
+
+        internal fun panelWidth(windowWidth: Dp): Dp =
+            if (windowWidth < width * 2) windowWidth else maxOf(width, windowWidth * Phi.complement)
+
         // Secondary text on the selected song row: onPrimaryContainer at this alpha clears 5.0:1 on
         // primaryContainer in every appearance (Paper's muted ink there was 4.30:1).
         const val selectedRowSecondaryAlpha = 0.8f
@@ -148,6 +153,7 @@ object DesignTokens {
         const val dismissMillis = 160
         const val disclosureMillis = 200
         const val standardMillis = 260
+        const val settleMillis = 420
         const val sheetPresentMillis = 260
         const val drawerPresentMillis = 260
 

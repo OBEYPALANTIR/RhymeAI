@@ -29,6 +29,7 @@ import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.theme.appWritingSurface
+import com.rhymeai.app.ui.motion.writerRowMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -294,6 +295,7 @@ fun SongRecordingsDialog(
                 items(visible, key = { it.file.absolutePath }) { memo ->
                     RecordingMemoRow(
                         memo = memo, service = service, isSelecting = selecting,
+                        modifier = Modifier.writerRowMotion(this, animationsEnabled && search.isBlank()),
                         isSelected = memo.file.absolutePath in selected, snackbarHostState = snackbar, actionScope = scope,
                         onSelectionChanged = { checked ->
                             selected = if (checked) selected + memo.file.absolutePath else selected - memo.file.absolutePath
