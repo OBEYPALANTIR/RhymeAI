@@ -293,9 +293,7 @@ struct AssistantPanelView: View {
                     .padding(RhymeAITokens.Rhythm.related)
                     .liquidGlassSurface(
                         cornerRadius: RhymeAITokens.Radius.md,
-                        tint: .white.opacity(0.04),
-                        interactive: true,
-                        fallbackOpacity: 0.06
+                        interactive: true
                     )
             }
 
@@ -353,7 +351,7 @@ struct AssistantPanelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(RhymeAITokens.Rhythm.standard)
-                .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.sm, tint: .white.opacity(0.03), fallbackOpacity: 0.05)
+                .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.sm)
             }
 
             // MARK: - Rhyme Options
@@ -429,9 +427,7 @@ struct AssistantPanelView: View {
                             .frame(minHeight: RhymeAITokens.Touch.minimum)
                             .liquidGlassSurface(
                                 cornerRadius: RhymeAITokens.Radius.md,
-                                tint: .white.opacity(0.04),
-                                interactive: true,
-                                fallbackOpacity: 0.06
+                                interactive: true
                             )
                             .onChange(of: viewModel.customRhymeScheme) { _, newValue in
                                 viewModel.customRhymeScheme = newValue.uppercased().filter { $0.isLetter }

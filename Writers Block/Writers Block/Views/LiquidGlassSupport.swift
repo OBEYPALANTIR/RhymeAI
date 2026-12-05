@@ -117,7 +117,12 @@ struct RhymeAIPressButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(reduceMotion ? nil : RhymeAITokens.Motion.feedback, value: configuration.isPressed)
+            // Down on the 160ms feedback tier, as ink meets paper; back up on the
+            // presentation spring, so the release settles instead of snapping.
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? RhymeAITokens.Motion.feedback : RhymeAITokens.Motion.presentation),
+                value: configuration.isPressed
+            )
             .onChange(of: configuration.isPressed) { _, isPressed in
                 onPressingChanged?(isPressed)
             }
@@ -364,4 +369,16 @@ extension View {
     func frostedBarSurface(showsDivider: Bool = true) -> some View {
         modifier(FrostedBarSurfaceModifier(showsDivider: showsDivider))
     }
+}
+
+extension VerticalAlignment {
+    private enum UpperGolden: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat {
+            d.height * (1 - RhymeAITokens.inversePhi)
+        }
+    }
+
+    /// The upper golden line (38.2% down). As a frame's alignment it splits a
+    /// container's spare height 38.2% above the content and 61.8% below.
+    static let upperGolden = VerticalAlignment(UpperGolden.self)
 }

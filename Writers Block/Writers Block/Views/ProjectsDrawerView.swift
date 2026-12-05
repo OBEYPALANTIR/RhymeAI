@@ -143,7 +143,7 @@ struct ProjectsDrawerView: View {
         .frame(minHeight: RhymeAITokens.Touch.minimum)
         // A toast, not a banner: on iPad it otherwise spans the whole screen.
         .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, tint: .white.opacity(0.06), fallbackOpacity: 0.14)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
         .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {

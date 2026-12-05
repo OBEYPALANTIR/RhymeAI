@@ -84,7 +84,7 @@ struct SongRecordingsView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.lg)
         .padding(.vertical, RhymeAITokens.Spacing.sm)
         .frame(minHeight: RhymeAITokens.Touch.minimum)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, tint: .white.opacity(0.06), fallbackOpacity: 0.14)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
         .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {
@@ -113,6 +113,12 @@ struct SongRecordingsView: View {
                 ? nil
                 : RecordingFolder(id: folder.id, title: folder.title, items: matchingItems)
         }
+    }
+
+    /// Text-only toolbar buttons keep the full touch target, not just their words.
+    private func recordingsToolbarLabel(_ title: String) -> some View {
+        Text(title)
+            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
     }
 
     var body: some View {
@@ -197,20 +203,26 @@ struct SongRecordingsView: View {
                     HStack {
                         Spacer()
                         if isSelectingRecordings {
-                            Button("Cancel") {
+                            Button {
                                 isSelectingRecordings = false
                                 selectedRecordingIDs = []
+                            } label: {
+                                recordingsToolbarLabel("Cancel")
                             }
                             .buttonStyle(.rhymePress)
 
-                            Button("Delete (\(selectedRecordingIDs.count))", role: .destructive) {
+                            Button(role: .destructive) {
                                 pendingBulkDelete = true
+                            } label: {
+                                recordingsToolbarLabel("Delete (\(selectedRecordingIDs.count))")
                             }
                             .buttonStyle(.rhymePress)
                             .disabled(selectedRecordingIDs.isEmpty)
                         } else {
-                            Button("Select") {
+                            Button {
                                 isSelectingRecordings = true
+                            } label: {
+                                recordingsToolbarLabel("Select")
                             }
                             .buttonStyle(.rhymePress)
                         }

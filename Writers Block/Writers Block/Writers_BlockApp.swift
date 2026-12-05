@@ -148,7 +148,7 @@ struct Writers_BlockApp: App {
             get: { appearance },
             set: { newAppearance in
                 guard newAppearance != appearance else { return }
-                appearanceRawValue = newAppearance.rawValue
+                AppearanceCrossfade.perform { appearanceRawValue = newAppearance.rawValue }
             }
         )
     }
@@ -483,4 +483,30 @@ private final class BackgroundTaskAssertion {
     init(name: String) {}
     func end() {}
     #endif
+}
+
+/// A new appearance dissolves the whole window as one composited frame on the
+/// 260ms state tier, like laying a fresh sheet over the page, instead of each
+/// surface, UIKit text view and system control recolouring on its own clock.
+/// Reduce Motion, and the Mac, apply it at once.
+private enum AppearanceCrossfade {
+    @MainActor
+    static func perform(_ change: @escaping () -> Void) {
+        #if os(iOS)
+        guard !UIAccessibility.isReduceMotionEnabled,
+              let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow)
+        else { return change() }
+        UIView.transition(
+            with: window,
+            duration: RhymeAITokens.Motion.stateDuration,
+            options: [.transitionCrossDissolve, .allowUserInteraction, .curveEaseInOut],
+            animations: change
+        )
+        #else
+        change()
+        #endif
+    }
 }

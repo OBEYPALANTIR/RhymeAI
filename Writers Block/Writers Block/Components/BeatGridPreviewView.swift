@@ -190,7 +190,7 @@ private struct BeatSegmentsView: View {
 
         HStack(spacing: 2) {
             ForEach(0..<totalSegments, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(i < filledSegments ? color : color.opacity(0.15))
                     .frame(width: 8, height: 12)
                 // Subtle gap between bars

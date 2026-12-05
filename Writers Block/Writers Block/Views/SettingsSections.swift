@@ -91,10 +91,11 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
                 RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
                     .strokeBorder(appearance.palette.outline, lineWidth: 1)
             }
-            // Only the sliding selection animates. The choice itself is
-            // applied at once, so a control that switches the whole
-            // appearance does not cross-fade every surface in the app.
-            .rhymeAnimation(RhymeAITokens.Motion.state, value: selection)
+            // Only the sliding selection animates, on the 260ms presentation
+            // spring so the pill carries the tap's momentum and settles. The
+            // choice itself is applied at once; an appearance switch is
+            // dissolved as one composited frame by `AppearanceCrossfade`.
+            .rhymeAnimation(RhymeAITokens.Motion.presentation, value: selection)
 
         if stacked {
             // Stacked segments no longer line up with a one-row segmented
@@ -328,7 +329,7 @@ struct SettingsLocalModelSection: View {
             Spacer(minLength: 0)
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .teal.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
 
     private var enginePickerRow: some View {
@@ -350,7 +351,7 @@ struct SettingsLocalModelSection: View {
             )
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .teal.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
 
     private func gemmaDownloadRow(_ option: GGUFDownloadOption) -> some View {
@@ -411,7 +412,7 @@ struct SettingsLocalModelSection: View {
                             .fixedSize()
                             .padding(.horizontal, RhymeAITokens.Spacing.sm)
                             .padding(.vertical, 7)
-                            .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius, tint: .white.opacity(0.05), fallbackOpacity: 0.07)
+                            .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius)
                     }
 
                     if isDownloading {
@@ -458,7 +459,7 @@ struct SettingsLocalModelSection: View {
                 .padding(.bottom, RhymeAITokens.Spacing.xs)
             }
         }
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, tint: .teal.opacity(0.08), interactive: !isSelected, fallbackOpacity: 0.05)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, interactive: !isSelected)
     }
 
     private func downloadActionTitle(isDownloaded: Bool, isSelected: Bool, isDownloading: Bool) -> String {
@@ -506,7 +507,7 @@ struct SettingsEditorSection: View {
             #endif
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .indigo.opacity(0.06), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         .accessibilityIdentifier("editorSettingsSection")
     }
 
@@ -596,7 +597,7 @@ struct SettingsCloudBackupSection: View {
             .clipped()
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .cyan.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         .alert("Migrate older encrypted backup", isPresented: $migratePromptShown) {
             SecureField("Backup passphrase", text: $migratePassphrase)
                 .accessibilityIdentifier("migratePassphrase")

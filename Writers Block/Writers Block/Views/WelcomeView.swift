@@ -22,10 +22,6 @@ struct WelcomeView: View {
             GeometryReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        // A short lead-in brings more of the cards onto the first
-                        // screen; on a short phone One Liners can still start below it.
-                        Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? RhymeAITokens.Spacing.md : proxy.size.height * 0.04)
-
                         if !dynamicTypeSize.isAccessibilitySize {
                             // App Icon
                             Image("BrandIcon")
@@ -94,10 +90,16 @@ struct WelcomeView: View {
                         .frame(maxWidth: RhymeAITokens.Layout.drawerMaxWidth + RhymeAITokens.Layout.drawerMinWidth)
                         .padding(.horizontal, RhymeAITokens.Spacing.xl)
                         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.lg)
-
-                        Spacer(minLength: RhymeAITokens.Spacing.xxl)
                     }
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                    // A short lead-in brings more of the cards onto the first
+                    // screen; on a short phone One Liners can still start below it.
+                    .padding(.top, dynamicTypeSize.isAccessibilitySize ? RhymeAITokens.Spacing.md : proxy.size.height * 0.04)
+                    // Lets the last card scroll clear of the home indicator.
+                    .padding(.bottom, RhymeAITokens.Spacing.xxl)
+                    // When the screen has room to spare, the group rests on the
+                    // upper golden line (38.2% of the spare height above it,
+                    // 61.8% below) instead of the optical sag of dead centre.
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: Alignment(horizontal: .center, vertical: .upperGolden))
                 }
                 .scrollIndicators(.hidden)
                 .accessibilityIdentifier("welcomeScroll")

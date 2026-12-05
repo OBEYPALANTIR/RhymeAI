@@ -149,7 +149,7 @@ private struct SyllableLegendView: View {
             SyllableLegendRow(color: syllableColor(4), label: "4+ syllables")
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md, tint: .white.opacity(0.04), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
     }
 
     private func syllableColor(_ count: Int) -> Color {
@@ -223,6 +223,6 @@ private struct RhymeLegendView: View {
             }
         }
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md, tint: .white.opacity(0.04), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
     }
 }
