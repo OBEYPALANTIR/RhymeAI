@@ -55,7 +55,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rhymeai.app.R
+import com.rhymeai.app.data.model.DominantHand
 import com.rhymeai.app.ui.components.bottomSafeActionPadding
+import com.rhymeai.app.ui.components.chromeEdge
 import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.theme.DesignTokens
@@ -73,6 +75,8 @@ fun WelcomeScreen(
     onOneLiners: (OneLinerAction) -> Unit = {},
     /** Whether a song memo is recording; the last card then scrolls clear of [recordingBar]. */
     recording: Boolean = false,
+    /** The pill sits on this hand's side, like the editor's floating chrome. */
+    hand: DominantHand = DominantHand.RIGHT,
     /** The song memo's recording pill with Stop; it animates itself in and out. */
     recordingBar: @Composable () -> Unit = {}
 ) {
@@ -192,7 +196,7 @@ fun WelcomeScreen(
         }
         Box(
             Modifier
-                .align(Alignment.BottomCenter)
+                .align(chromeEdge(hand))
                 .padding(horizontal = DesignTokens.Spacing.xl)
         ) {
             recordingBar()
