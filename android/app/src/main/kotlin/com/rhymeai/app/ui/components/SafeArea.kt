@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,6 +88,10 @@ internal fun chromeEdge(hand: DominantHand): Alignment =
 /** The side a column of floating chrome hugs for [hand]. */
 internal fun chromeSide(hand: DominantHand): Alignment.Horizontal =
     if (hand == DominantHand.LEFT) AbsoluteAlignment.Left else AbsoluteAlignment.Right
+
+/** Text that belongs to the floating chrome hugs the same physical edge, in every locale. */
+internal fun chromeTextAlign(hand: DominantHand): TextAlign =
+    if (hand == DominantHand.LEFT) TextAlign.Left else TextAlign.Right
 
 /** [inset] from the screen edge the chrome sits on. */
 internal fun Modifier.chromeEdgePadding(hand: DominantHand, inset: Dp): Modifier =

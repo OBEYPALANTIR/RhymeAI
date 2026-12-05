@@ -175,7 +175,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -197,6 +196,7 @@ import com.rhymeai.app.ui.components.KeyboardSafeActionArea
 import com.rhymeai.app.ui.components.RewriteChipBar
 import com.rhymeai.app.ui.components.chromeEdge
 import com.rhymeai.app.ui.components.chromeEdgePadding
+import com.rhymeai.app.ui.components.chromeTextAlign
 import com.rhymeai.app.ui.components.chromeSide
 import com.rhymeai.app.ui.components.rememberAnalysisText
 import com.rhymeai.app.ui.components.lyricAnalysisTransformation
@@ -1214,6 +1214,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         },
                         fontSize = DesignTokens.Editor.metadataFontSize,
                         lineHeight = DesignTokens.Editor.metadataLineHeight,
+                        textAlign = chromeTextAlign(viewModel.dominantHand),
                         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1703,7 +1704,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     color = colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    textAlign = if (chromeLeft) TextAlign.End else TextAlign.Start,
+                                    textAlign = chromeTextAlign(viewModel.dominantHand),
                                     modifier = Modifier.weight(1f)
                                 )
                             } else

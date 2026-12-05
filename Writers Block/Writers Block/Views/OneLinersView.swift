@@ -203,15 +203,20 @@ struct OneLinersView: View {
     private static let listBottomInset = RhymeAITokens.Rhythm.primary + RhymeAITokens.Rhythm.section
     #endif
 
+    @ViewBuilder
     private var footer: some View {
         #if os(macOS)
         Text("Right-click a line to send it to a song or move it to Trash. Used lines stay.")
             .font(.caption)
             .foregroundStyle(palette.secondaryInk)
         #else
+        // Beside the floating actions, so it hugs the same physical edge.
+        let edge = dominantHand.textEdge(in: layoutDirection)
         Text("Swipe right to send to a song, left to trash. Used lines stay.")
             .font(.caption)
             .foregroundStyle(palette.secondaryInk)
+            .multilineTextAlignment(edge == .leading ? .leading : .trailing)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
         #endif
     }
 
