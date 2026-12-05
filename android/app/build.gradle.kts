@@ -165,6 +165,8 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
             signingConfig = signingConfigs.getByName("debug")
+            // Benchmarks on a device that has the owner's com.rhymeai.app measure a separate copy.
+            if (isolatedMotionQaApp) applicationIdSuffix = ".motionqa"
             buildConfigField("boolean", "BENCHMARK", "true")
         }
     }

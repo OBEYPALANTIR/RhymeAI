@@ -7,6 +7,7 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import org.junit.Rule
@@ -80,9 +81,12 @@ class RhymeAIMacrobenchmark {
         setupBlock = {
             pressHome()
             startPerformanceEditor()
-            val settings = device.findObject(By.desc("Settings"))
-            checkNotNull(settings) { "Settings action was not exposed to UI Automator" }
-            settings.click()
+            // Settings sits in the song actions menu (By.desc("Settings") found Gboard's button).
+            checkNotNull(device.findObject(By.res("songActionsMenuButton"))) { "Song actions menu was not exposed to UI Automator" }.click()
+            check(device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).text("Settings")), UI_TIMEOUT_MILLIS)) {
+                "Settings action was not exposed to UI Automator"
+            }
+            device.findObject(By.pkg(PACKAGE_NAME).text("Settings")).click()
             check(device.wait(Until.hasObject(By.text("Appearance")), UI_TIMEOUT_MILLIS)) {
                 "Appearance settings were not visible"
             }
@@ -118,7 +122,7 @@ class RhymeAIMacrobenchmark {
             ""
         }
         device.executeShellCommand(
-            "am start -W -S -n $PACKAGE_NAME/.MainActivity" + fakeRecordingArgument
+            "am start -W -S -n $PACKAGE_NAME/com.rhymeai.app.MainActivity" + fakeRecordingArgument
         )
         check(device.wait(Until.hasObject(By.text("New Song")), UI_TIMEOUT_MILLIS)) {
             "New Song action was not exposed to UI Automator"
@@ -137,7 +141,7 @@ class RhymeAIMacrobenchmark {
     }
 
     private companion object {
-        const val PACKAGE_NAME = "com.rhymeai.app"
+        val PACKAGE_NAME: String = InstrumentationRegistry.getArguments().getString("targetPackage") ?: "com.rhymeai.app"
         const val FAKE_RECORDING_EXTRA = "com.rhymeai.app.FAKE_RECORDING"
         const val UI_TIMEOUT_MILLIS = 5_000L
         val BASELINE_LYRICS = List(12) {

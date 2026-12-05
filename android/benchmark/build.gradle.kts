@@ -16,6 +16,10 @@ android {
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR"
+        // Matches :app's benchmark applicationIdSuffix under -PisolatedMotionQaApp=true.
+        if (providers.gradleProperty("isolatedMotionQaApp").orNull == "true") {
+            testInstrumentationRunnerArguments["targetPackage"] = "com.rhymeai.app.motionqa"
+        }
     }
 
     buildTypes {
