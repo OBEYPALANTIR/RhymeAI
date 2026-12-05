@@ -360,7 +360,12 @@ struct AssistantPanelView: View {
             // current tuning visible while collapsed.
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
                 Button {
-                    withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
+                    // Opening settles from the header on the 420ms spring;
+                    // closing is a crisp 160ms dismissal.
+                    withRhymeAnimation(
+                        rhymeOptionsExpanded ? RhymeAITokens.Motion.dismiss : RhymeAITokens.Motion.settle,
+                        reduceMotion: reduceMotion
+                    ) {
                         rhymeOptionsExpanded.toggle()
                     }
                 } label: {
@@ -368,28 +373,24 @@ struct AssistantPanelView: View {
                         let title = Text("Rhyme Options")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(appearance.palette.secondaryInk)
-                        let summary = Text("\(viewModel.rhymeScheme.label) \u{00b7} \(viewModel.rhymeType.shortName) \u{00b7} \(viewModel.rhymeComplexity.label)")
+                        // Non-breaking spaces keep each middot with the word
+                        // before it, so a wrapped summary never starts with one.
+                        let summary = Text("\(viewModel.rhymeScheme.label)\u{00a0}\u{00b7} \(viewModel.rhymeType.shortName)\u{00a0}\u{00b7} \(viewModel.rhymeComplexity.label)")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(appearance.palette.action)
-                        if dynamicTypeSize.isAccessibilitySize {
-                            // Too wide for one row: stack and let both wrap.
+                        // One row when title and summary both fit whole;
+                        // otherwise the summary stacks under the title.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: RhymeAITokens.Rhythm.related) {
+                                title
+                                Spacer(minLength: 0)
+                                summary
+                            }
                             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.tight) {
                                 title
                                 summary
                             }
-                            Spacer(minLength: 0)
-                        } else if !isInline {
-                            // The compact sheet keeps its original row.
-                            title
-                            Spacer()
-                            summary
-                        } else {
-                            // One row; the summary keeps priority, and either
-                            // wraps between words rather than being cut off.
-                            title
-                            Spacer(minLength: 0)
-                            summary
-                                .layoutPriority(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
@@ -403,6 +404,7 @@ struct AssistantPanelView: View {
                 .accessibilityLabel(rhymeOptionsExpanded ? "Collapse rhyme options" : "Expand rhyme options")
 
                 if rhymeOptionsExpanded {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
                 // MARK: - Rhyme Scheme
                 VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                     labelRowLayout {
@@ -473,7 +475,12 @@ struct AssistantPanelView: View {
                         .font(.caption)
                         .foregroundStyle(appearance.palette.secondaryInk)
                 }
-
+                }
+                // Drops 13pt out of the header as it fades in; leaves by fading.
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: -RhymeAITokens.Rhythm.related)),
+                    removal: .opacity
+                ))
                 }
 
                 // Visual stanza display stays visible: it is feedback on the
