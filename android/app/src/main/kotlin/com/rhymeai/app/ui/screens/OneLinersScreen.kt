@@ -10,13 +10,18 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +39,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -48,7 +54,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
@@ -81,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,16 +96,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -109,6 +120,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -131,12 +143,14 @@ import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
 import com.rhymeai.app.ui.components.navigationBarBottomPadding
+import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.raisedSurface
 import com.rhymeai.app.ui.theme.recordingAccentColor
 import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -147,6 +161,21 @@ import kotlinx.coroutines.launch
 fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val density = LocalDensity.current
+    val fallbackHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    val screenHeightPx = if (containerHeightPx > 0f) containerHeightPx else fallbackHeightPx
+    val dismissThresholdPx = screenHeightPx * 0.25f
+    // Matches the Assistant sheet handle's downward flick threshold (450 dp/s).
+    val dismissVelocityPx = with(density) { 450.dp.toPx() }
+    val dragOffset = remember(scope) { OffsetMotionState(scope) }
+    val dragDecay = rememberSplineBasedDecay<Float>()
+    val currentOnBack by rememberUpdatedState(onBack)
+    val liveScreenHeightPx by rememberUpdatedState(screenHeightPx)
+    val liveDismissThresholdPx by rememberUpdatedState(dismissThresholdPx)
+    val liveDismissVelocityPx by rememberUpdatedState(dismissVelocityPx)
+    val liveAnimationsEnabled by rememberUpdatedState(animationsEnabled)
     val snackbarHostState = remember { SnackbarHostState() }
     val player = remember { OneLinerPlayer() }
     DisposableEffect(player) { onDispose { player.stop() } }
@@ -198,11 +227,49 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(viewModel.showOneLiners) {
+        if (viewModel.showOneLiners) dragOffset.snapTo(0f)
+    }
+
+    fun settleHeaderDrag(velocity: Float) {
+        if (!viewModel.showOneLiners) return
+        val canDismiss = captures.current == null && sendingLine == null
+        val projectedOffset = dragDecay.calculateTargetValue(dragOffset.value, velocity)
+        val dismiss = canDismiss && (
+            velocity >= liveDismissVelocityPx ||
+                dragOffset.value >= liveDismissThresholdPx ||
+                projectedOffset >= liveDismissThresholdPx
+            )
+        if (dismiss) {
+            // Keep the dragged offset so AnimatedVisibility slides out from where the finger let go.
+            currentOnBack()
+        } else if (dragOffset.value > 0f) {
+            dragOffset.animateTo(
+                target = 0f,
+                animationSpec = DesignTokens.Motion.settleSpring(visibilityThreshold = 0.5f),
+                animationsEnabled = liveAnimationsEnabled,
+                initialVelocity = velocity,
+                stopAtTarget = false
+            )
+        }
+    }
+
+    val headerDragState = rememberDraggableState { delta ->
+        if (!viewModel.showOneLiners) return@rememberDraggableState
+        dragOffset.snapTo((dragOffset.value + delta).coerceIn(0f, liveScreenHeightPx))
+    }
+
     BackHandler(enabled = captures.current == null && sendingLine == null, onBack = onBack)
 
     Surface(
         // The capture sheet is in this window now, so the screen under it leaves the accessibility tree itself.
-        modifier = Modifier.fillMaxSize().appWritingSurface().testTag("oneLinersScreen")
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerHeightPx = it.height.toFloat() }
+            // Clamped so an upward release cannot spring the screen past the top edge.
+            .offset { IntOffset(x = 0, y = dragOffset.value.roundToInt().coerceAtLeast(0)) }
+            .appWritingSurface()
+            .testTag("oneLinersScreen")
             .then(if (captures.current != null) Modifier.clearAndSetSemantics {} else Modifier),
         color = Color.Transparent,
         contentColor = colorScheme.onSurface
@@ -216,17 +283,45 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     .widthIn(max = DesignTokens.Drawer.expandedWidth)
                     .padding(horizontal = DesignTokens.Rhythm.standard)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to songs")
+                // Dragging down on the tab or header dismisses One Liners without fighting LazyColumn scroll or row swipes.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            state = headerDragState,
+                            orientation = Orientation.Vertical,
+                            enabled = viewModel.showOneLiners && captures.current == null && sendingLine == null,
+                            onDragStarted = { dragOffset.snapTo(dragOffset.value) },
+                            onDragStopped = { velocity -> settleHeaderDrag(velocity) }
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = DesignTokens.Touch.minTarget)
+                            .clip(RoundedCornerShape(DesignTokens.Radius.lg))
+                            .clickable(role = Role.Button, onClick = onBack)
+                            .semantics { contentDescription = "Close One Liners" }
+                            .testTag("oneLinersGrabTab"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(DesignTokens.Sheet.handleWidth)
+                                .height(DesignTokens.Sheet.handleHeight)
+                                .background(
+                                    colorScheme.outlineVariant,
+                                    RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2)
+                                )
+                        )
                     }
                     Text("One Liners", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${if (lines.size == 1) "1 line" else "${lines.size} lines"}, newest first. Nothing here belongs to a song until you send it.",
+                        fontSize = DesignTokens.Typography.caption,
+                        color = colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(
-                    "${if (lines.size == 1) "1 line" else "${lines.size} lines"}, newest first. Nothing here belongs to a song until you send it.",
-                    fontSize = DesignTokens.Typography.caption,
-                    color = colorScheme.onSurfaceVariant
-                )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
