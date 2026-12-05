@@ -68,6 +68,20 @@ class OneLinersFlowUiTest {
     }
 
     @Test
+    fun grabTabClosesOneLinersWithoutABackButton() {
+        composeRule.onNodeWithText("Load Song").performClick()
+        composeRule.onNodeWithContentDescription("One Liners", substring = true).performClick()
+        composeRule.onNodeWithTag("oneLinersScreen").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Back to songs").assertDoesNotExist()
+        composeRule.onNodeWithTag("oneLinersGrabTab").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close One Liners").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("oneLinersGrabTab").performClick()
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithTag("oneLinersScreen").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
     fun welcomeTypeOpensTheSheetWithTheKeyboardUp() {
         composeRule.onNodeWithContentDescription("Type a one liner").performClick()
         composeRule.onNodeWithTag("oneLinerCaptureSheet").assertIsDisplayed()
