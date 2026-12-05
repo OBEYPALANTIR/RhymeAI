@@ -101,11 +101,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.service.AIModel
@@ -402,12 +404,15 @@ internal fun SettingsDialog(
                         modifier = Modifier.semantics { heading() }
                     )
                     Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                    SlidingSegmentedControl(
-                        labels = DominantHand.entries.map { it.displayName },
-                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
-                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
-                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
-                    )
+                    // Physical sides: Left reads on the left in right-to-left locales too.
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        SlidingSegmentedControl(
+                            labels = DominantHand.entries.map { it.displayName },
+                            selectedIndex = DominantHand.entries.indexOf(dominantHand),
+                            onSelect = { onDominantHandChange(DominantHand.entries[it]) },
+                            modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
+                        )
+                    }
                     Spacer(Modifier.height(DesignTokens.Rhythm.related))
                     EditorTogglesSection(
                         useWholeSongContext = useWholeSongContext,

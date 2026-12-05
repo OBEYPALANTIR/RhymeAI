@@ -520,6 +520,8 @@ struct SettingsEditorSection: View {
                     label: "Dominant hand",
                     title: \.displayName
                 )
+                // Physical sides: Left reads on the left in right-to-left layouts too.
+                .environment(\.layoutDirection, .leftToRight)
             }
             #endif
         }
