@@ -148,7 +148,9 @@ struct Writers_BlockApp: App {
             get: { appearance },
             set: { newAppearance in
                 guard newAppearance != appearance else { return }
-                AppearanceCrossfade.perform { appearanceRawValue = newAppearance.rawValue }
+                AppearanceCrossfade.perform(
+                    dissolves: AppearanceCrossfade.dissolves(from: appearance, to: newAppearance)
+                ) { appearanceRawValue = newAppearance.rawValue }
             }
         )
     }
@@ -485,24 +487,34 @@ private final class BackgroundTaskAssertion {
     #endif
 }
 
-/// A new appearance dissolves the whole window as one composited frame on the
+/// Ink and Paper dissolve into each other as one composited frame on the
 /// 260ms state tier, like laying a fresh sheet over the page, instead of each
 /// surface, UIKit text view and system control recolouring on its own clock.
-/// Reduce Motion, and the Mac, apply it at once.
-private enum AppearanceCrossfade {
+/// A switch to or from Graphite applies at once: a cross-fade between light
+/// and dark passes through a mid-grey where ink and page meet (about 1.2:1).
+/// Reduce Motion, and the Mac, always apply at once. Android follows the same rule.
+enum AppearanceCrossfade {
+    static func dissolves(from old: AppAppearanceStyle, to new: AppAppearanceStyle) -> Bool {
+        old.preferredColorScheme == new.preferredColorScheme
+    }
+
     @MainActor
-    static func perform(_ change: @escaping () -> Void) {
+    static func perform(dissolves: Bool, _ change: @escaping () -> Void) {
         #if os(iOS)
-        guard !UIAccessibility.isReduceMotionEnabled,
+        // The key window of the scene in front, not whichever scene's window
+        // happens to be key when several are connected on iPad.
+        guard dissolves,
+              !UIAccessibility.isReduceMotionEnabled,
               let window = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow)
+                .first(where: { $0.activationState == .foregroundActive })?
+                .keyWindow
         else { return change() }
         UIView.transition(
             with: window,
             duration: RhymeAITokens.Motion.stateDuration,
-            options: [.transitionCrossDissolve, .allowUserInteraction, .curveEaseInOut],
+            // Rapid taps start from what is on screen and converge on the last choice.
+            options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState, .curveEaseInOut],
             animations: change
         )
         #else

@@ -272,6 +272,9 @@ struct EditorView: View {
                 .accessibilityHidden(assistantSheetIsActive)
 
                 iPadEditorActions
+                    // Scoped to the floating actions: on the row it also animated
+                    // the inline assistant column, reflowing the lyrics on Focus.
+                    .rhymeAnimation(RhymeAITokens.Motion.state, value: editorActionsVisible)
                     .zIndex(EditorViewConstants.EditorLayout.floatingButtonZIndex)
             }
             .frame(maxWidth: .infinity)
@@ -296,8 +299,7 @@ struct EditorView: View {
                 assistantSheetOverlay
             }
         }
-        .rhymeAnimation(assistantSheetTransitionAnimation, value: viewModel.showAssistantSheet)
-        .rhymeAnimation(RhymeAITokens.Motion.state, value: editorActionsVisible))
+        .rhymeAnimation(assistantSheetTransitionAnimation, value: viewModel.showAssistantSheet))
     }
 
     // MARK: - iPhone Layout (FAB + sheet)
@@ -1090,23 +1092,29 @@ struct EditorWritingColumn: View {
     }
 
     private var editorStats: some View {
-        (
+        // Tabular digits so the totals change in place without the line
+        // jittering sideways. Each count rolls on the feedback tier: up as
+        // words are added, down as they are removed.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(viewModel.wordCount)w")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color(hex: appearance.editorWordCountHexValue))
-            + Text(" · ")
+                .foregroundStyle(Color(hex: appearance.editorWordCountHexValue))
+                .contentTransition(.numericText(value: Double(viewModel.wordCount)))
+            Text(" · ")
                 .font(.caption)
-                .foregroundColor(appearance.palette.secondaryInk)
-            + Text("\(viewModel.syllableCount)s")
+                .foregroundStyle(appearance.palette.secondaryInk)
+            Text("\(viewModel.syllableCount)s")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color(hex: appearance.editorSyllableCountHexValue))
-        )
-        // Tabular digits so the totals change in place without the line
-        // jittering sideways; the changed digits roll on the feedback tier.
+                .foregroundStyle(Color(hex: appearance.editorSyllableCountHexValue))
+                .contentTransition(.numericText(value: Double(viewModel.syllableCount)))
+        }
         .monospacedDigit()
-        .contentTransition(.numericText())
         .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.wordCount)
         .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.syllableCount)
+        // One static text for VoiceOver and UI tests, as the row was before it was split.
+        .accessibilityRepresentation {
+            Text(compactEditorStatsText(wordCount: viewModel.wordCount, syllableCount: viewModel.syllableCount))
+        }
         .padding(.horizontal, sidePadding)
         .padding(.bottom, RhymeAITokens.Spacing.md)
         .accessibilityIdentifier("editorStats")
@@ -1281,6 +1289,7 @@ struct RewriteAccessoryBar: View {
         }
         .rhymeAnimation(RhymeAITokens.Motion.state, value: showsChipBar)
         .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.hasActiveRewrite)
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.insertionFeedbackID != nil)
         .background {
             GeometryReader { proxy in
                 Color.clear
