@@ -48,6 +48,7 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
     @Namespace private var selectionAnimation
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let options: [Option]
     @Binding var selection: Option
@@ -55,6 +56,11 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
     /// Spoken name of the whole control, e.g. "Appearance".
     let label: String
     let title: (Option) -> String
+    /// Controls whether a change from the current option to a new option slides
+    /// on the presentation spring. Appearance switches across light and dark
+    /// disable this so the segmented control's palette snaps with the rest of
+    /// the window instead of animating through a low-contrast mid-frame.
+    var animatesSelection: (Option, Option) -> Bool = { _, _ in true }
 
     var body: some View {
         #if os(macOS)
@@ -91,11 +97,6 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
                 RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
                     .strokeBorder(appearance.palette.outline, lineWidth: 1)
             }
-            // Only the sliding selection animates, on the 260ms presentation
-            // spring so the pill carries the tap's momentum and settles. The
-            // choice itself is applied at once; an appearance switch is
-            // dissolved as one composited frame by `AppearanceCrossfade`.
-            .rhymeAnimation(RhymeAITokens.Motion.presentation, value: selection)
 
         if stacked {
             // Stacked segments no longer line up with a one-row segmented
@@ -112,7 +113,7 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
             // drawn above.
             control
                 .accessibilityRepresentation {
-                    Picker(label, selection: $selection) {
+                    Picker(label, selection: Binding(get: { selection }, set: { select($0) })) {
                         ForEach(options, id: \.self) { option in
                             Text(title(option)).tag(option)
                         }
@@ -123,12 +124,25 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
         }
     }
 
+    private func select(_ option: Option) {
+        guard option != selection else { return }
+        if animatesSelection(selection, option) {
+            withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
+                selection = option
+            }
+        } else {
+            withRhymeAnimation(nil, reduceMotion: true) {
+                selection = option
+            }
+        }
+    }
+
     @ViewBuilder
     private var segments: some View {
         ForEach(options, id: \.self) { option in
             let isSelected = selection == option
             Button {
-                selection = option
+                select(option)
             } label: {
                 Text(title(option))
                     .font(.caption.weight(isSelected ? .semibold : .medium))
