@@ -22,6 +22,7 @@ final class DominantHandUITests: XCTestCase {
     func testLeftHandMirrorsTheEditorAndOneLinersClusters() throws {
         let app = launch(hand: "left")
         assertMicIsPhysically(left: true, in: app)
+        assertStatsArePhysically(left: true, in: app)
         assertOneLinersCluster(left: true, in: app)
     }
 
@@ -29,6 +30,7 @@ final class DominantHandUITests: XCTestCase {
     func testRightHandKeepsTheClustersTrailing() throws {
         let app = launch(hand: "right")
         assertMicIsPhysically(left: false, in: app)
+        assertStatsArePhysically(left: false, in: app)
         assertOneLinersCluster(left: false, in: app)
     }
 
@@ -37,6 +39,7 @@ final class DominantHandUITests: XCTestCase {
         let app = launch(hand: "left", extraArguments: Self.forceRightToLeft)
         assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
         assertMicIsPhysically(left: true, in: app)
+        assertStatsArePhysically(left: true, in: app)
         assertOneLinersCluster(left: true, in: app, mirrored: true)
     }
 
@@ -45,6 +48,7 @@ final class DominantHandUITests: XCTestCase {
         let app = launch(hand: "right", extraArguments: Self.forceRightToLeft)
         assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
         assertMicIsPhysically(left: false, in: app)
+        assertStatsArePhysically(left: false, in: app)
         assertOneLinersCluster(left: false, in: app, mirrored: true)
     }
 
@@ -61,6 +65,27 @@ final class DominantHandUITests: XCTestCase {
         // Leave the simulator right-handed for the next run.
         pickHand("Right", in: app)
         assertMicIsPhysically(left: false, in: app)
+    }
+
+    @MainActor
+    func testSettingsPickerReadsLeftThenRightInRightToLeftLayout() throws {
+        let app = launch(hand: "right", extraArguments: Self.forceRightToLeft)
+        assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
+        pickHand("Right", in: app)
+    }
+
+    @MainActor
+    func testLeftHandLastLyricLineScrollsClearOfTheCluster() throws {
+        let app = launch(hand: "left")
+        let lyrics = app.textViews["lyricsEditor"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 5))
+        lyrics.tap()
+        lyrics.typeText((1...30).map { "Left hand clearance line \($0)" }.joined(separator: "\n"))
+        for _ in 0..<4 { app.swipeUp() }  // the first swipe also dismisses the keyboard
+        let mic = app.buttons["micButton"]
+        let unblock = app.buttons["unblockButton"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(lyrics.frame.maxY, min(mic.frame.minY, unblock.frame.minY), "The last lyric line should rest above the mic and UnBlock")
     }
 
     @MainActor
@@ -136,6 +161,7 @@ final class DominantHandUITests: XCTestCase {
         // It closes the Editor tab, below the fold on a phone.
         if !picker.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "Dominant hand picker is missing from Settings")
+        XCTAssertLessThan(picker.buttons["Left"].frame.maxX, picker.buttons["Right"].frame.minX, "Left should read before Right")
         picker.buttons[hand].tap()
         app.buttons["Done"].tap()
     }
@@ -152,6 +178,20 @@ final class DominantHandUITests: XCTestCase {
         } else {
             XCTAssertGreaterThan(mic.frame.minX, unblock.frame.maxX, "The mic should be right of UnBlock", line: line)
             assertEdgeGap(column.maxX - mic.frame.maxX, "The mic should sit at the right edge", line: line)
+        }
+    }
+
+    /// The word and syllable counts sit on the hand's half of the writing column.
+    @MainActor
+    private func assertStatsArePhysically(left: Bool, in app: XCUIApplication, line: UInt = #line) {
+        let stats = app.staticTexts["editorStats"]
+        XCTAssertTrue(stats.waitForExistence(timeout: 5), line: line)
+        let column = editorColumn(in: app)
+        let middle = (column.minX + column.maxX) / 2
+        if left {
+            XCTAssertLessThan(stats.frame.midX, middle, "The counts should sit on the left", line: line)
+        } else {
+            XCTAssertGreaterThan(stats.frame.midX, middle, "The counts should sit on the right", line: line)
         }
     }
 
