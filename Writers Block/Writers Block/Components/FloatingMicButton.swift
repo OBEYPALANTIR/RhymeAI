@@ -36,6 +36,7 @@ struct FloatingMicButton: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.layoutDirection) private var layoutDirection
 
     let service: VoiceMemoService
     /// The open song's id; nil before the song is first saved.
@@ -289,6 +290,14 @@ struct FloatingMicButton: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
+        // Canvas draws unmirrored, so flip it when the stop button is physically
+        // left: the newest bar then sits beside the time and Stop (Android: scaleX -1).
+        .scaleEffect(x: stopOnPhysicalLeft ? -1 : 1, y: 1)
+    }
+
+    /// Stop sits at the physical left edge (left hand, in either layout direction).
+    private var stopOnPhysicalLeft: Bool {
+        growsTowardTrailing != (layoutDirection == .rightToLeft)
     }
 
     // MARK: - Time formatter
