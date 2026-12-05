@@ -99,7 +99,7 @@ import com.rhymeai.app.data.model.RhymeType
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
 import com.rhymeai.app.ui.theme.outlineStrongColorFor
-import com.rhymeai.app.ui.theme.placeholderColorFor
+import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.rhymeMatchColor
 import com.rhymeai.app.ui.theme.subtleColorFor
 import com.rhymeai.app.util.BeatGrid
@@ -117,7 +117,7 @@ fun AssistantPanel(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val appearance = LocalAppAppearance.current
-    val placeholderColor = placeholderColorFor(appearance)
+    val placeholderColor = LocalAppearancePlaceholder.current
     val subtleColor = subtleColorFor(appearance)
     val outlineStrongColor = outlineStrongColorFor(appearance)
     val textFieldColors = OutlinedTextFieldDefaults.colors(

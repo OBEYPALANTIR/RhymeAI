@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +68,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
@@ -97,6 +99,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -134,6 +138,7 @@ import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.writerRowMotion
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
+import com.rhymeai.app.ui.theme.LocalAppAppearance
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.appWritingSurface
@@ -291,6 +296,13 @@ fun ProjectsDrawer(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val panelWidth = DesignTokens.Drawer.panelWidth(maxWidth)
             val isSidePanel = panelWidth < maxWidth
+            val panelEdge = if (isSidePanel && LocalAppAppearance.current.isDark) {
+                Modifier.drawBehind {
+                    val stroke = DesignTokens.Elevation.hairline.toPx()
+                    val x = if (layoutDirection == LayoutDirection.Ltr) size.width - stroke / 2 else stroke / 2
+                    drawLine(colorScheme.outlineVariant, Offset(x, 0f), Offset(x, size.height), stroke)
+                }
+            } else Modifier
             val panelWidthPx = with(density) { panelWidth.toPx() }
             if (isSidePanel) {
                 AnimatedVisibility(
@@ -344,6 +356,7 @@ fun ProjectsDrawer(
                         // surfaceDim is surfaceContainerHigh under Ink and Paper; under Graphite it is the
                         // darkest tone, so the song slabs still sit above the panel instead of in wells.
                         .appWritingSurface(baseColor = colorScheme.surfaceDim)
+                        .then(panelEdge)
                         .imePadding()
                         .then(if (showTrashBin) Modifier.clearAndSetSemantics { } else Modifier.semantics { paneTitle = "Song Library" })
                         // Empty panel space shields the scrim without advertising a no-op action.
@@ -353,6 +366,7 @@ fun ProjectsDrawer(
                     contentColor = colorScheme.onSurface,
                     tonalElevation = 0.dp
                 ) {
+                    val listState = rememberLazyListState()
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -425,78 +439,94 @@ fun ProjectsDrawer(
                             shape = RoundedCornerShape(DesignTokens.Radius.lg)
                         )
 
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentPadding = PaddingValues(top = DesignTokens.Rhythm.related),
-                            verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
+                        Box(
+                            Modifier.fillMaxWidth().weight(1f).padding(top = DesignTokens.Rhythm.tight)
                         ) {
-                            item(key = "createSong") {
-                                Button(
-                                    onClick = { closeDrawer(onSelection = onNewProject) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = DesignTokens.Rhythm.tight)
-                                        .heightIn(min = DesignTokens.Rhythm.primary),
-                                    shape = RoundedCornerShape(DesignTokens.Radius.lg)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(DesignTokens.Rhythm.tight))
-                                    Text("Create New Song", fontWeight = FontWeight.Medium)
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = DesignTokens.Rhythm.related - DesignTokens.Rhythm.tight),
+                                verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
+                            ) {
+                                item(key = "createSong") {
+                                    Button(
+                                        onClick = { closeDrawer(onSelection = onNewProject) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = DesignTokens.Rhythm.tight)
+                                            .heightIn(min = DesignTokens.Rhythm.primary),
+                                        shape = RoundedCornerShape(DesignTokens.Radius.lg)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+                                        Text("Create New Song", fontWeight = FontWeight.Medium)
+                                    }
                                 }
-                            }
-                            if (onOpenOneLiners != null) {
-                                item(key = "openOneLiners") {
-                                    OneLinersDrawerCard(
-                                        oneLiners = oneLiners,
-                                        onClick = { closeDrawer(onSelection = onOpenOneLiners) },
-                                        modifier = Modifier.padding(bottom = DesignTokens.Rhythm.related)
-                                    )
+                                if (onOpenOneLiners != null) {
+                                    item(key = "openOneLiners") {
+                                        OneLinersDrawerCard(
+                                            oneLiners = oneLiners,
+                                            onClick = { closeDrawer(onSelection = onOpenOneLiners) },
+                                            modifier = Modifier.padding(bottom = DesignTokens.Rhythm.related)
+                                        )
+                                    }
                                 }
-                            }
-                            if (projects.isEmpty()) {
-                                item {
-                                    EmptyDrawerState(
-                                        icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                                        text = "No saved songs yet.",
-                                        caption = "Create New Song starts a blank page.",
-                                        animateIn = sawSongs
-                                    )
-                                }
-                            } else if (filteredProjects.isEmpty()) {
-                                item {
-                                    EmptyDrawerState(
-                                        icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                        text = if (isSearching) "No songs match your search." else "No saved songs yet."
-                                    )
-                                }
-                            } else {
-                                items(filteredProjects, key = { it.id }) { project ->
-                                    ProjectDrawerRow(
-                                        project = project,
-                                        isActive = project.id == currentProjectId,
-                                        modifier = Modifier.writerRowMotion(this, animationsEnabled && !isSearching),
-                                        onLoadProject = { selected ->
-                                            closeDrawer { onLoadProject(selected) }
-                                        },
-                                        onDeleteProject = { project ->
-                                            onDeleteProject(project.id) { committed ->
-                                                if (committed) scope.launch {
-                                                    val result = snackbarHostState.showSnackbar(
-                                                        message = "\"${project.title.ifEmpty { "Untitled Song" }}\" moved to Trash",
-                                                        actionLabel = "Undo",
-                                                        duration = SnackbarDuration.Short
-                                                    )
-                                                    if (result == SnackbarResult.ActionPerformed) {
-                                                        onRestoreProject(project.id) {}
+                                if (projects.isEmpty()) {
+                                    item {
+                                        EmptyDrawerState(
+                                            icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                                            text = "No saved songs yet.",
+                                            caption = "Create New Song starts a blank page.",
+                                            animateIn = sawSongs
+                                        )
+                                    }
+                                } else if (filteredProjects.isEmpty()) {
+                                    item {
+                                        EmptyDrawerState(
+                                            icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                            text = if (isSearching) "No songs match your search." else "No saved songs yet."
+                                        )
+                                    }
+                                } else {
+                                    items(filteredProjects, key = { it.id }) { project ->
+                                        ProjectDrawerRow(
+                                            project = project,
+                                            isActive = project.id == currentProjectId,
+                                            modifier = Modifier.writerRowMotion(this, animationsEnabled && !isSearching),
+                                            onLoadProject = { selected ->
+                                                closeDrawer { onLoadProject(selected) }
+                                            },
+                                            onDeleteProject = { project ->
+                                                onDeleteProject(project.id) { committed ->
+                                                    if (committed) scope.launch {
+                                                        val result = snackbarHostState.showSnackbar(
+                                                            message = "\"${project.title.ifEmpty { "Untitled Song" }}\" moved to Trash",
+                                                            actionLabel = "Undo",
+                                                            duration = SnackbarDuration.Short
+                                                        )
+                                                        if (result == SnackbarResult.ActionPerformed) {
+                                                            onRestoreProject(project.id) {}
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             }
+
+                            val dividerAlpha by animateFloatAsState(
+                                targetValue = if (listState.canScrollBackward) 0.4f else 0f,
+                                animationSpec = if (animationsEnabled) {
+                                    tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
+                                } else snap(),
+                                label = "songListDivider"
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = dividerAlpha },
+                                thickness = DesignTokens.Elevation.hairline,
+                                color = colorScheme.outlineVariant
+                            )
                         }
 
                         importError?.let {

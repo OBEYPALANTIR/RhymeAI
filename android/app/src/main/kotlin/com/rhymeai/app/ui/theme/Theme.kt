@@ -11,8 +11,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import com.rhymeai.app.data.model.AppAppearance
 
@@ -134,6 +136,7 @@ val GraphiteColorScheme = darkColorScheme(
 )
 
 val LocalAppAppearance = staticCompositionLocalOf { AppAppearance.INK }
+internal val LocalAppearancePlaceholder = compositionLocalOf { InkOutlineStrong }
 
 val RhymeShapes = Shapes(
     small = RoundedCornerShape(DesignTokens.Radius.sm),
@@ -184,35 +187,36 @@ internal fun lightAppearanceBlend(paperFraction: Float): ColorScheme {
 }
 
 @Composable
-private fun appearanceColors(appearance: AppAppearance): ColorScheme {
+private fun animatedPaperFraction(appearance: AppAppearance): Float? {
     // Graphite changes ink and canvas polarity together. Mixing opposite palettes makes both converge.
     if (appearance.isDark || !LocalAnimationsEnabled.current || LocalHighTextContrastEnabled.current) {
-        return colorSchemeFor(appearance)
+        return null
     }
     val paperFraction by animateFloatAsState(
         targetValue = if (appearance == AppAppearance.PAPER) 1f else 0f,
         animationSpec = tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing),
         label = "paperTone"
     )
-    return lightAppearanceBlend(paperFraction)
+    return paperFraction
 }
 
-internal fun placeholderColorFor(appearance: AppAppearance) = when (appearance) {
-    AppAppearance.INK -> InkOutlineStrong
-    AppAppearance.PAPER -> PaperMuted
-    AppAppearance.GRAPHITE -> GraphitePlaceholder
+internal fun placeholderColorFor(
+    appearance: AppAppearance,
+    paperFraction: Float? = null
+): Color {
+    if (appearance.isDark) return GraphitePlaceholder
+    val fraction = paperFraction ?: if (appearance == AppAppearance.PAPER) 1f else 0f
+    return when {
+        fraction <= 0f -> InkOutlineStrong
+        fraction >= 1f -> PaperMuted
+        else -> lerp(InkOutlineStrong, PaperMuted, fraction)
+    }
 }
 
 internal fun subtleColorFor(appearance: AppAppearance) = when (appearance) {
     AppAppearance.INK -> InkSubtle
     AppAppearance.PAPER -> PaperSubtle
     AppAppearance.GRAPHITE -> GraphiteSubtle
-}
-
-internal fun selectionColorFor(appearance: AppAppearance) = when (appearance) {
-    AppAppearance.INK -> InkSurfaceHighest
-    AppAppearance.PAPER -> PaperSurfaceHighest
-    AppAppearance.GRAPHITE -> GraphiteSelection
 }
 
 internal fun outlineStrongColorFor(appearance: AppAppearance) = when (appearance) {
@@ -227,9 +231,13 @@ fun RhymeAITheme(
     content: @Composable () -> Unit
 ) {
     ProvideAccessibleAnimations {
-        CompositionLocalProvider(LocalAppAppearance provides appearance) {
+        val paperFraction = animatedPaperFraction(appearance)
+        CompositionLocalProvider(
+            LocalAppAppearance provides appearance,
+            LocalAppearancePlaceholder provides placeholderColorFor(appearance, paperFraction)
+        ) {
             MaterialTheme(
-                colorScheme = appearanceColors(appearance),
+                colorScheme = paperFraction?.let(::lightAppearanceBlend) ?: colorSchemeFor(appearance),
                 typography = RhymeTypography,
                 shapes = RhymeShapes
             ) {

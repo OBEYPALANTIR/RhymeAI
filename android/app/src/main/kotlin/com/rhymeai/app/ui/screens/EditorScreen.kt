@@ -216,8 +216,6 @@ import com.rhymeai.app.ui.theme.TabularDigits
 import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
-import com.rhymeai.app.ui.theme.outlineStrongColorFor
-import com.rhymeai.app.ui.theme.selectionColorFor
 import com.rhymeai.app.ui.theme.editorSyllableCountColor
 import com.rhymeai.app.ui.theme.editorWordCountColor
 import com.rhymeai.app.ui.motion.OffsetMotionState
@@ -1305,7 +1303,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     ) {
                         val selectionColors = TextSelectionColors(
                             handleColor = colorScheme.primary,
-                            backgroundColor = selectionColorFor(LocalAppAppearance.current)
+                            backgroundColor = colorScheme.primaryContainer
                         )
                         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
                         BasicTextField(
@@ -1350,8 +1348,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         )
                                     } else {
                                         RewriteHighlightColors(
-                                            fill = selectionColorFor(LocalAppAppearance.current),
-                                            stroke = outlineStrongColorFor(LocalAppAppearance.current)
+                                            fill = colorScheme.primaryContainer,
+                                            stroke = colorScheme.outlineVariant
                                         )
                                     }
                                 )

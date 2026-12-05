@@ -3,6 +3,7 @@ package com.rhymeai.app.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import com.rhymeai.app.data.model.AppAppearance
 import kotlin.test.Test
@@ -25,9 +26,10 @@ class AppearanceThemeTest {
 
     @Test
     fun `selection colors use the authored appearance tokens`() {
-        assertEquals(InkSurfaceHighest, selectionColorFor(AppAppearance.INK))
-        assertEquals(PaperSurfaceHighest, selectionColorFor(AppAppearance.PAPER))
-        assertEquals(GraphiteSelection, selectionColorFor(AppAppearance.GRAPHITE))
+        assertEquals(InkSurfaceHighest, colorSchemeFor(AppAppearance.INK).primaryContainer)
+        assertEquals(PaperSurfaceHighest, colorSchemeFor(AppAppearance.PAPER).primaryContainer)
+        assertEquals(GraphiteSelection, colorSchemeFor(AppAppearance.GRAPHITE).primaryContainer)
+        assertEquals(lerp(InkSurfaceHighest, PaperSurfaceHighest, 0.5f), lightAppearanceBlend(0.5f).primaryContainer)
     }
 
     @Test
@@ -36,13 +38,16 @@ class AppearanceThemeTest {
         assertEquals(PaperColorScheme, lightAppearanceBlend(1f))
         assertTrue(lightAppearanceBlend(0.5f).background !in listOf(PaperWhite, PaperIvory))
         for (step in 0..20) {
-            val scheme = lightAppearanceBlend(step / 20f)
+            val fraction = step / 20f
+            val scheme = lightAppearanceBlend(fraction)
             val pairs = listOf(
                 scheme.background to scheme.onBackground,
                 scheme.surface to scheme.onSurface,
                 scheme.surfaceContainerLow to scheme.onSurfaceVariant,
                 scheme.surfaceContainerHigh to scheme.onSurfaceVariant,
-                scheme.primary to scheme.onPrimary
+                scheme.primary to scheme.onPrimary,
+                scheme.primaryContainer to scheme.onBackground,
+                scheme.surfaceContainerLow to placeholderColorFor(AppAppearance.PAPER, fraction)
             )
             pairs.forEach { (fill, ink) ->
                 val (light, dark) = listOf(fill.luminance(), ink.luminance()).sortedDescending()
@@ -79,10 +84,15 @@ class AppearanceThemeTest {
     }
 
     @Test
-    fun `placeholder colors remain readable on interactive surfaces`() {
+    fun `placeholder follows the current blend in either direction and snaps for graphite`() {
         assertEquals(InkOutlineStrong, placeholderColorFor(AppAppearance.INK))
         assertEquals(PaperMuted, placeholderColorFor(AppAppearance.PAPER))
-        assertEquals(GraphitePlaceholder, placeholderColorFor(AppAppearance.GRAPHITE))
+        assertEquals(InkOutlineStrong, placeholderColorFor(AppAppearance.PAPER, 0f))
+        assertEquals(PaperMuted, placeholderColorFor(AppAppearance.INK, 1f))
+        val halfway = lerp(InkOutlineStrong, PaperMuted, 0.5f)
+        assertEquals(halfway, placeholderColorFor(AppAppearance.PAPER, 0.5f))
+        assertEquals(halfway, placeholderColorFor(AppAppearance.INK, 0.5f))
+        assertEquals(GraphitePlaceholder, placeholderColorFor(AppAppearance.GRAPHITE, 0.5f))
     }
 
     @Test
