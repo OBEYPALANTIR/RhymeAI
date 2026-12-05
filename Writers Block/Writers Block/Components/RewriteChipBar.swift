@@ -90,10 +90,17 @@ struct EqualWidthRow: Layout {
         return widest * CGFloat(childWidths.count) + spacing * CGFloat(childWidths.count - 1)
     }
 
+    static func fittedWidth(proposedWidth: CGFloat?, idealWidth: CGFloat) -> CGFloat {
+        max(proposedWidth ?? idealWidth, idealWidth)
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
         let ideal = Self.idealWidth(childWidths: ideals.map(\.width), spacing: spacing)
-        return CGSize(width: proposal.width ?? ideal, height: ideals.map(\.height).max() ?? 0)
+        return CGSize(
+            width: Self.fittedWidth(proposedWidth: proposal.width, idealWidth: ideal),
+            height: ideals.map(\.height).max() ?? 0
+        )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

@@ -17,4 +17,13 @@ struct MotionPolicyTests {
         #expect(EqualWidthRow.idealWidth(childWidths: [79, 106, 80], spacing: 8) == widestThreeTimesPlusGaps)
         #expect(EqualWidthRow.idealWidth(childWidths: [], spacing: 8) == 0)
     }
+
+    /// Proposals narrower than the ideal width must not shrink below ideal so
+    /// `ViewThatFits` rejects the equal-width candidate and falls back cleanly.
+    @Test func equalWidthRowRejectsUndersizedProposals() {
+        let ideal: CGFloat = 334
+        #expect(EqualWidthRow.fittedWidth(proposedWidth: nil, idealWidth: ideal) == ideal)
+        #expect(EqualWidthRow.fittedWidth(proposedWidth: 260, idealWidth: ideal) == ideal)
+        #expect(EqualWidthRow.fittedWidth(proposedWidth: 400, idealWidth: ideal) == 400)
+    }
 }
