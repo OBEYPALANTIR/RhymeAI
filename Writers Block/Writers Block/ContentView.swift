@@ -63,6 +63,8 @@ struct ContentView: View {
         .sheet(isPresented: $oneLinersCoverPresented) {
             OneLinersView(takesRequests: true)
                 .voiceMemoRecordingBar()
+                // Clears the drag indicator for the memo bar and the page alike.
+                .safeAreaPadding(.top, RhymeAITokens.Layout.assistantSheetHandleArea)
                 .environmentObject(viewModel)
                 .environment(\.appAppearanceStyle, appearance)
                 .presentationDetents([.large])
