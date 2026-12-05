@@ -148,9 +148,7 @@ struct Writers_BlockApp: App {
             get: { appearance },
             set: { newAppearance in
                 guard newAppearance != appearance else { return }
-                AppearanceCrossfade.perform(
-                    dissolves: AppearanceCrossfade.dissolves(from: appearance, to: newAppearance)
-                ) { appearanceRawValue = newAppearance.rawValue }
+                appearanceRawValue = newAppearance.rawValue
             }
         )
     }
@@ -498,17 +496,12 @@ enum AppearanceCrossfade {
         old.preferredColorScheme == new.preferredColorScheme
     }
 
+    #if os(iOS)
     @MainActor
-    static func perform(dissolves: Bool, _ change: @escaping () -> Void) {
-        #if os(iOS)
-        // The key window of the scene in front, not whichever scene's window
-        // happens to be key when several are connected on iPad.
+    static func perform(in window: UIWindow?, dissolves: Bool, _ change: @escaping () -> Void) {
         guard dissolves,
               !UIAccessibility.isReduceMotionEnabled,
-              let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive })?
-                .keyWindow
+              let window
         else { return change() }
         UIView.transition(
             with: window,
@@ -517,8 +510,11 @@ enum AppearanceCrossfade {
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState, .curveEaseInOut],
             animations: change
         )
-        #else
-        change()
-        #endif
     }
+    #else
+    @MainActor
+    static func perform(dissolves: Bool, _ change: @escaping () -> Void) {
+        change()
+    }
+    #endif
 }
