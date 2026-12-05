@@ -735,6 +735,7 @@ struct EditorView: View {
             sidePadding: editorSidePadding,
             bottomOverlayHeight: selectionAvoidanceInset,
             floatingActionClearance: activeFloatingActionClearance,
+            statsEdge: dominantHand.textEdge(in: layoutDirection),
             lyricsEditorIsFocused: $lyricsEditorIsFocused,
             scrollPosition: $writingScrollPosition,
             focusedNewSongOpen: $focusedNewSongOpen,
@@ -1001,6 +1002,8 @@ struct EditorWritingColumn: View {
     let sidePadding: CGFloat
     let bottomOverlayHeight: CGFloat
     var floatingActionClearance: CGFloat = 0
+    /// The counts follow the Dominant hand on iOS; the Mac has no floating chrome.
+    var statsEdge: HorizontalAlignment = .leading
     @Binding var lyricsEditorIsFocused: Bool
     @Binding var scrollPosition: ScrollPosition
     /// The New Song open whose title focus has already been granted, so a
@@ -1118,6 +1121,7 @@ struct EditorWritingColumn: View {
         .padding(.horizontal, sidePadding)
         .padding(.bottom, RhymeAITokens.Spacing.md)
         .accessibilityIdentifier("editorStats")
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: statsEdge, vertical: .center))
         .opacity(isFocusMode ? 0 : 1)
         .accessibilityHidden(isFocusMode)
     }

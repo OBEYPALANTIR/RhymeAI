@@ -400,13 +400,16 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // The recording pill and Record + Type hug the writer's hand side, like the editor cluster.
+            val hand = viewModel.dominantHand
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = chromeSide(hand)
             ) {
-                SnackbarHost(snackbarHostState, Modifier.padding(horizontal = DesignTokens.Spacing.lg))
-                // The editor's UnBlock + mic geometry: trailing edge (leading for the left hand).
-                val hand = viewModel.dominantHand
+                SnackbarHost(
+                    snackbarHostState,
+                    Modifier.align(Alignment.CenterHorizontally).padding(horizontal = DesignTokens.Spacing.lg)
+                )
                 com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
                     songTitle = memoSongTitle,
                     hand = hand,
@@ -422,7 +425,6 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     onType = { openCapture(CaptureMode.Type) },
                     onRecord = { openCapture(CaptureMode.Record) },
                     modifier = Modifier
-                        .align(chromeSide(hand))
                         .chromeEdgePadding(hand, DesignTokens.Rhythm.standard)
                         .padding(bottom = DesignTokens.Rhythm.section)
                 )
