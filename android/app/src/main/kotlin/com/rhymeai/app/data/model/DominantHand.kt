@@ -1,9 +1,12 @@
 package com.rhymeai.app.data.model
 
-/** Which edge the floating chrome (UnBlock + mic, One Liners Record + Type) sits on. */
+/**
+ * Which edge the floating chrome (UnBlock + mic, One Liners Record + Type) sits on.
+ * Declared Left then Right so the Settings control reads physically; storage uses [storageValue].
+ */
 enum class DominantHand(val storageValue: String, val displayName: String) {
-    RIGHT("right", "Right"),
-    LEFT("left", "Left");
+    LEFT("left", "Left"),
+    RIGHT("right", "Right");
 
     companion object {
         fun fromStorage(value: String?): DominantHand =
