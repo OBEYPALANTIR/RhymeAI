@@ -50,9 +50,9 @@ struct RhymeSchemeDisplayView: View {
             .padding(RhymeAITokens.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(appearance.palette.raisedSurface)
-            .clipShape(RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md))
+            .clipShape(RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md)
+                RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
                     .strokeBorder(appearance.palette.outline, lineWidth: RhymeAITokens.Spacing.hairline)
             )
         }

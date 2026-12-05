@@ -69,8 +69,6 @@ enum EditorViewConstants {
         static let progressScale: CGFloat = 0.72
         static let statusMinimumScale: CGFloat = 0.82
         static let actionButtonMinWidth: CGFloat = 72
-        static let surfaceTintOpacity: Double = 0.08
-        static let surfaceFallbackOpacity: Double = 0.85
         static let statusLineLimit = 1
         static let noTopInset: CGFloat = 0
     }
@@ -884,7 +882,11 @@ struct EditorView: View {
     private func topBarTrailing(focusIcon: Bool = false) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xxs) {
             Button {
-                withRhymeAnimation(nil, reduceMotion: reduceMotion) {
+                // Chrome recedes on the state tier. With the inline assistant
+                // column showing, Focus resizes the writing column, so it snaps
+                // rather than animating the lyrics through a reflow.
+                let reflowsLyrics = inlineAssistantVisible && usesSideColumns
+                withRhymeAnimation(reflowsLyrics ? nil : RhymeAITokens.Motion.state, reduceMotion: reduceMotion) {
                     isFocusMode.toggle()
                 }
             } label: {
@@ -1099,6 +1101,12 @@ struct EditorWritingColumn: View {
                 .font(.caption.weight(.semibold))
                 .foregroundColor(Color(hex: appearance.editorSyllableCountHexValue))
         )
+        // Tabular digits so the totals change in place without the line
+        // jittering sideways; the changed digits roll on the feedback tier.
+        .monospacedDigit()
+        .contentTransition(.numericText())
+        .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.wordCount)
+        .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.syllableCount)
         .padding(.horizontal, sidePadding)
         .padding(.bottom, RhymeAITokens.Spacing.md)
         .accessibilityIdentifier("editorStats")
@@ -1203,6 +1211,13 @@ struct RewriteAccessoryBar: View {
         return EditorViewConstants.EditorLayout.noSelectionAvoidanceInset
     }
 
+    /// The three bars share one slot, so a swap (chips to review, review back
+    /// to chips) cross-fades in place: the outgoing bar sinks 13pt as the
+    /// incoming one rises 13pt, instead of two full-height slabs crossing.
+    private var slotTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: RhymeAITokens.Rhythm.related))
+    }
+
     var body: some View {
         Group {
             if !isHidden {
@@ -1233,7 +1248,7 @@ struct RewriteAccessoryBar: View {
                     }
                     .padding(.horizontal, RhymeAITokens.Spacing.md)
                     .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
-                    .transition(.opacity)
+                    .transition(slotTransition)
                 } else if let action = viewModel.rewriteAction {
                     InlineRewriteReviewBar(
                         action: action,
@@ -1252,7 +1267,7 @@ struct RewriteAccessoryBar: View {
                             viewModel.showSettingsSheet = true
                         }
                     )
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(slotTransition)
                 } else if showsChipBar {
                     RewriteChipBar(
                         onAction: { viewModel.requestRewrite($0) },
@@ -1260,7 +1275,7 @@ struct RewriteAccessoryBar: View {
                             ? { viewModel.openInspectorForSelection() }
                             : nil
                     )
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(slotTransition)
                 }
             }
         }
@@ -1472,7 +1487,7 @@ private struct InlineRewriteReviewBar: View {
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .padding(.vertical, RhymeAITokens.Spacing.xs)
         .frame(maxWidth: RhymeAITokens.Layout.drawerMaxWidth)
-        .liquidGlassSurface(cornerRadius: surfaceRadius, tint: .indigo.opacity(EditorViewConstants.RewriteReview.surfaceTintOpacity), fallbackOpacity: EditorViewConstants.RewriteReview.surfaceFallbackOpacity)
+        .liquidGlassSurface(cornerRadius: surfaceRadius)
         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
         .accessibilityIdentifier("inlineRewriteReviewBar")
     }
