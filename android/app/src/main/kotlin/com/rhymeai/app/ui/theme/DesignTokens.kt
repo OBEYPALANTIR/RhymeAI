@@ -151,7 +151,6 @@ object DesignTokens {
         const val feedbackMillis = 160
         const val pageFadeMillis = 140
         const val dismissMillis = 160
-        const val disclosureMillis = 200
         const val standardMillis = 260
         const val settleMillis = 420
         const val sheetPresentMillis = 260
