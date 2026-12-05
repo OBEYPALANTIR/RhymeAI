@@ -1927,7 +1927,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // never copied into Compose state — we only record which providers
                 // have a non-empty key so the UI can show a "configured" badge.
                 repo.ensureApiKeysMigrated()
-                apiKeyPresence = repo.apiKeySnapshot().mapValues { it.value.isNotEmpty() }
+                // The first read opens the Keystore-backed store (Tink setup); keep it off the main thread.
+                apiKeyPresence = withContext(Dispatchers.IO) { repo.apiKeySnapshot() }.mapValues { it.value.isNotEmpty() }
                 cloudAIConsents = repo.cloudAIConsentsFlow.first()
                 val savedProvider = repo.selectedProviderFlow.first()
                 selectedProvider = AIProvider.fromName(savedProvider)
