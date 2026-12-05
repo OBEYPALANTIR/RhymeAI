@@ -39,6 +39,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsControllerCompat
@@ -110,7 +111,8 @@ class MainActivity : ComponentActivity() {
             val viewModel = mainViewModel
             RhymeAITheme(appearance = viewModel.appAppearance) {
                 val darkSystemBars = viewModel.appAppearance.isDark
-                DisposableEffect(window, darkSystemBars) {
+                // Activity edge-to-edge reapplies the OS appearance on configuration changes.
+                DisposableEffect(window, darkSystemBars, LocalConfiguration.current) {
                     WindowInsetsControllerCompat(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !darkSystemBars
                         isAppearanceLightNavigationBars = !darkSystemBars

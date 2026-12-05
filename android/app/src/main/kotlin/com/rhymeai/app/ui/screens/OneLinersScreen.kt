@@ -139,6 +139,7 @@ import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
+import com.rhymeai.app.ui.motion.writerRowMotion
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
@@ -376,6 +377,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         else -> items(filtered, key = { it.id }) { line ->
                             SwipeableLineRow(
                                 line = line,
+                                modifier = Modifier.writerRowMotion(this, animationsEnabled && query.isBlank()),
                                 usedTitle = line.usedInProjectId?.let(titles::get),
                                 playing = line.audioFileName?.let { player.playingFile == viewModel.oneLinersStore.audioFile(it) } == true,
                                 onEdit = { openCapture(CaptureMode.Edit(line)) },
@@ -479,7 +481,8 @@ private fun SwipeableLineRow(
     onEdit: () -> Unit,
     onPlay: () -> Unit,
     onSend: () -> Unit,
-    onTrash: () -> Unit
+    onTrash: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     // The state is saved once per row and keeps its first confirmValueChange, so the
@@ -497,6 +500,7 @@ private fun SwipeableLineRow(
     })
     SwipeToDismissBox(
         state = state,
+        modifier = modifier,
         backgroundContent = {
             val toSong = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             val toTrash = state.dismissDirection == SwipeToDismissBoxValue.EndToStart

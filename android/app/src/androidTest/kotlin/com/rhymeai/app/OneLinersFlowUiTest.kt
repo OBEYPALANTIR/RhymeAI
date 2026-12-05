@@ -52,7 +52,7 @@ class OneLinersFlowUiTest {
     @Test
     fun typedLineIsSavedFromTheDrawerCard() {
         composeRule.onNodeWithText("Load Song").performClick()
-        composeRule.onNodeWithContentDescription("One Liners", substring = true).performClick()
+        composeRule.onNodeWithText("One Liners").performClick()
         composeRule.onNodeWithTag("oneLinersScreen").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Type a one liner").performClick()
@@ -70,7 +70,7 @@ class OneLinersFlowUiTest {
     @Test
     fun grabTabClosesOneLinersWithoutABackButton() {
         composeRule.onNodeWithText("Load Song").performClick()
-        composeRule.onNodeWithContentDescription("One Liners", substring = true).performClick()
+        composeRule.onNodeWithText("One Liners").performClick()
         composeRule.onNodeWithTag("oneLinersScreen").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Back to songs").assertDoesNotExist()

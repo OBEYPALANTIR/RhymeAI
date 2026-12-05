@@ -24,7 +24,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,8 +75,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
@@ -202,19 +198,14 @@ fun AssistantPanel(
                     tint = colorScheme.onSurfaceVariant,
                     contentDescription = "Context & Theme help"
                 )
-                Icon(
-                    Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (contextExpanded) "Collapse context and theme" else "Expand context and theme",
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(if (contextExpanded) 180f else 0f)
+                DisclosureChevron(
+                    contextExpanded,
+                    description = if (contextExpanded) "Collapse context and theme" else "Expand context and theme",
+                    tint = colorScheme.onSurfaceVariant
                 )
             }
 
-            AnimatedVisibility(
-                visible = contextExpanded,
-                enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else EnterTransition.None,
-                exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else ExitTransition.None
-            ) {
+            DisclosureContent(contextExpanded) {
                 OutlinedTextField(
                     value = viewModel.theme,
                     onValueChange = { viewModel.onThemeChanged(it) },
@@ -339,36 +330,14 @@ fun AssistantPanel(
                         color = colorScheme.primary,
                         fontWeight = FontWeight.Medium
                     )
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (rhymeOptionsExpanded) 180f else 0f,
-                        animationSpec = if (animationsEnabled) {
-                            tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
-                        } else {
-                            snap()
-                        },
-                        label = "rhymeOptionsChevron"
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (rhymeOptionsExpanded) "Collapse rhyme options" else "Expand rhyme options",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                    DisclosureChevron(
+                        rhymeOptionsExpanded,
+                        description = if (rhymeOptionsExpanded) "Collapse rhyme options" else "Expand rhyme options",
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = rhymeOptionsExpanded,
-                    enter = if (animationsEnabled) {
-                        expandVertically(animationSpec = DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top)
-                    } else {
-                        EnterTransition.None
-                    },
-                    exit = if (animationsEnabled) {
-                        shrinkVertically(animationSpec = tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top)
-                    } else {
-                        ExitTransition.None
-                    }
-                ) {
+                DisclosureContent(rhymeOptionsExpanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.standard)) {
                     // Rhyme Scheme
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related)) {
