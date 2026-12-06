@@ -8,5 +8,6 @@ struct WritersBlockWidgets: WidgetBundle {
         OneLinerRecordControl()
         OneLinerTypeControl()
         OneLinerRecordingActivity()
+        VoiceMemoRecordingActivity()
     }
 }

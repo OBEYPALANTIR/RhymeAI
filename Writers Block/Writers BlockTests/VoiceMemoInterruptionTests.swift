@@ -41,21 +41,40 @@ struct VoiceMemoInterruptionTests {
         #expect(take.interruptionEnded(shouldResume: false) == .stopKeepingTake)
     }
 
-    @Test @MainActor func theBarLeavesATakeToItsOwnSongsMicPill() {
-        func shows(_ recording: Bool, _ interrupted: Bool, _ take: String?, _ mic: String?) -> Bool {
-            VoiceMemoRecordingBar.showsRecording(isRecording: recording, isInterrupted: interrupted, recordingProjectId: take, songShowingMic: mic)
+    @Test @MainActor func onIOSTheBarShowsOnlyAnInterruptedTake() {
+        func shows(_ recording: Bool, _ interrupted: Bool, _ take: String?, _ song: String?) -> Bool {
+            VoiceMemoRecordingBar.showsRecording(isRecording: recording, isInterrupted: interrupted, recordingProjectId: take, displayedSong: song, isMac: false)
         }
         #expect(!shows(false, false, nil, nil))
-        // The start screen, the drawer, One Liners, Settings: no mic pill there.
-        #expect(shows(true, false, "a", nil))
-        // Another song is open: the bar names the one recording.
-        #expect(shows(true, false, "a", "b"))
+        // The start screen, the drawer, One Liners, Settings, another song: the Live Activity carries it.
+        #expect(!shows(true, false, "a", nil))
+        #expect(!shows(true, false, "a", "b"))
         // Its own song's pill shows it.
         #expect(!shows(true, false, "a", "a"))
-        // Paused by an interruption: the bar says so and offers Resume.
+        // Paused by an interruption: the bar says so and offers Resume, wherever the writer is.
         #expect(shows(true, true, "a", "a"))
+        #expect(shows(true, true, "a", nil))
         #expect(VoiceMemoRecordingBar.elapsedText(65.9) == "1:05")
         #expect(VoiceMemoRecordingBar.elapsedText(-1) == "0:00")
+    }
+
+    @Test @MainActor func onTheMacTheBarShowsTheTakeOnlyOnItsOwnSongsPage() {
+        func shows(_ interrupted: Bool, _ take: String?, _ song: String?) -> Bool {
+            VoiceMemoRecordingBar.showsRecording(isRecording: true, isInterrupted: interrupted, recordingProjectId: take, displayedSong: song, isMac: true)
+        }
+        #expect(shows(false, "a", "a"))
+        // One Liners, Trash (no song) or another song: the toolbar and Song menu stop it.
+        #expect(!shows(false, "a", nil))
+        #expect(!shows(false, "a", "b"))
+        #expect(!VoiceMemoRecordingBar.showsRecording(isRecording: false, isInterrupted: false, recordingProjectId: nil, displayedSong: "a", isMac: true))
+    }
+
+    @Test @MainActor func unBlockAndHistoryFollowOnlyATakeOfTheOpenSong() {
+        #expect(EditorView.isRecordingCurrentSong(isRecording: true, recordingProjectId: "a", currentProjectId: "a"))
+        // Another song open: UnBlock stays expanded and undo/redo stay.
+        #expect(!EditorView.isRecordingCurrentSong(isRecording: true, recordingProjectId: "a", currentProjectId: "b"))
+        #expect(!EditorView.isRecordingCurrentSong(isRecording: true, recordingProjectId: "a", currentProjectId: nil))
+        #expect(!EditorView.isRecordingCurrentSong(isRecording: false, recordingProjectId: nil, currentProjectId: "a"))
     }
 
     @Test @MainActor func theMicPillShowsOnlyATakeForItsOwnSong() {
@@ -66,7 +85,7 @@ struct VoiceMemoInterruptionTests {
         #expect(state(false, nil, nil) == .idle)
         // The take's own song: the full pill, whose Stop ends it.
         #expect(state(true, "a", "a") == .recordingHere)
-        // Another song: an idle, disabled mic; the bar at the top stops the take.
+        // Another song: an idle, disabled mic; the Live Activity stops the take.
         #expect(state(true, "a", "b") == .recordingElsewhere)
         // A new song not yet saved is never the take's song.
         #expect(state(true, "a", nil) == .recordingElsewhere)

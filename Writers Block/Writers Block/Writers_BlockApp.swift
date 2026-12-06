@@ -221,6 +221,7 @@ struct Writers_BlockApp: App {
                 // A recording activity left by a process that ended has no take behind it.
                 #if os(iOS)
                 if !OneLinerRouter.shared.isRecording { await OneLinerActivityAttributes.endAll() }
+                if !viewModel.voiceMemoService.isRecording { await VoiceMemoActivityAttributes.endAll() }
                 #endif
             }
             .task {

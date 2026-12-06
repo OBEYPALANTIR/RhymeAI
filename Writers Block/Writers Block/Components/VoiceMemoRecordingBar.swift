@@ -1,32 +1,38 @@
 import SwiftUI
 
 /// A voice memo keeps recording wherever the writer goes: the start screen, the
-/// songs drawer, One Liners, Settings, another song, the background. This bar says
-/// a take is recording, names the song it is saved to, shows its time and stops it.
-/// Where the take's own song is open with its mic pill on screen the pill already
-/// shows all that, so the bar stays away unless an interruption holds the take.
-/// Once a take ends without the writer stopping it, the bar carries the notice.
+/// songs drawer, One Liners, Settings, another song, the background. On iPhone and
+/// iPad the take's own song shows it in the mic pill and everywhere else its Live
+/// Activity does, so this bar appears only when an interruption holds the take
+/// (Resume or Stop), or once one ended it (the notice). The Mac has no pill and no
+/// Live Activity: there the bar shows the take on its own song's page, and the
+/// toolbar and Song menu stop it from any other.
 struct VoiceMemoRecordingBar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The song whose mic pill is on screen with this bar, if any.
-    var songShowingMic: String?
+    /// The song this screen shows (the Mac's detail page), if any.
+    var displayedSong: String?
 
-    /// Whether the bar shows the recording, rather than leaving it to the mic pill.
-    static func showsRecording(isRecording: Bool, isInterrupted: Bool, recordingProjectId: String?, songShowingMic: String?) -> Bool {
+    #if os(macOS)
+    static let isMac = true
+    #else
+    static let isMac = false
+    #endif
+
+    /// Whether the bar shows the recording, rather than leaving it to the mic pill
+    /// and the Live Activity (or, on the Mac, to the toolbar off the take's song).
+    static func showsRecording(isRecording: Bool, isInterrupted: Bool, recordingProjectId: String?, displayedSong: String?, isMac: Bool = isMac) -> Bool {
         guard isRecording else { return false }
         if isInterrupted { return true }
-        guard let songShowingMic else { return true }
-        return recordingProjectId != songShowingMic
+        return isMac && displayedSong != nil && recordingProjectId == displayedSong
     }
 
     /// The recording clock as the mic pill shows it, m:ss.
     static func elapsedText(_ elapsed: TimeInterval) -> String {
-        let total = max(0, Int(elapsed))
-        return String(format: "%d:%02d", total / 60, total % 60)
+        VoiceMemoClock.text(elapsed)
     }
 
     var body: some View {
@@ -35,7 +41,7 @@ struct VoiceMemoRecordingBar: View {
             isRecording: service.isRecording,
             isInterrupted: service.isInterrupted,
             recordingProjectId: service.recordingProjectId,
-            songShowingMic: songShowingMic
+            displayedSong: displayedSong
         )
         // An empty stack has no size, so with nothing to show the screen keeps
         // its full height. The inset's height itself animates in
@@ -200,11 +206,11 @@ struct VoiceMemoRecordingBar: View {
 }
 
 extension View {
-    /// The voice memo bar above this screen's content, while a memo records (or
-    /// one ended with a notice). `songShowingMic` is the open song whose mic pill
-    /// is on this screen, if any.
-    func voiceMemoRecordingBar(songShowingMic: String? = nil) -> some View {
-        modifier(VoiceMemoRecordingBarInset(songShowingMic: songShowingMic))
+    /// The voice memo bar above this screen's content, while an interruption holds
+    /// a take (or one ended with a notice), and on the Mac while `displayedSong`
+    /// is the song recording.
+    func voiceMemoRecordingBar(displayedSong: String? = nil) -> some View {
+        modifier(VoiceMemoRecordingBarInset(displayedSong: displayedSong))
     }
 }
 
@@ -212,13 +218,13 @@ extension View {
 /// state tier so the screen below slides rather than jumps when the bar comes
 /// and goes. Reduce Motion snaps it.
 private struct VoiceMemoRecordingBarInset: ViewModifier {
-    let songShowingMic: String?
+    let displayedSong: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var barHeight: CGFloat = 0
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
-            VoiceMemoRecordingBar(songShowingMic: songShowingMic)
+            VoiceMemoRecordingBar(displayedSong: displayedSong)
                 // Measured at its own height, whatever the frame below offers.
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in

@@ -200,9 +200,10 @@ struct EditorView: View {
                 ProjectsDrawerView(isPresented: $projectDrawerOpen)
             }
         }
-        // A memo recording another song (or held by an interruption) shows above the
-        // editor; with the drawer open it shows over the drawer and its Trash.
-        .voiceMemoRecordingBar(songShowingMic: projectDrawerOpen ? nil : viewModel.currentProjectId)
+        // Only a take held by an interruption (or the notice that one ended it) shows a
+        // bar; otherwise the mic pill or the Live Activity carries the take.
+        .voiceMemoRecordingBar()
+        .onChange(of: viewModel.recordingSongOpenCount) { _, _ in projectDrawerOpen = false }
         .onAppear {
             viewModel.modelContext = modelContext
             if viewModel.showAssistantSheet {
@@ -210,7 +211,7 @@ struct EditorView: View {
             }
             // Reopened mid-take, the mic pill starts expanded (FloatingMicButton.onAppear),
             // so UnBlock starts collapsed too; onChange below only sees later changes.
-            if viewModel.voiceMemoService.isRecording {
+            if isRecordingCurrentSong {
                 let chrome = EditorViewConstants.UnBlockChrome.self
                 unblockWordmarkOpacity = chrome.hiddenWordmarkOpacity
                 unblockButtonWidth = RhymeAITokens.Touch.comfortable
@@ -218,7 +219,8 @@ struct EditorView: View {
                 unblockCollapsed = true
             }
         }
-        .onChange(of: viewModel.voiceMemoService.isRecording) { _, isRecording in
+        // Another song's take leaves the mic an idle circle, so UnBlock stays expanded.
+        .onChange(of: isRecordingCurrentSong) { _, isRecording in
             let chrome = EditorViewConstants.UnBlockChrome.self
             let wordmarkOpacity = isRecording ? chrome.hiddenWordmarkOpacity : chrome.visibleWordmarkOpacity
             let resize = {
@@ -238,12 +240,12 @@ struct EditorView: View {
                 withAnimation(RhymeAITokens.Motion.feedback) {
                     unblockWordmarkOpacity = wordmarkOpacity
                 } completion: {
-                    guard viewModel.voiceMemoService.isRecording else { return }
+                    guard isRecordingCurrentSong else { return }
                     withAnimation(RhymeAITokens.Motion.recording, resize)
                 }
             } else {
                 withAnimation(RhymeAITokens.Motion.recording, resize) {
-                    guard !viewModel.voiceMemoService.isRecording else { return }
+                    guard !isRecordingCurrentSong else { return }
                     withAnimation(RhymeAITokens.Motion.feedback) {
                         unblockWordmarkOpacity = wordmarkOpacity
                     }
@@ -385,7 +387,20 @@ struct EditorView: View {
 
     private var historyControlsVisible: Bool {
         !assistantSheetIsActive && !assistantModalOpen && !viewModel.hasActiveRewrite
-            && !shouldShowRewriteChipBar && !viewModel.voiceMemoService.isRecording
+            && !shouldShowRewriteChipBar && !isRecordingCurrentSong
+    }
+
+    /// A take is recording into the open song, so its full mic pill is on screen.
+    private var isRecordingCurrentSong: Bool {
+        Self.isRecordingCurrentSong(
+            isRecording: viewModel.voiceMemoService.isRecording,
+            recordingProjectId: viewModel.voiceMemoService.recordingProjectId,
+            currentProjectId: viewModel.currentProjectId
+        )
+    }
+
+    static func isRecordingCurrentSong(isRecording: Bool, recordingProjectId: String?, currentProjectId: String?) -> Bool {
+        FloatingMicButton.recordingState(isRecording: isRecording, recordingProjectId: recordingProjectId, projectId: currentProjectId) == .recordingHere
     }
 
     private var usesCompactControlChrome: Bool {

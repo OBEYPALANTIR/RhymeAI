@@ -41,7 +41,8 @@ struct ContentView: View {
     private var iOSBody: some View {
         Group {
             if viewModel.showWelcome {
-                // A memo keeps recording after its song is closed; Stop stays in reach.
+                // A memo keeps recording after its song is closed; its Live Activity
+                // keeps Stop in reach, and the bar shows only an interruption.
                 WelcomeView()
                     .voiceMemoRecordingBar()
                     .transition(.opacity)
@@ -56,8 +57,10 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             if let action = OneLinerPendingAction(url: url) { OneLinerRouter.shared.request(action) }
+            if let action = VoiceMemoPendingAction(url: url) { VoiceMemoRouter.shared.request(action) }
         }
         .onChange(of: OneLinerRouter.shared.pending, initial: true) { _, _ in presentOneLinersIfRequested() }
+        .onChange(of: VoiceMemoRouter.shared.pending, initial: true) { _, _ in openRecordingSongIfRequested() }
         .onChange(of: viewModel.firstRunRestoreOffer == nil) { _, _ in presentOneLinersIfRequested() }
         // The screen takes the request once it is up, so a request that could not be shown stays pending.
         .sheet(isPresented: $oneLinersCoverPresented) {
@@ -106,6 +109,17 @@ struct ContentView: View {
 
 #if !os(macOS)
 extension ContentView {
+    /// The voice memo Live Activity was tapped: whatever covers the editor closes and
+    /// the song the take records into opens.
+    private func openRecordingSongIfRequested() {
+        guard VoiceMemoRouter.shared.take(.openRecording) else { return }
+        oneLinersCoverPresented = false
+        viewModel.showProjectsSheet = false
+        viewModel.showTemplatesSheet = false
+        viewModel.showSettingsSheet = false
+        viewModel.openRecordingSong()
+    }
+
     private func presentOneLinersIfRequested() {
         let step = Self.oneLinersCoverStep(
             handler: OneLinerRouter.shared.handler(screenPresented: oneLinersCoverPresented),

@@ -15,8 +15,9 @@ import SwiftUI
 // `accessibilityReduceMotion` collapses all transitions to instant swaps.
 //
 // The pill shows only a take recording for the song it sits in. While a take
-// records for another song, the mic stays an idle circle, disabled: the
-// recording bar at the top names that song and stops it.
+// records for another song, the mic stays an idle circle, disabled: the take's
+// Live Activity (Lock Screen, Notification Center, Dynamic Island) names that song
+// and stops it.
 //
 struct FloatingMicButton: View {
     /// What the mic shows for the open song.
@@ -219,7 +220,7 @@ struct FloatingMicButton: View {
         .frame(width: idleSize, height: pillHeight)
         .accessibilityLabel(isRecordingHere ? "Stop recording" : "Record voice memo")
         .accessibilityValue(elsewhereStatus)
-        .accessibilityHint(isRecordingElsewhere ? "Stop it from the recording bar at the top first." : "")
+        .accessibilityHint(isRecordingElsewhere ? "Stop it from its Live Activity or its own song first." : "")
         .accessibilityIdentifier("micButton")
     }
 

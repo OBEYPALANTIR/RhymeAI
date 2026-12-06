@@ -23,6 +23,10 @@ nonisolated struct VoiceMemoTake: Equatable, Sendable {
 
     var isInterrupted: Bool { segmentStart == nil }
 
+    /// When a clock started from zero would read the audio captured, while the take
+    /// runs; nil while an interruption holds it.
+    var clockStart: Date? { segmentStart?.addingTimeInterval(-capturedBeforeSegment) }
+
     /// The audio captured by `now`.
     func elapsed(at now: Date) -> TimeInterval {
         capturedBeforeSegment + (segmentStart.map { max(0, now.timeIntervalSince($0)) } ?? 0)
