@@ -370,7 +370,17 @@ struct EditorView: View {
     }
 
     private var assistantModalOpen: Bool {
-        viewModel.showSettingsSheet || viewModel.showExportSheet || projectDrawerOpen
+        viewModel.showSettingsSheet ||
+            viewModel.showExportSheet ||
+            viewModel.showNotebook ||
+            viewModel.showInspector ||
+            viewModel.showProjectsSheet ||
+            viewModel.showTemplatesSheet ||
+            viewModel.showOneLinersSheet ||
+            viewModel.firstRunRestoreOffer != nil ||
+            viewModel.cloudAISharingRequest != nil ||
+            recordingSong != nil ||
+            projectDrawerOpen
     }
 
     private var assistantSheetIsActive: Bool {
@@ -936,7 +946,7 @@ struct EditorView: View {
                 .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
                 .contentShape(Rectangle())
             }
-            .disabled(viewModel.hasActiveRewrite || viewModel.voiceMemoService.isRecording)
+            .disabled(viewModel.hasActiveRewrite)
             .buttonStyle(.plain)
             .accessibilityLabel(isFocusMode ? "Exit Focus" : "Focus")
             .accessibilityValue(isFocusMode ? "On" : "Off")
@@ -1265,7 +1275,9 @@ struct RewriteAccessoryBar: View {
                         }
                         .buttonStyle(.rhymePress)
                         .accessibilityIdentifier("undoInsertedLineButton")
-                        if viewModel.voiceMemoService.isRecording {
+                        if viewModel.voiceMemoService.isRecording,
+                           let currentId = viewModel.currentProjectId,
+                           viewModel.voiceMemoService.recordingProjectId == currentId {
                             Button {
                                 viewModel.voiceMemoService.stopRecording()
                             } label: {

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftData
 import Testing
 @testable import Writers_Block
 
@@ -96,12 +97,21 @@ struct VoiceMemoLiveActivityTests {
             }
         )
         let vm = EditorViewModel(voiceMemoService: service)
+        let container = try ModelContainer(
+            for: SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = ModelContext(container)
         let song = SongProject(id: "song-a", title: "Midnight Rain", lyrics: "City lights on glass")
+        context.insert(song)
+        try context.save()
+        vm.modelContext = context
         vm.currentProjectId = song.id
         vm.title = song.title
         vm.lyrics = song.lyrics
         vm.showWelcome = false
         vm.selectedRange = NSRange(location: 0, length: 4)
+        vm.showOneLinersSheet = true
         vm.showAssistantSheet = true
         vm.showExportSheet = true
         vm.showNotebook = true
@@ -109,6 +119,7 @@ struct VoiceMemoLiveActivityTests {
         // Nothing recording yet: openRecordingSong is inert and leaves editor state untouched.
         #expect(!vm.openRecordingSong())
         #expect(vm.selectedRange.length == 4)
+        #expect(vm.showOneLinersSheet)
         #expect(vm.showAssistantSheet)
 
         await service.startRecording(projectId: song.id)
@@ -119,9 +130,21 @@ struct VoiceMemoLiveActivityTests {
         #expect(vm.openRecordingSong())
         #expect(vm.recordingSongOpenCount == beforeCount + 1)
         #expect(vm.selectedRange == NSRange(location: 4, length: 0))
+        #expect(!vm.showOneLinersSheet)
         #expect(!vm.showAssistantSheet)
         #expect(!vm.showExportSheet)
         #expect(!vm.showNotebook)
+
+        // Returning from Welcome when a saved selection exists must still collapse selection after loadProject.
+        vm.selectedRange = NSRange(location: 0, length: 4)
+        vm.goToStartMenu()
+        #expect(vm.showWelcome)
+        vm.showOneLinersSheet = true
+        #expect(vm.openRecordingSong())
+        #expect(!vm.showWelcome)
+        #expect(vm.currentProjectId == song.id)
+        #expect(!vm.showOneLinersSheet)
+        #expect(vm.selectedRange.length == 0)
     }
 
     @Test func onTakeFinishedReportsFailureWhenRecorderFailsToFinish() async {

@@ -746,7 +746,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         if (
                             historyControlsVisible(
                                 editorActionsVisible = !showBottomSheet && !pendingAssistantSheet && !modalOpen && !viewModel.hasActiveRewrite,
-                                isRecording = memoService.isRecording
+                                isRecording = VoiceMemoSession.isRecordingHere(memoService.isRecording, viewModel.voiceMemoOtherSongTitle)
                             )
                         ) {
                             EditorUndoRedoControls(
