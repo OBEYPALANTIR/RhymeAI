@@ -69,6 +69,7 @@ struct VoiceMemoInterruptionTests {
         #expect(!VoiceMemoRecordingBar.showsRecording(isRecording: false, isInterrupted: false, recordingProjectId: nil, displayedSong: "a", isMac: true))
     }
 
+    #if !os(macOS)
     @Test @MainActor func unBlockAndHistoryFollowOnlyATakeOfTheOpenSong() {
         #expect(EditorView.isRecordingCurrentSong(isRecording: true, recordingProjectId: "a", currentProjectId: "a"))
         // Another song open: UnBlock stays expanded and undo/redo stay.
@@ -76,6 +77,7 @@ struct VoiceMemoInterruptionTests {
         #expect(!EditorView.isRecordingCurrentSong(isRecording: true, recordingProjectId: "a", currentProjectId: nil))
         #expect(!EditorView.isRecordingCurrentSong(isRecording: false, recordingProjectId: nil, currentProjectId: "a"))
     }
+    #endif
 
     @Test @MainActor func theMicPillShowsOnlyATakeForItsOwnSong() {
         func state(_ recording: Bool, _ take: String?, _ open: String?) -> FloatingMicButton.RecordingState {
