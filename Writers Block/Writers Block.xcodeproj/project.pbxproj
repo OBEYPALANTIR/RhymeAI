@@ -62,9 +62,11 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Services/OneLinerOpenIntents.swift,
+				Services/VoiceMemoIntents.swift,
 				Support/AppAppearance.swift,
 				Support/OneLinerActivityAttributes.swift,
 				Support/OneLinersSnapshot.swift,
+				Support/VoiceMemoActivityAttributes.swift,
 			);
 			target = 7B1E00012F90000000000005 /* Writers Block Widgets */;
 		};

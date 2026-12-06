@@ -464,7 +464,13 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Editor State
 
     @Published var title: String = "" {
-        didSet { if title != oldValue { versionRestorePending = false } }
+        didSet {
+            guard title != oldValue else { return }
+            versionRestorePending = false
+            // A rename of the song being recorded reaches its Live Activity. Deferred so a
+            // song switch (title first, then id) is read once it is whole.
+            if voiceMemoService.isRecording { Task { [weak self] in self?.syncVoiceMemoActivity() } }
+        }
     }
     @Published var lyrics: String = "" {
         didSet {
@@ -646,6 +652,10 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Voice Memos
 
     let voiceMemoService = VoiceMemoService()
+    private let voiceMemoActivity = VoiceMemoLiveActivity()
+    /// Counts opens of the recording song from its Live Activity, so the editor can
+    /// close what covers it (the songs drawer).
+    @Published private(set) var recordingSongOpenCount = 0
 
     // MARK: - Navigation
 
@@ -1083,6 +1093,13 @@ final class EditorViewModel: ObservableObject {
         voiceMemoService.onFilesChanged = { [weak self] in
             Task { [weak self] in await self?.reconcileRecordings() }
             self?.scheduleAutomaticBackup()
+        }
+        voiceMemoService.onTakeChanged = { [weak self] in self?.syncVoiceMemoActivity() }
+        // The Live Activity's Stop saves the take to its song, even from the Lock Screen.
+        VoiceMemoRouter.shared.stopHandler = { [weak self] in
+            guard let service = self?.voiceMemoService, service.isRecording else { return false }
+            service.stopRecording()
+            return true
         }
         voiceMemoService.publisher = recordingLibrary
         if let recordingLibrary { voiceMemoService.trashRoot = recordingLibrary.trashRoot }
@@ -2580,6 +2597,19 @@ final class EditorViewModel: ObservableObject {
         }
         let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? "Untitled Song" : trimmed
+    }
+
+    func syncVoiceMemoActivity() {
+        voiceMemoActivity.sync(take: voiceMemoService.currentTake, songTitle: recordingSongTitle(for:))
+    }
+
+    /// The Live Activity was tapped: the song the take records into opens in the editor.
+    func openRecordingSong() {
+        guard let projectId = voiceMemoService.recordingProjectId else { return }
+        recordingSongOpenCount += 1
+        guard showWelcome || currentProjectId != projectId else { return }
+        guard let project = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first else { return }
+        loadProject(project)
     }
 
     func triggerAutoSave() {

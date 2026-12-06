@@ -103,7 +103,9 @@ final class VoiceMemoService {
     /// interruption holds the take.
     private(set) var recordingElapsed: TimeInterval = 0
     /// The take recording now: its song, and its clock across interruptions.
-    private(set) var currentTake: VoiceMemoTake?
+    private(set) var currentTake: VoiceMemoTake? {
+        didSet { if currentTake != oldValue { onTakeChanged?() } }
+    }
     /// The song the recording is saved to, whichever song is open.
     var recordingProjectId: String? { currentTake?.projectId }
     /// A call, Siri or another app holds the microphone; the take waits to resume.
@@ -208,6 +210,8 @@ final class VoiceMemoService {
     /// Called after a recording file is added, renamed, trashed, restored or
     /// deleted, so the automatic backup can pick the change up.
     @ObservationIgnored var onFilesChanged: (() -> Void)?
+    /// Runs when a take starts, pauses, resumes or ends (the Live Activity follows it).
+    @ObservationIgnored var onTakeChanged: (() -> Void)?
     /// Records each memo change in the library before the file moves; without
     /// one (tests of the service alone) changes are file moves only.
     @ObservationIgnored weak var publisher: (any RecordingPublishing)?
