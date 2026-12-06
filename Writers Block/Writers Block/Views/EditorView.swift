@@ -203,7 +203,11 @@ struct EditorView: View {
         // Only a take held by an interruption (or the notice that one ended it) shows a
         // bar; otherwise the mic pill or the Live Activity carries the take.
         .voiceMemoRecordingBar()
-        .onChange(of: viewModel.recordingSongOpenCount) { _, _ in projectDrawerOpen = false }
+        .onChange(of: viewModel.recordingSongOpenCount) { _, _ in
+            projectDrawerOpen = false
+            recordingSong = nil
+            isFocusMode = false
+        }
         .onAppear {
             viewModel.modelContext = modelContext
             if viewModel.showAssistantSheet {

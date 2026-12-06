@@ -113,11 +113,11 @@ extension ContentView {
     /// the song the take records into opens.
     private func openRecordingSongIfRequested() {
         guard VoiceMemoRouter.shared.take(.openRecording) else { return }
+        guard viewModel.openRecordingSong() else { return }
         oneLinersCoverPresented = false
         viewModel.showProjectsSheet = false
         viewModel.showTemplatesSheet = false
         viewModel.showSettingsSheet = false
-        viewModel.openRecordingSong()
     }
 
     private func presentOneLinersIfRequested() {
