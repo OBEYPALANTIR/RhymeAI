@@ -2603,13 +2603,28 @@ final class EditorViewModel: ObservableObject {
         voiceMemoActivity.sync(take: voiceMemoService.currentTake, songTitle: recordingSongTitle(for:))
     }
 
-    /// The Live Activity was tapped: the song the take records into opens in the editor.
-    func openRecordingSong() {
-        guard let projectId = voiceMemoService.recordingProjectId else { return }
+    /// The Live Activity was tapped: the song the take records into opens in the editor,
+    /// closing any editor overlays that would hide the recording pill.
+    @discardableResult
+    func openRecordingSong() -> Bool {
+        guard let projectId = voiceMemoService.recordingProjectId else { return false }
+        let targetProject: SongProject?
+        if showWelcome || currentProjectId != projectId {
+            guard let project = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first else {
+                return false
+            }
+            targetProject = project
+        } else {
+            targetProject = nil
+        }
+        showAssistantSheet = false
+        showExportSheet = false
+        showNotebook = false
+        dismissInspector()
+        dismissRewrite()
         recordingSongOpenCount += 1
-        guard showWelcome || currentProjectId != projectId else { return }
-        guard let project = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first else { return }
-        loadProject(project)
+        if let targetProject { loadProject(targetProject) }
+        return true
     }
 
     func triggerAutoSave() {
