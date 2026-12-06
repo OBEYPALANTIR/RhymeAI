@@ -48,6 +48,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
+import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.ui.components.LocalImeBottom
 import com.rhymeai.app.ui.components.LocalNavBottom
 import com.rhymeai.app.ui.components.LocalStatusBarTop
@@ -71,21 +72,24 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val mainViewModel: MainViewModel by viewModels()
 
-    /** `writersblock://one-liners/...` from the widget, the Quick Settings tile or a link. */
-    private fun handleOneLinerLink(intent: Intent?) {
-        com.rhymeai.app.ui.navigation.OneLinerAction.parse(intent?.dataString)?.let(mainViewModel::requestOneLinerAction)
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.action == VoiceMemoRecordingService.ACTION_OPEN_EDITOR) {
+            mainViewModel.requestRecordingEditor()
+        } else {
+            setIntent(intent)
+            com.rhymeai.app.ui.navigation.OneLinerAction.parse(intent?.dataString)?.let(mainViewModel::requestOneLinerAction)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleOneLinerLink(intent)
+        handleNavigationIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { !mainViewModel.initialized }
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleOneLinerLink(intent)
+        if (savedInstanceState == null) handleNavigationIntent(intent)
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 if (PronunciationDictionary.shared.wordCount == 0) {
@@ -179,6 +183,18 @@ class MainActivity : ComponentActivity() {
                     LocalStatusBarTop provides topInset
                 ) {
                     val navController = rememberNavController()
+                    LaunchedEffect(viewModel.recordingEditorRequested, viewModel.initialized) {
+                        if (viewModel.recordingEditorRequested && viewModel.initialized) {
+                            viewModel.openRecordingEditor {
+                                if (navController.currentDestination?.route != Routes.EDITOR) {
+                                    navController.navigate(Routes.EDITOR) {
+                                        launchSingleTop = true
+                                        popUpTo(Routes.WELCOME) { inclusive = true }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Determine start destination
                     val startDest = if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR
@@ -236,7 +252,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    viewModel.restoreOffer?.let { offer ->
+                    viewModel.visibleRestoreOffer?.let { offer ->
                         RestoreOfferSheet(
                             offer = offer,
                             backupPaused = viewModel.backupStatus is com.rhymeai.app.data.sync.BackupStatus.Paused,

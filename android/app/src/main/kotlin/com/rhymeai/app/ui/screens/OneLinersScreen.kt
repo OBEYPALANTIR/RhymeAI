@@ -188,8 +188,6 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val lines = viewModel.oneLiners
     val filtered = remember(lines, query) { OneLinersStore.filter(lines, query) }
     val titles = remember(viewModel.projects) { viewModel.projects.associate { it.id to it.title.ifEmpty { "Untitled Song" } } }
-    // A song memo keeps recording when the writer leaves the editor; its pill and Stop show here too.
-    val memoSongTitle = viewModel.voiceMemoSongTitle
 
     fun showMessage(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
@@ -364,8 +362,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     contentPadding = PaddingValues(
                         top = DesignTokens.Rhythm.related,
                         bottom = navigationBarBottomPadding(extra = 0.dp) +
-                            DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2 +
-                            (if (memoSongTitle != null) DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related else 0.dp)
+                            DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2
                     ),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
                 ) {
@@ -400,7 +397,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
             }
 
-            // The recording pill and Record + Type hug the writer's hand side, like the editor cluster.
+            // Record and Type hug the writer's hand side, like the editor cluster.
             val hand = viewModel.dominantHand
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
@@ -409,15 +406,6 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 SnackbarHost(
                     snackbarHostState,
                     Modifier.align(Alignment.CenterHorizontally).padding(horizontal = DesignTokens.Spacing.lg)
-                )
-                com.rhymeai.app.ui.components.VoiceMemoRecordingBar(
-                    songTitle = memoSongTitle,
-                    hand = hand,
-                    elapsedMs = { viewModel.voiceMemoService.recordingElapsedMs },
-                    onStop = viewModel::stopVoiceMemo,
-                    modifier = Modifier
-                        .padding(horizontal = DesignTokens.Rhythm.standard)
-                        .padding(bottom = DesignTokens.Rhythm.related)
                 )
                 CaptureButtons(
                     hand = hand,

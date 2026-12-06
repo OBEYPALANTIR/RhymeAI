@@ -509,13 +509,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (projectId == null || projectId == currentProjectId) title else projects.firstOrNull { it.id == projectId }?.title
     )
 
-    /** The song a memo is recording into (for the start screen and One Liners); null when none records. */
-    val voiceMemoSongTitle: String?
-        get() = if (voiceMemoService.isRecording) memoSongTitle(voiceMemoService.recordingProjectId) else null
-
-    /** The recording song when the editor shows a different one (the pill names it); null otherwise. */
+    /** TalkBack explains which song owns the disabled mic. */
     val voiceMemoOtherSongTitle: String?
-        get() = VoiceMemoSession.otherSong(voiceMemoService.recordingProjectId, currentProjectId)?.let(::memoSongTitle)
+        get() = if (voiceMemoService.isRecording) {
+            VoiceMemoSession.otherSong(voiceMemoService.recordingProjectId, currentProjectId)?.let(::memoSongTitle)
+        } else null
+
+    var recordingEditorRequested by mutableStateOf(false)
+        private set
+    var recordingEditorRevision by mutableIntStateOf(0)
+        private set
+
+    fun requestRecordingEditor() {
+        recordingEditorRequested = true
+    }
+
+    fun openRecordingEditor(onReady: () -> Unit) {
+        recordingEditorRequested = false
+        VoiceMemoSession.openEditor(
+            recordingProjectId = voiceMemoService.recordingProjectId,
+            shownProjectId = currentProjectId,
+            needsReload = showStartMenu || openingSong || savingBeforeNavigation,
+            dismissOverlays = {
+                oneLinersOpenedFromDrawer = false
+                pendingOneLinerAction = null
+                showOneLiners = false
+                dismissSettings()
+                showProjectsDialog = false
+                showTemplatesDialog = false
+                showSongNotebook = false
+                showExportSheet = false
+                dismissInspector()
+                dismissRewrite()
+                clearPendingRewriteSelection()
+                cancelCloudAISharing()
+                persistenceError = null
+                deferredRestoreOffer = restoreOffer
+                recordingEditorRevision++
+            },
+            loadProject = ::loadProjectById,
+            onReady = onReady
+        )
+    }
 
     /** Asked once per launch, at the first memo, so the recording notification can show (Android 13+). */
     var recordingNotificationAsked = false
@@ -523,7 +558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var memoStopJob: Job? = null
 
     /**
-     * Stops the memo from outside the editor (start screen, One Liners, the notification) and
+     * Stops the memo from outside the editor (One Liner capture or the notification) and
      * saves the take to the song it was started in. A failure is reported in [persistenceError];
      * a take that could not be saved waits in that song's recordings for Retry.
      */
@@ -548,23 +583,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // The notification's Stop is this ViewModel's Stop; the foreground service follows the take.
         VoiceMemoRecordingService.stopHandler = ::stopVoiceMemo
         viewModelScope.launch {
-            var previous: String? = null
-            snapshotFlow { voiceMemoService.recordingProjectId }.collect { current ->
-                when (VoiceMemoSession.foregroundCommand(previous, current)) {
-                    // Android 14+ refuses a microphone service without the permission; a take
-                    // recording without it (test seeding) has no notification to show.
-                    VoiceMemoSession.ForegroundCommand.START -> if (
-                        androidx.core.content.ContextCompat.checkSelfPermission(getApplication<Application>(), android.Manifest.permission.RECORD_AUDIO) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        VoiceMemoRecordingService.show(
-                            getApplication<Application>(), memoSongTitle(current), voiceMemoService.recordingStartedAtMs
-                        )
-                    }
-                    VoiceMemoSession.ForegroundCommand.STOP -> VoiceMemoRecordingService.hide()
-                    VoiceMemoSession.ForegroundCommand.NONE -> Unit
+            VoiceMemoSession.notifications {
+                voiceMemoService.recordingProjectId?.let { id ->
+                    VoiceMemoSession.Notification(id, memoSongTitle(id), voiceMemoService.recordingStartedAtMs)
                 }
-                previous = current
+            }.collect { recording ->
+                if (recording == null) {
+                    VoiceMemoRecordingService.hide()
+                    deferredRestoreOffer = null
+                } else if (androidx.core.content.ContextCompat.checkSelfPermission(
+                        getApplication<Application>(), android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    VoiceMemoRecordingService.show(getApplication<Application>(), recording.title, recording.startedAtMs)
+                }
             }
         }
     }
@@ -1281,6 +1313,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Drive holds songs: show "Restore your songs?" (never restored automatically). */
     var restoreOffer by mutableStateOf<BackupProbe?>(null)
         private set
+    // Returning to a take postpones the visible offer without deciding whether to restore or back up.
+    private var deferredRestoreOffer by mutableStateOf<BackupProbe?>(null)
+    val visibleRestoreOffer: BackupProbe? get() = restoreOffer?.takeUnless { it === deferredRestoreOffer }
 
     /** Drive's song count while Back up now waits for the user to confirm backing up an empty library. */
     var emptyBackupConfirm by mutableStateOf<Int?>(null)
@@ -2668,7 +2703,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
     )
 
-    fun loadProject(requestedProject: SongProject, onReady: () -> Unit = {}) {
+    fun loadProject(requestedProject: SongProject, onReady: () -> Unit = {}) =
+        loadProjectById(requestedProject.id, onReady)
+
+    private fun loadProjectById(projectId: String, onReady: () -> Unit) {
         // The newest request owns the transition: an older one gives up its beat and must not leave the column faded.
         val request = ++openRequest
         openingSong = false
@@ -2680,7 +2718,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     showProjectsDialog = false
                     if (!settleBeforeOpen(request)) return@launch
-                    val project = repo.selectProject(requestedProject.id)
+                    val project = repo.selectProject(projectId)
                     // Overtaken while the song was read (Back, or another open): leave the editor alone.
                     if (request != openRequest) return@launch
                     dismissRewrite()

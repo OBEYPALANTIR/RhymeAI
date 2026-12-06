@@ -55,9 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rhymeai.app.R
-import com.rhymeai.app.data.model.DominantHand
 import com.rhymeai.app.ui.components.bottomSafeActionPadding
-import com.rhymeai.app.ui.components.chromeEdge
 import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.theme.DesignTokens
@@ -72,13 +70,7 @@ fun WelcomeScreen(
     onTemplates: () -> Unit,
     recentSongTitle: String? = null,
     onContinue: () -> Unit = {},
-    onOneLiners: (OneLinerAction) -> Unit = {},
-    /** Whether a song memo is recording; the last card then scrolls clear of [recordingBar]. */
-    recording: Boolean = false,
-    /** The pill sits on this hand's side, like the editor's floating chrome. */
-    hand: DominantHand = DominantHand.RIGHT,
-    /** The song memo's recording pill with Stop; it animates itself in and out. */
-    recordingBar: @Composable () -> Unit = {}
+    onOneLiners: (OneLinerAction) -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -101,9 +93,7 @@ fun WelcomeScreen(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = viewportHeight)
-                .padding(horizontal = DesignTokens.Rhythm.standard, vertical = DesignTokens.Rhythm.related)
-                // The recording pill floats at the bottom; the last card scrolls clear of it.
-                .padding(bottom = if (recording) DesignTokens.Touch.minTarget + DesignTokens.Rhythm.standard else 0.dp),
+                .padding(horizontal = DesignTokens.Rhythm.standard, vertical = DesignTokens.Rhythm.related),
             // Bias only the surplus space. A taller stack still starts at the top and scrolls.
             contentAlignment = BiasAlignment(0f, 2f * DesignTokens.Phi.complement - 1f)
         ) {
@@ -193,13 +183,6 @@ fun WelcomeScreen(
                     }
                 }
             }
-        }
-        Box(
-            Modifier
-                .align(chromeEdge(hand))
-                .padding(horizontal = DesignTokens.Spacing.xl)
-        ) {
-            recordingBar()
         }
     }
 }

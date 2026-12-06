@@ -15,7 +15,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.rememberSplineBasedDecay
@@ -107,7 +106,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,6 +148,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -184,6 +184,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.MainViewModel
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.ScriptedSuggestionStream
 import com.rhymeai.app.SaveStatus
 import com.rhymeai.app.data.model.ExportFormat
@@ -302,15 +303,15 @@ private fun rememberExportDocumentLauncher(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
-    var recordingsProjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showBottomSheet by remember { mutableStateOf(false) }
+    var recordingsProjectId by rememberSaveable(viewModel.recordingEditorRevision) { mutableStateOf<String?>(null) }
+    var showBottomSheet by remember(viewModel.recordingEditorRevision) { mutableStateOf(false) }
     var lyricsFocused by remember { mutableStateOf(false) }
     var lyricsTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var titleHeightPx by remember { mutableIntStateOf(0) }
     var metadataHeightPx by remember { mutableIntStateOf(0) }
-    var songActionsExpanded by remember { mutableStateOf(false) }
-    var sectionMenuExpanded by remember { mutableStateOf(false) }
-    var focusMode by rememberSaveable { mutableStateOf(false) }
+    var songActionsExpanded by remember(viewModel.recordingEditorRevision) { mutableStateOf(false) }
+    var sectionMenuExpanded by remember(viewModel.recordingEditorRevision) { mutableStateOf(false) }
+    var focusMode by rememberSaveable(viewModel.recordingEditorRevision) { mutableStateOf(false) }
     var highlightedInsertionId by remember { mutableStateOf<Long?>(null) }
 
     val colorScheme = MaterialTheme.colorScheme
@@ -377,7 +378,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     val assistantSheetOffset = remember(scope) { OffsetMotionState(scope) }
     val assistantSheetDecay = rememberSplineBasedDecay<Float>()
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
-    var pendingAssistantSheet by remember { mutableStateOf(false) }
+    var pendingAssistantSheet by remember(viewModel.recordingEditorRevision) { mutableStateOf(false) }
     var rewriteBarHeightPx by remember { mutableIntStateOf(0) }
 
     val insertion = viewModel.suggestionInsertion
@@ -694,29 +695,15 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     ) {
         // The rewrite chip bar takes the floating actions' place, so they leave the screen and
         // the accessibility tree until the selection is gone.
-        val fabRowVisible = !focusMode && !showBottomSheet && !pendingAssistantSheet && !modalOpen &&
-            !viewModel.hasActiveRewrite && !rewriteVisible
         val memoService = viewModel.voiceMemoService
-        // A take that is recording keeps its pill (and Stop) on screen and in the accessibility
-        // tree through any selection, the assistant, Focus or a modal; only UnBlock steps aside.
-        val floatingChromeVisible = fabRowVisible || memoService.isRecording
-        // With the chip bar or rewrite review up, the pill sits just above it.
-        val rewriteSurfaceUp = rewriteVisible || rewriteReviewVisible
+        val fabRowVisible = (!memoService.isRecording || LocalWindowInfo.current.isWindowFocused) &&
+            !viewModel.showStartMenu && !songActionsExpanded && !sectionMenuExpanded &&
+            !viewModel.showTemplatesDialog && viewModel.cloudAISharingRequest == null &&
+            viewModel.visibleRestoreOffer == null && viewModel.persistenceError == null &&
+            !focusMode && !showBottomSheet && !pendingAssistantSheet && !modalOpen &&
+            !viewModel.hasActiveRewrite && !rewriteVisible
+        val floatingChromeVisible = fabRowVisible
         val rewriteSurfaceHeight = with(density) { rewriteBarHeightPx.toDp() }
-        // Over the assistant sheet the pill sits above its pinned primary button (a 48dp
-        // button with 8dp above and below), so Suggest Next Line and Stop stay tappable.
-        val assistantSheetUp = showBottomSheet || pendingAssistantSheet
-        val pillBottomExtra by animateDpAsState(
-            targetValue = when {
-                memoService.isRecording && rewriteSurfaceUp ->
-                    DesignTokens.Spacing.lg + rewriteSurfaceHeight + DesignTokens.Spacing.md
-                memoService.isRecording && assistantSheetUp ->
-                    DesignTokens.Touch.minTarget + DesignTokens.Rhythm.tight * 2 + DesignTokens.Rhythm.related
-                else -> DesignTokens.Rhythm.section
-            },
-            animationSpec = if (animationsEnabled) DesignTokens.Motion.standardSpring(Dp.VisibilityThreshold) else snap(),
-            label = "recordingPillLift"
-        )
         LaunchedEffect(memoService) {
             val activity = context as? android.app.Activity
             if ((BuildConfig.DEBUG || BuildConfig.BENCHMARK) &&
@@ -954,7 +941,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             songActionsExpanded = false
                             sectionMenuExpanded = false
                         },
-                        enabled = !viewModel.hasActiveRewrite && !memoService.isRecording,
+                        enabled = !viewModel.hasActiveRewrite,
                         modifier = Modifier
                             .testTag("focusWritingToggle")
                             .semantics { stateDescription = if (focusMode) "On" else "Off" }
@@ -993,10 +980,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             val rewriteViewportInset = if (rewriteVisible || rewriteReviewVisible) {
                 baseViewportInset +
                     DesignTokens.Rhythm.standard +
-                    rewriteSurfaceHeight +
-                    DesignTokens.Spacing.md +
-                    // A recording pill stacked above the bar.
-                    (if (memoService.isRecording) DesignTokens.EditorChrome.fabSize + DesignTokens.Spacing.md else 0.dp)
+                    rewriteSurfaceHeight + DesignTokens.Spacing.md
             } else {
                 0.dp
             }
@@ -1394,7 +1378,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             }
         }
 
-        run {
+        val recordingOtherSong = viewModel.voiceMemoOtherSongTitle
+        key(recordingOtherSong != null) {
             val chromeFade = tween<Float>(
                 durationMillis = if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0,
                 easing = DesignTokens.Motion.standardEasing
@@ -1406,19 +1391,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 modifier = Modifier
                     .align(chromeEdge(viewModel.dominantHand))
                     .then(if (floatingChromeVisible) Modifier else Modifier.clearAndSetSemantics { })
-                    // Drawn above the in-window assistant sheet, so a recording can be stopped from there.
-                    .zIndex(1f)
             ) {
                 val chromeLeft = viewModel.dominantHand == DominantHand.LEFT
-                // UnBlock shows with the row, and only steps aside for a recording pill that stays;
-                // while the whole row fades out it keeps what it showed, so nothing pops in.
-                val unBlockShownNow = fabRowVisible || !memoService.isRecording
-                var unBlockShownLatch by remember { mutableStateOf(unBlockShownNow) }
-                SideEffect { if (floatingChromeVisible) unBlockShownLatch = unBlockShownNow }
-                val showUnBlock = if (floatingChromeVisible) unBlockShownNow else unBlockShownLatch
                 KeyboardSafeActionArea(
                     modifier = Modifier.chromeEdgePadding(viewModel.dominantHand, DesignTokens.Rhythm.standard),
-                    extra = pillBottomExtra,
+                    extra = DesignTokens.Rhythm.section,
                     horizontalAlignment = chromeSide(viewModel.dominantHand)
                 ) {
                 val barCount = DesignTokens.EditorChrome.recordingBarCount
@@ -1427,14 +1404,15 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 var amplitudeCursor by remember(barCount) { mutableIntStateOf(0) }
                 var waveformRevision by remember(barCount) { mutableIntStateOf(0) }
 
-                LaunchedEffect(memoService.isRecording) {
-                    if (!memoService.isRecording) {
+                val isRecordingHere = VoiceMemoSession.isRecordingHere(memoService.isRecording, recordingOtherSong)
+                LaunchedEffect(isRecordingHere) {
+                    if (!isRecordingHere) {
                         amplitudeBars.fill(0f)
                         amplitudeCursor = 0
                         waveformRevision++
                         return@LaunchedEffect
                     }
-                    while (memoService.isRecording) {
+                    while (isRecordingHere) {
                         delay(100)
                         val raw = memoService.currentAmplitude()
                         val previousIndex = (amplitudeCursor - 1 + barCount) % barCount
@@ -1447,41 +1425,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
 
                 // Recording drives the fade; the widths follow it on one transition of their own.
                 val micTransition = updateTransition(
-                    targetState = memoService.isRecording,
+                    targetState = isRecordingHere,
                     label = "micRecording"
                 )
 
-                // Recording into another song: the pill grows to fit that song's title, up to the
-                // width beside the collapsed UnBlock; otherwise it keeps its resting recording width.
-                val recordingOtherSong = viewModel.voiceMemoOtherSongTitle
-                val recordingTitleStyle = LocalTextStyle.current.copy(
-                    fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
-                    fontWeight = FontWeight.Medium
-                )
-                val recordingTextMeasurer = rememberTextMeasurer()
-                val micRecordingWidth = if (recordingOtherSong == null) {
-                    DesignTokens.EditorChrome.micRecordingWidth
-                } else {
-                    val (titleWidth, elapsedWidth) = remember(recordingTextMeasurer, recordingTitleStyle, recordingOtherSong, density) {
-                        with(density) {
-                            recordingTextMeasurer.measure(
-                                text = AnnotatedString(recordingOtherSong),
-                                style = recordingTitleStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            ).size.width.toDp() to recordingTextMeasurer.measure(
-                                text = AnnotatedString("00:00"),
-                                style = recordingTitleStyle.merge(TabularDigits),
-                                maxLines = 1,
-                                softWrap = false
-                            ).size.width.toDp()
-                        }
-                    }
-                    recordingPillWidth(
-                        contentWidth = recordingPillContentWidth(titleWidth, elapsedWidth),
-                        maxAvailableWidth = recordingPillMaxWidth(configuration.screenWidthDp.dp)
-                    )
-                }
                 val unBlockTextStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.Medium)
                 val unBlockTextMeasurer = rememberTextMeasurer()
                 val measuredUnBlockWordmarkWidth = remember(unBlockTextMeasurer, unBlockTextStyle, density) {
@@ -1521,7 +1468,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 // With animations off there is no fade to wait for and everything snaps.
                 val wordmarkFaded by remember { derivedStateOf { unBlockWordmarkAlpha.value == 0f } }
                 val widthTransition = updateTransition(
-                    targetState = memoService.isRecording && (!animationsEnabled || wordmarkFaded),
+                    targetState = isRecordingHere && (!animationsEnabled || wordmarkFaded),
                     label = "micWidths"
                 )
 
@@ -1531,7 +1478,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val pillWidth = widthTransition.animateDp(
                     label = "pillWidth",
                     transitionSpec = { if (animationsEnabled) DesignTokens.Motion.expressiveSpring(Dp.VisibilityThreshold) else snap() }
-                ) { recording -> if (recording) micRecordingWidth else DesignTokens.EditorChrome.fabSize }
+                ) { recording -> if (recording) DesignTokens.EditorChrome.micRecordingWidth else DesignTokens.EditorChrome.fabSize }
 
                 val unBlockWidth = widthTransition.animateDp(
                     label = "unBlockWidth",
@@ -1613,14 +1560,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val micButton: @Composable () -> Unit = {
                     val micPillInteractionSource = remember { MutableInteractionSource() }
                     val micPressScale = rememberPressScale(micPillInteractionSource)
-                    val micContentDescription = when {
-                        !memoService.isRecording -> stringResource(R.string.voice_memo_open_sheet)
-                        recordingOtherSong != null -> stringResource(
-                            R.string.voice_memo_stop_recording_in,
-                            recordingOtherSong
-                        )
-                        else -> stringResource(R.string.voice_memo_stop_recording)
-                    }
+                    val micContentDescription = stringResource(when {
+                        recordingOtherSong != null -> R.string.voice_memo_record
+                        isRecordingHere -> R.string.voice_memo_stop_recording
+                        else -> R.string.voice_memo_open_sheet
+                    })
+                    val busyDescription = recordingOtherSong?.let { stringResource(R.string.voice_memo_recording_in, it) }
                     Box(
                         modifier = Modifier
                             .testTag("micButton")
@@ -1642,12 +1587,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             )
                             .clip(RoundedCornerShape(DesignTokens.Radius.pill))
                             .clickable(
-                                enabled = floatingChromeVisible,
+                                enabled = floatingChromeVisible && recordingOtherSong == null,
                                 interactionSource = micPillInteractionSource,
                                 indication = ripple()
                             ) {
-                                if (micBusy) return@clickable
-                                if (memoService.isRecording) {
+                                if (micBusy || viewModel.voiceMemoOtherSongTitle != null) return@clickable
+                                if (isRecordingHere) {
                                     micBusy = true
                                     scope.launch {
                                         val failure = try {
@@ -1668,6 +1613,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             }
                             .semantics {
                                 contentDescription = micContentDescription
+                                if (busyDescription != null) stateDescription = busyDescription
                             }
                     ) {
                         // Spectralizer content fades in from the same spring progress.
@@ -1687,27 +1633,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     alpha = ((recProgress.value - DesignTokens.EditorChrome.recordingBarsFadeStart) /
                                         DesignTokens.EditorChrome.recordingBarsFadeDistance).coerceIn(0f, 1f)
                                 }
-                                // The pill's description names the action and the song; the visible
-                                // song title and the ticking time would only repeat or interrupt it.
+                                // Keep ticking elapsed time out of the action's spoken label.
                                 .clearAndSetSemantics { }
                         ) {
                             // Glyph, elapsed time, then meter outward from the glyph; the newest bar
                             // stays beside the glyph, so the left hand mirrors the meter.
                             val meter: @Composable RowScope.() -> Unit = {
-                            // Recording into another song (the writer switched songs): the pill names
-                            // that song in the meter's place; Stop still saves the take there.
-                            if (recordingOtherSong != null) {
-                                Text(
-                                    text = recordingOtherSong,
-                                    fontSize = DesignTokens.EditorChrome.recordingElapsedFontSize,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = chromeTextAlign(viewModel.dominantHand),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else
                             Canvas(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1753,7 +1684,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
+                                tint = if (recordingOtherSong == null) colorScheme.onSurfaceVariant
+                                    else colorScheme.onSurface.copy(alpha = 0.38f),
                                 modifier = Modifier
                                     .size(DesignTokens.EditorChrome.recordingIconSize)
                                     .testTag("micGlyph")
@@ -1776,16 +1708,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Absolute.spacedBy(DesignTokens.Spacing.sm)
                 ) {
-                    val unBlockSlot: @Composable RowScope.() -> Unit = {
-                        AnimatedVisibility(
-                            visible = showUnBlock,
-                            enter = fadeIn(chromeFade),
-                            exit = fadeOut(chromeFade)
-                        ) {
-                            unBlockButton()
-                        }
-                    }
-                    if (chromeLeft) { micButton(); unBlockSlot() } else { unBlockSlot(); micButton() }
+                    if (chromeLeft) { micButton(); unBlockButton() } else { unBlockButton(); micButton() }
                 }
                 }
             }
@@ -1815,7 +1738,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 extra = DesignTokens.Spacing.lg
             ) {
                 Box(
-                    // The viewport and recording pill follow the bar's displayed height.
+                    // The viewport follows the bar's displayed height.
                     modifier = Modifier
                         .onSizeChanged { rewriteBarHeightPx = it.height }
                         .then(
@@ -1962,8 +1885,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             com.rhymeai.app.ui.components.SongNotebookSheet(viewModel) { viewModel.showSongNotebook = false }
         }
 
-        // Both hosts clear the floating row or recording pill while it shows, so a message never covers Stop.
-        val floatingChromeSnackbarExtra = DesignTokens.EditorChrome.fabSize + pillBottomExtra
+        val floatingChromeSnackbarExtra = DesignTokens.EditorChrome.fabSize + DesignTokens.Rhythm.section
         SnackbarHost(
             hostState = insertionSnackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter)

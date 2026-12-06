@@ -1,7 +1,13 @@
 package com.rhymeai.app.service
 
 import com.rhymeai.app.data.recording.RecordingFiles
-import com.rhymeai.app.service.VoiceMemoSession.ForegroundCommand
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -26,7 +32,7 @@ class VoiceMemoSessionTest {
     }
 
     @Test
-    fun thePillNamesTheRecordingSongOnlyWhenTheEditorShowsAnother() {
+    fun theMicKnowsWhichOtherSongOwnsTheRecording() {
         assertNull(VoiceMemoSession.otherSong(recordingProjectId = "song-a", shownProjectId = "song-a"))
         assertEquals("song-a", VoiceMemoSession.otherSong(recordingProjectId = "song-a", shownProjectId = null))
         // A seeded or not-yet-attributed take keeps the plain meter.
@@ -41,15 +47,55 @@ class VoiceMemoSessionTest {
     }
 
     @Test
-    fun theNotificationComesUpWithATakeAndGoesWhenItEnds() {
-        assertEquals(ForegroundCommand.START, VoiceMemoSession.foregroundCommand(previous = null, current = "song-a"))
-        // Stop, cancel and teardown all clear the recording song.
-        assertEquals(ForegroundCommand.STOP, VoiceMemoSession.foregroundCommand(previous = "song-a", current = null))
-        // Launch, with nothing recording, starts nothing and stops nothing.
-        assertEquals(ForegroundCommand.NONE, VoiceMemoSession.foregroundCommand(previous = null, current = null))
-        // Switching songs while recording leaves the take (and its notification) alone.
-        assertEquals(ForegroundCommand.NONE, VoiceMemoSession.foregroundCommand(previous = "song-a", current = "song-a"))
-        // A new take straight after the last one (a missed emission in between) puts it up again.
-        assertEquals(ForegroundCommand.START, VoiceMemoSession.foregroundCommand(previous = "song-a", current = "song-b"))
+    fun onlyTheRecordingSongExpandsTheMic() {
+        assertEquals(true, VoiceMemoSession.isRecordingHere(true, null))
+        assertEquals(false, VoiceMemoSession.isRecordingHere(true, "Midnight Drive"))
+        assertEquals(false, VoiceMemoSession.isRecordingHere(false, null))
+    }
+
+    @Test
+    fun notificationTapDismissesOverlaysAndOpensTheRecordingSong() {
+        fun route(recordingId: String?, editorId: String?, welcome: Boolean): List<String> {
+            val events = mutableListOf<String>()
+            VoiceMemoSession.openEditor(recordingId, editorId, welcome,
+                dismissOverlays = { events += "dismiss" },
+                loadProject = { id, ready -> events += "load $id"; ready() },
+                onReady = { events += "editor" })
+            return events
+        }
+        assertEquals(listOf("dismiss", "load a", "editor"), route("a", "b", false))
+        assertEquals(listOf("dismiss", "load a", "editor"), route("a", "a", true))
+        assertEquals(listOf("dismiss", "editor"), route("a", "a", false))
+        assertEquals(emptyList(), route(null, "b", false))
+    }
+
+    @Test
+    fun renamingATakeUpdatesItsNotificationOnceAndPreservesTheStartTime() = runBlocking {
+        val project = mutableStateOf<String?>(null)
+        val title = mutableStateOf("First")
+        val events = mutableListOf<VoiceMemoSession.Notification?>()
+        val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+            VoiceMemoSession.notifications {
+                project.value?.let { VoiceMemoSession.Notification(it, VoiceMemoSession.songTitle(title.value), 123L) }
+            }.toList(events)
+        }
+        try {
+            suspend fun publish() { Snapshot.sendApplyNotifications(); yield() }
+            project.value = "a"
+            publish()
+            title.value = "Renamed"
+            publish()
+            title.value = " Renamed "
+            publish()
+            project.value = null
+            publish()
+            assertEquals(listOf(
+                VoiceMemoSession.Notification("a", "First", 123L),
+                VoiceMemoSession.Notification("a", "Renamed", 123L),
+                null
+            ), events)
+        } finally {
+            observer.cancel()
+        }
     }
 }
