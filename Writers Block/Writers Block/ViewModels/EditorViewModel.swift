@@ -663,6 +663,7 @@ final class EditorViewModel: ObservableObject {
     @Published var showProjectsSheet: Bool = false
     @Published var showTemplatesSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
+    @Published var showOneLinersSheet: Bool = false
     @Published var showAssistantSheet: Bool = false
 
     // MARK: - Project Management
@@ -2608,29 +2609,33 @@ final class EditorViewModel: ObservableObject {
     }
 
     /// The Live Activity was tapped: the song the take records into opens in the editor,
-    /// closing any editor overlays that would hide the recording pill.
+    /// closing any editor overlays and lyric selection that would hide the recording pill.
     @discardableResult
     func openRecordingSong() -> Bool {
         guard let projectId = voiceMemoService.recordingProjectId else { return false }
-        let targetProject: SongProject?
         if showWelcome || currentProjectId != projectId {
             guard let project = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first else {
                 return false
             }
-            targetProject = project
-        } else {
-            targetProject = nil
+            loadProject(project)
+            // Respect loadProject's snapshot/draft guard: only dismiss overlays if the song opened.
+            guard !showWelcome && currentProjectId == projectId else { return false }
         }
+        showOneLinersSheet = false
+        showProjectsSheet = false
+        showTemplatesSheet = false
+        showSettingsSheet = false
         showAssistantSheet = false
         showExportSheet = false
         showNotebook = false
         dismissInspector()
         dismissRewrite()
+        clearInsertionFeedback()
+        cancelCloudAISharing()
         if selectedRange.length > 0 {
             selectedRange = NSRange(location: selectedRange.location + selectedRange.length, length: 0)
         }
         recordingSongOpenCount += 1
-        if let targetProject { loadProject(targetProject) }
         return true
     }
 

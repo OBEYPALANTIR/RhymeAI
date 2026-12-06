@@ -9,8 +9,6 @@ struct ContentView: View {
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appAppearanceStyle) private var appearance
-    /// One Liners sheet presented at the root for every entry point (drawer, toolbar, welcome, shortcut, widget, control, or link).
-    @State private var oneLinersCoverPresented = false
 
     /// What the root does with a request for the One Liners screen.
     enum OneLinersCoverStep: Equatable {
@@ -63,7 +61,7 @@ struct ContentView: View {
         .onChange(of: VoiceMemoRouter.shared.pending, initial: true) { _, _ in openRecordingSongIfRequested() }
         .onChange(of: viewModel.firstRunRestoreOffer == nil) { _, _ in presentOneLinersIfRequested() }
         // The screen takes the request once it is up, so a request that could not be shown stays pending.
-        .sheet(isPresented: $oneLinersCoverPresented) {
+        .sheet(isPresented: $viewModel.showOneLinersSheet) {
             OneLinersView(takesRequests: true)
                 .voiceMemoRecordingBar()
                 // Clears the drag indicator for the memo bar and the page alike.
@@ -113,22 +111,18 @@ extension ContentView {
     /// the song the take records into opens.
     private func openRecordingSongIfRequested() {
         guard VoiceMemoRouter.shared.take(.openRecording) else { return }
-        guard viewModel.openRecordingSong() else { return }
-        oneLinersCoverPresented = false
-        viewModel.showProjectsSheet = false
-        viewModel.showTemplatesSheet = false
-        viewModel.showSettingsSheet = false
+        _ = viewModel.openRecordingSong()
     }
 
     private func presentOneLinersIfRequested() {
         let step = Self.oneLinersCoverStep(
-            handler: OneLinerRouter.shared.handler(screenPresented: oneLinersCoverPresented),
+            handler: OneLinerRouter.shared.handler(screenPresented: viewModel.showOneLinersSheet),
             restoreOfferShown: viewModel.firstRunRestoreOffer != nil,
             sheetShown: viewModel.showProjectsSheet || viewModel.showTemplatesSheet || viewModel.showSettingsSheet
         )
         switch step {
         case .present:
-            oneLinersCoverPresented = true
+            viewModel.showOneLinersSheet = true
         case .closeSheetsFirst:
             viewModel.showProjectsSheet = false
             viewModel.showTemplatesSheet = false
