@@ -21,7 +21,7 @@ import java.lang.ref.WeakReference
 /**
  * Keeps the process and the microphone alive while a song memo records with the app in the
  * background, and shows the ongoing "Recording voice memo · <song>" notification with the
- * elapsed time, a Stop action and a tap that opens the app.
+ * elapsed time, a Stop action and a tap that opens the recording song.
  *
  * [VoiceMemoService] still owns the MediaRecorder; this service records nothing. Its owner
  * (the ViewModel) calls [show] when a take starts, from the foreground, which is what Android 11+
@@ -93,11 +93,9 @@ class VoiceMemoRecordingService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             ).apply { setShowBadge(false) }
         )
-        // The launcher's intent brings the running task forward instead of starting another.
         val open = Intent(this, MainActivity::class.java)
-            .setAction(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .setAction(ACTION_OPEN_EDITOR)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val stop = Intent(this, VoiceMemoRecordingService::class.java).setAction(ACTION_STOP)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -126,6 +124,7 @@ class VoiceMemoRecordingService : Service() {
         private const val TAG = "VoiceMemoRecording"
         private const val CHANNEL_ID = "voice_memo_recording"
         private const val NOTIFICATION_ID = 4107
+        const val ACTION_OPEN_EDITOR = "com.rhymeai.app.action.OPEN_RECORDING_EDITOR"
         private const val ACTION_SHOW = "com.rhymeai.app.action.SHOW_VOICE_MEMO"
         private const val ACTION_STOP = "com.rhymeai.app.action.STOP_VOICE_MEMO"
         private const val EXTRA_TITLE = "songTitle"
