@@ -38,8 +38,12 @@ struct VoiceMemoRecordingActivity: Widget {
                         .foregroundStyle(palette.secondaryInk)
                 case .paused:
                     Text("Paused").font(.caption2.weight(.semibold))
+                case .stopped:
+                    Text("Stopped").font(.caption2.weight(.semibold))
                 case .saved:
                     Text("Saved").font(.caption2.weight(.semibold))
+                case .failed:
+                    Text("Failed").font(.caption2.weight(.semibold))
                 }
             } minimal: {
                 VoiceMemoActivityGlyph(phase: context.state.phase, palette: palette)
@@ -66,7 +70,7 @@ private struct VoiceMemoActivityBanner: View {
                     .font(.system(size: 13))
                     .foregroundStyle(palette.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if state.phase != .saved {
+                if state.phase == .recording || state.phase == .paused {
                     HStack(spacing: 8) {
                         Circle()
                             .fill(palette.recording)
@@ -91,11 +95,21 @@ private struct VoiceMemoActivityBody: View {
     let palette: AppAppearancePalette
 
     var body: some View {
-        if state.phase == .saved {
+        switch state.phase {
+        case .stopped:
+            Label("Recording stopped", systemImage: "stop.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(2)
+        case .saved:
             Label("Saved to \(state.songTitle)", systemImage: "checkmark")
                 .font(.system(size: 15, weight: .semibold))
                 .lineLimit(2)
-        } else {
+        case .failed:
+            Label("Couldn't save recording", systemImage: "exclamationmark.triangle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.error)
+                .lineLimit(2)
+        case .recording, .paused:
             HStack(spacing: 13) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.phase == .paused ? "Recording paused" : "Recording")
@@ -138,10 +152,18 @@ private struct VoiceMemoActivityGlyph: View {
             Image(systemName: "pause.circle.fill")
                 .foregroundStyle(palette.recording)
                 .accessibilityLabel("Recording paused")
+        case .stopped:
+            Image(systemName: "stop.circle")
+                .foregroundStyle(palette.secondaryInk)
+                .accessibilityLabel("Recording stopped")
         case .saved:
             Image(systemName: "checkmark")
                 .foregroundStyle(palette.primaryInk)
                 .accessibilityLabel("Saved")
+        case .failed:
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(palette.error)
+                .accessibilityLabel("Couldn't save recording")
         }
     }
 }

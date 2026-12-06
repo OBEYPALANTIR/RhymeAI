@@ -651,7 +651,7 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Voice Memos
 
-    let voiceMemoService = VoiceMemoService()
+    let voiceMemoService: VoiceMemoService
     private let voiceMemoActivity = VoiceMemoLiveActivity()
     /// Counts opens of the recording song from its Live Activity, so the editor can
     /// close what covers it (the songs drawer).
@@ -961,8 +961,9 @@ final class EditorViewModel: ObservableObject {
         if changed { scheduleAutomaticBackup() }
     }
 
-    init(aiService: AIService = AIService(), keychainStore: KeychainStore? = nil, backupService: CloudBackupServicing? = nil, recordingLibrary: RecordingLibrary? = nil, companionStore: WritingCompanionStore? = nil, synonymService: (any SynonymProviding)? = nil, defaults: UserDefaults = .standard, draftRecoveryURL: URL? = nil, libraryIsCloudBacked: ((ModelContainer) -> Bool)? = nil, saveModelContext: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+    init(aiService: AIService = AIService(), voiceMemoService: VoiceMemoService = VoiceMemoService(), keychainStore: KeychainStore? = nil, backupService: CloudBackupServicing? = nil, recordingLibrary: RecordingLibrary? = nil, companionStore: WritingCompanionStore? = nil, synonymService: (any SynonymProviding)? = nil, defaults: UserDefaults = .standard, draftRecoveryURL: URL? = nil, libraryIsCloudBacked: ((ModelContainer) -> Bool)? = nil, saveModelContext: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.aiService = aiService
+        self.voiceMemoService = voiceMemoService
         self.synonymService = synonymService ?? aiService
         self.defaults = defaults
         self.persistModelContext = saveModelContext
@@ -1095,6 +1096,9 @@ final class EditorViewModel: ObservableObject {
             self?.scheduleAutomaticBackup()
         }
         voiceMemoService.onTakeChanged = { [weak self] in self?.syncVoiceMemoActivity() }
+        voiceMemoService.onTakeFinished = { [weak self] projectId, saved in
+            self?.voiceMemoActivity.finishPublication(projectId: projectId, saved: saved)
+        }
         // The Live Activity's Stop saves the take to its song, even from the Lock Screen.
         VoiceMemoRouter.shared.stopHandler = { [weak self] in
             guard let service = self?.voiceMemoService, service.isRecording else { return false }
@@ -2622,6 +2626,9 @@ final class EditorViewModel: ObservableObject {
         showNotebook = false
         dismissInspector()
         dismissRewrite()
+        if selectedRange.length > 0 {
+            selectedRange = NSRange(location: selectedRange.location + selectedRange.length, length: 0)
+        }
         recordingSongOpenCount += 1
         if let targetProject { loadProject(targetProject) }
         return true

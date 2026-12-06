@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Writers_Block
@@ -61,9 +62,121 @@ struct VoiceMemoLiveActivityTests {
         // The same running take gives the same state, so a re-sync sends nothing.
         #expect(resumed == VoiceMemoLiveActivity.contentState(for: take, songTitle: "Gospel", now: start + 200))
 
-        let saved = VoiceMemoLiveActivity.contentState(for: take, songTitle: "Gospel", now: start + 165, ended: true)
+        let stopped = VoiceMemoLiveActivity.contentState(for: take, songTitle: "Gospel", now: start + 165, endedPhase: .stopped)
+        #expect(stopped.phase == .stopped)
+        #expect(stopped.pausedClockText == "1:45")
+
+        let saved = VoiceMemoLiveActivity.contentState(for: take, songTitle: "Gospel", now: start + 165, endedPhase: .saved)
         #expect(saved.phase == .saved)
         #expect(saved.pausedClockText == "1:45")
+
+        let failed = VoiceMemoLiveActivity.contentState(for: take, songTitle: "Gospel", now: start + 165, endedPhase: .failed)
+        #expect(failed.phase == .failed)
+        #expect(failed.pausedClockText == "1:45")
     }
     #endif
+
+    @Test func openingTheRecordingSongClearsSelectionAndEditorOverlays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("memo-open-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transitions = VoiceMemoAudioSessionTransitions(activateRecording: {}, activatePlayback: {}, deactivate: {})
+        let service = VoiceMemoService(
+            sessionTransitions: transitions,
+            stagingRoot: root,
+            requestRecordingPermission: { true },
+            makeRecorder: { url, delegate in
+                let settings: [String: Any] = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44_100,
+                    AVNumberOfChannelsKey: 1
+                ]
+                guard let recorder = try? SilentMemoRecorder(url: url, settings: settings) else { return nil }
+                recorder.delegate = delegate
+                return recorder
+            }
+        )
+        let vm = EditorViewModel(voiceMemoService: service)
+        let song = SongProject(id: "song-a", title: "Midnight Rain", lyrics: "City lights on glass")
+        vm.currentProjectId = song.id
+        vm.title = song.title
+        vm.lyrics = song.lyrics
+        vm.showWelcome = false
+        vm.selectedRange = NSRange(location: 0, length: 4)
+        vm.showAssistantSheet = true
+        vm.showExportSheet = true
+        vm.showNotebook = true
+
+        // Nothing recording yet: openRecordingSong is inert and leaves editor state untouched.
+        #expect(!vm.openRecordingSong())
+        #expect(vm.selectedRange.length == 4)
+        #expect(vm.showAssistantSheet)
+
+        await service.startRecording(projectId: song.id)
+        defer { service.stopRecording() }
+        #expect(service.isRecording)
+
+        let beforeCount = vm.recordingSongOpenCount
+        #expect(vm.openRecordingSong())
+        #expect(vm.recordingSongOpenCount == beforeCount + 1)
+        #expect(vm.selectedRange == NSRange(location: 4, length: 0))
+        #expect(!vm.showAssistantSheet)
+        #expect(!vm.showExportSheet)
+        #expect(!vm.showNotebook)
+    }
+
+    @Test func onTakeFinishedReportsFailureWhenRecorderFailsToFinish() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("memo-fail-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transitions = VoiceMemoAudioSessionTransitions(activateRecording: {}, activatePlayback: {}, deactivate: {})
+        let service = VoiceMemoService(
+            sessionTransitions: transitions,
+            stagingRoot: root,
+            requestRecordingPermission: { true },
+            makeRecorder: { url, delegate in
+                let settings: [String: Any] = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44_100,
+                    AVNumberOfChannelsKey: 1
+                ]
+                guard let recorder = try? SilentMemoRecorder(url: url, settings: settings) else { return nil }
+                recorder.finishSucceeds = false
+                recorder.delegate = delegate
+                return recorder
+            }
+        )
+        var outcomes: [(String, Bool)] = []
+        service.onTakeFinished = { projectId, saved in outcomes.append((projectId, saved)) }
+
+        await service.startRecording(projectId: "song-a")
+        #expect(service.isRecording)
+        service.stopRecording()
+
+        var tries = 0
+        while outcomes.isEmpty && tries < 200 {
+            tries += 1
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(outcomes.count == 1)
+        #expect(outcomes.first?.0 == "song-a")
+        #expect(outcomes.first?.1 == false)
+    }
+}
+
+private final class SilentMemoRecorder: AVAudioRecorder, @unchecked Sendable {
+    var finishSucceeds = true
+    /// `makeRecorder` returns a recorder already recording into its staging URL.
+    private var active = true
+
+    override var isRecording: Bool { active }
+    override func record() -> Bool {
+        active = true
+        return true
+    }
+    override func stop() {
+        let wasActive = active
+        active = false
+        if wasActive {
+            delegate?.audioRecorderDidFinishRecording?(self, successfully: finishSucceeds)
+        }
+    }
 }

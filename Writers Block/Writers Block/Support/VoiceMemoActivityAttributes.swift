@@ -21,8 +21,12 @@ nonisolated struct VoiceMemoActivityAttributes: ActivityAttributes {
             case recording
             /// A call, Siri or another app holds the microphone; the clock stands still.
             case paused
-            /// The take stopped and was kept in its song.
+            /// Recording stopped; waiting for the audio file to finish and publish.
+            case stopped
+            /// The take finished and was published to its song.
             case saved
+            /// Finishing or saving the take failed; its audio stays on the device.
+            case failed
         }
 
         var songTitle: String

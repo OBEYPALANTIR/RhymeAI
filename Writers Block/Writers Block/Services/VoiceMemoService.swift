@@ -212,6 +212,8 @@ final class VoiceMemoService {
     @ObservationIgnored var onFilesChanged: (() -> Void)?
     /// Runs when a take starts, pauses, resumes or ends (the Live Activity follows it).
     @ObservationIgnored var onTakeChanged: (() -> Void)?
+    /// Runs once a stopped take finishes publishing (true) or fails to finish/publish (false).
+    @ObservationIgnored var onTakeFinished: ((String, Bool) -> Void)?
     /// Records each memo change in the library before the file moves; without
     /// one (tests of the service alone) changes are file moves only.
     @ObservationIgnored weak var publisher: (any RecordingPublishing)?
@@ -1023,6 +1025,7 @@ final class VoiceMemoService {
             try RecordingFiles.writeFinishedMarker(finishedAt, in: folder)
         } catch {
             lastError = "Couldn't finish saving the recording. It is kept on this device; \(PlatformWording.tapLowercase) Retry to save it."
+            onTakeFinished?(projectId, false)
             refreshPendingTakes()
             return
         }
@@ -1102,15 +1105,18 @@ final class VoiceMemoService {
         } catch RecordingLibraryError.takeMissing {
             // Neither a row nor its audio: definitively nothing to save.
             markFailed(take)
+            onTakeFinished?(take.projectId, false)
             return
         } catch {
             // Before or after the move, the take keeps its marker and waits; a retry
             // resolves it by id.
             lastError = "Couldn't save the recording: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) It is kept on this device; \(PlatformWording.tapLowercase) Retry to save it."
+            onTakeFinished?(take.projectId, false)
             return
         }
         forget(take)
         publishedRevision &+= 1
+        onTakeFinished?(take.projectId, true)
         onFilesChanged?()
     }
 
@@ -1160,6 +1166,7 @@ final class VoiceMemoService {
             publishRecording(recorder.url, projectId: finished.projectId)
         } else {
             lastError = "The recording could not be finished. Its audio was kept on this device and was not added to the song."
+            onTakeFinished?(finished.projectId, false)
         }
         releaseFinishWaiters()
     }
