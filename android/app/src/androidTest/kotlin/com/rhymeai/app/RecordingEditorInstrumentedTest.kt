@@ -174,6 +174,7 @@ class RecordingEditorInstrumentedTest {
             Triple("Old words\n", "Old words", "New words"),
             Triple("Old words\r\n", "Old words", "New words"),
             Triple("\nOld words\n", "Old words", "New words"),
+            Triple("   \nOld words\n   ", "Old words", "New words"),
             Triple("\r\nOld verse\r\n\r\nOld chorus\r\n", "Old verse\r\n\r\nOld chorus", "New verse\r\n\r\nNew chorus")
         )
         scenario.onActivity {

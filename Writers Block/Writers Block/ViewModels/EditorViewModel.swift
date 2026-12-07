@@ -1446,11 +1446,41 @@ final class EditorViewModel: ObservableObject {
         guard range.length > 0 else { return }
         let ns = lyrics as NSString
         guard range.location >= 0, range.location + range.length <= ns.length else { return }
-        // Line breaks at the selection's edges stay in the lyrics: the rewrite has none there,
-        // so replacing them would join the passage to its neighbouring lines (Android parity).
+        // Line breaks (and whitespace-only boundary lines) at the selection's edges stay in the
+        // lyrics: the rewrite has none there, so replacing them would join neighbouring lines (Android parity).
         let isBreak = { (unit: unichar) in unit == 0x0A || unit == 0x0D }
-        while range.length > 0, isBreak(ns.character(at: range.location)) { range.location += 1; range.length -= 1 }
-        while range.length > 0, isBreak(ns.character(at: range.location + range.length - 1)) { range.length -= 1 }
+        let isHorizontalSpace = { (unit: unichar) in unit == 0x20 || unit == 0x09 }
+        while range.length > 0 {
+            if isBreak(ns.character(at: range.location)) {
+                range.location += 1
+                range.length -= 1
+                continue
+            }
+            var scan = range.location
+            let limit = range.location + range.length
+            while scan < limit, isHorizontalSpace(ns.character(at: scan)) { scan += 1 }
+            if scan < limit, isBreak(ns.character(at: scan)) {
+                let advance = (scan - range.location) + 1
+                range.location += advance
+                range.length -= advance
+            } else {
+                break
+            }
+        }
+        while range.length > 0 {
+            let last = range.location + range.length - 1
+            if isBreak(ns.character(at: last)) {
+                range.length -= 1
+                continue
+            }
+            var scan = range.location + range.length
+            while scan > range.location, isHorizontalSpace(ns.character(at: scan - 1)) { scan -= 1 }
+            if scan > range.location, isBreak(ns.character(at: scan - 1)) {
+                range.length = (scan - 1) - range.location
+            } else {
+                break
+            }
+        }
         let original = ns.substring(with: range)
         guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
