@@ -1053,8 +1053,10 @@ actor GGUFLlamaService: LocalGGUFRunner {
         emit(stopBuffer.flush())
 
         try Task.checkCancellation()
-        // A capped or cut-off response keeps the lines it already produced.
-        guard terminationReason == "eog" || !output.isEmpty else {
+        // Reject trailing invalid UTF-8 bytes on a normal end-of-generation stop;
+        // a capped or cut-off response keeps the valid text it already produced.
+        guard !(terminationReason == "eog" && !chunkBytes.isEmpty),
+              terminationReason == "eog" || !output.isEmpty else {
             throw AIServiceError.decodingError
         }
         return output

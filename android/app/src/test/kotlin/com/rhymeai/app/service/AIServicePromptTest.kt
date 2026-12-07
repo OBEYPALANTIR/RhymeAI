@@ -600,4 +600,14 @@ class AIServicePromptTest {
         assertEquals(listOf("The window glowed"), results.map { it.text })
         assertEquals(2, hookLine.rhymeTier)
     }
+
+    @Test
+    fun synonymWindowMatchesWholeWordInsteadOfEarlierSubstring() {
+        val service = AIService()
+        val line = "we start the long road " + "down the quiet lane ".repeat(11) + "and keep the art alive tonight"
+        assertTrue(line.length > 180)
+        val prompt = service.buildLocalSynonymsPrompt("art", line, 8)
+        assertContains(prompt, "and keep the art alive tonight")
+        assertFalse(prompt.contains("we start the long road"))
+    }
 }
