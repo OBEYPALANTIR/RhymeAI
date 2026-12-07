@@ -112,7 +112,8 @@ def generate_for_model(model_path: str, envelope_name: str, cases, samples: int,
             for k in range(samples):
                 payload = post_json("http://127.0.0.1:%d/completion" % port, {
                     "prompt": prompts.app_prompt(case["inner"], envelope),
-                    "n_predict": run_eval.N_PREDICT,
+                    "n_predict": run_eval.N_PREDICT[case["task"]],
+                    "min_p": 0.05,
                     "temperature": run_eval.TEMPERATURE,
                     "top_k": run_eval.TOP_K,
                     "top_p": run_eval.TOP_P,

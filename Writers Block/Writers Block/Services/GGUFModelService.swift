@@ -330,6 +330,20 @@ nonisolated protocol LocalGGUFRunner: AnyObject, Sendable {
         onChunk: @escaping @Sendable (String) -> Void
     ) async throws -> String
 
+    /// Generates at most `maxTokens` tokens (nil: `GGUFModelService.defaultMaxTokens`).
+    func generate(
+        prompt: String,
+        loading filePath: String,
+        maxTokens: Int?,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String
+
+    /// Tokens the rendered prompt takes in the model at `filePath`; nil when the runner cannot count.
+    func tokenCount(for prompt: String, loading filePath: String) async throws -> Int?
+
+    /// True when the resident model decodes greedily, so a retry repeats the same output.
+    var usesGreedySampling: Bool { get }
+
     /// Release native resources. Safe to call when not loaded.
     func unload() async
 
@@ -344,6 +358,19 @@ extension LocalGGUFRunner {
         await unload()
         try body()
     }
+
+    func generate(
+        prompt: String,
+        loading filePath: String,
+        maxTokens: Int?,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        try await generate(prompt: prompt, loading: filePath, onChunk: onChunk)
+    }
+
+    func tokenCount(for prompt: String, loading filePath: String) async throws -> Int? { nil }
+
+    var usesGreedySampling: Bool { false }
 }
 
 // MARK: - Factory
@@ -423,6 +450,8 @@ nonisolated enum GGUFModelService {
         let renderedPromptSHA256: String
         let promptTokenCount: Int
         let modelLoadSeconds: Double
+        /// Prompt tokens kept in the KV cache from the previous request.
+        let cachedPrefixTokenCount: Int
     }
 
     private final class TraceStore: @unchecked Sendable {
@@ -436,6 +465,7 @@ nonisolated enum GGUFModelService {
         private var renderedPromptSHA256 = ""
         private var promptTokenCount = 0
         private var modelLoadSeconds = 0.0
+        private var cachedPrefixTokenCount = 0
 
         func setTokenizer(architecture: String, envelope: String, chatTemplate: String) {
             lock.lock()
@@ -447,12 +477,13 @@ nonisolated enum GGUFModelService {
             lock.unlock()
         }
 
-        func begin(seed: UInt32, userPrompt: String, renderedPrompt: String, tokens: Int, modelLoadSeconds: Double) {
+        func begin(seed: UInt32, userPrompt: String, renderedPrompt: String, tokens: Int, cachedPrefixTokens: Int, modelLoadSeconds: Double) {
             lock.lock()
             self.seed = seed
             self.userPromptSHA256 = SHA256.hash(data: Data(userPrompt.utf8)).map { String(format: "%02x", $0) }.joined()
             self.renderedPromptSHA256 = SHA256.hash(data: Data(renderedPrompt.utf8)).map { String(format: "%02x", $0) }.joined()
             self.promptTokenCount = tokens
+            self.cachedPrefixTokenCount = cachedPrefixTokens
             self.modelLoadSeconds = modelLoadSeconds
             terminationReason = "running"
             lock.unlock()
@@ -480,7 +511,8 @@ nonisolated enum GGUFModelService {
                 userPromptSHA256: userPromptSHA256,
                 renderedPromptSHA256: renderedPromptSHA256,
                 promptTokenCount: promptTokenCount,
-                modelLoadSeconds: modelLoadSeconds
+                modelLoadSeconds: modelLoadSeconds,
+                cachedPrefixTokenCount: cachedPrefixTokenCount
             )
         }
     }
@@ -490,9 +522,13 @@ nonisolated enum GGUFModelService {
     static let contextLength: UInt32 = 2_048
     static let generationTimeoutSeconds: Double = 120
     static let maxResponseBytes = 4_096
+    /// Output cap when a request names none; a request's cap never exceeds the context left.
+    static let defaultMaxTokens = 512
+    /// Sampler shared with Android LocalModelService and the frozen eval gate.
     static let samplerTopK: Int32 = 40
     static let samplerTopP: Float = 0.95
-    static let samplerTemperature: Float = 0.8
+    static let samplerMinP: Float = 0.05
+    static let samplerTemperature: Float = 0.7
     // Bind the selected decoding policy to verified weights, including registered imports.
     static func usesV7Sampling(verifiedSHA256: String?) -> Bool {
 #if os(macOS)
@@ -504,7 +540,14 @@ nonisolated enum GGUFModelService {
 
     static let addSpecialTokens = true
     static let parseSpecialTokens = true
-    static let cachePolicy = "clear_kv_per_request_keep_model_resident"
+    static let cachePolicy = "reuse_kv_common_prefix_keep_model_resident"
+
+    /// Prompt tokens the KV cache can keep from the previous prompt: their common
+    /// prefix, less at least one token so the new request decodes logits.
+    static func reusablePrefixLength(previous: [Int32], current: [Int32]) -> Int {
+        let common = zip(previous, current).prefix { $0 == $1 }.count
+        return min(common, max(current.count - 1, 0))
+    }
 
     static var lastGenerationTrace: GenerationTrace? { traceStore.value() }
 
@@ -520,8 +563,8 @@ nonisolated enum GGUFModelService {
         )
     }
 
-    static func recordGenerationStarted(seed: UInt32, userPrompt: String, renderedPrompt: String, tokens: Int, modelLoadSeconds: Double) {
-        traceStore.begin(seed: seed, userPrompt: userPrompt, renderedPrompt: renderedPrompt, tokens: tokens, modelLoadSeconds: modelLoadSeconds)
+    static func recordGenerationStarted(seed: UInt32, userPrompt: String, renderedPrompt: String, tokens: Int, cachedPrefixTokens: Int, modelLoadSeconds: Double) {
+        traceStore.begin(seed: seed, userPrompt: userPrompt, renderedPrompt: renderedPrompt, tokens: tokens, cachedPrefixTokens: cachedPrefixTokens, modelLoadSeconds: modelLoadSeconds)
     }
 
     static func recordGenerationFinished(reason: String) {
@@ -578,6 +621,44 @@ nonisolated enum GGUFModelService {
     }
 }
 
+/// Holds back streamed text that could still become a turn marker spelled as plain
+/// text, so no part of a marker reaches the caller, and reports when one completes:
+/// generation stops there (`stopSequence`). Text that turns out not to be a marker is
+/// released as soon as it can no longer match.
+nonisolated struct LocalStopSequenceBuffer {
+    static let stopSequences = ["<turn|>", "<end_of_turn>", "<|turn>user", "<start_of_turn>user"]
+
+    private var held = ""
+    private(set) var stopped = false
+
+    /// Text safe to emit after appending `text`; empty once stopped.
+    mutating func append(_ text: String) -> String {
+        guard !stopped else { return "" }
+        held += text
+        if let match = Self.stopSequences.compactMap({ held.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            stopped = true
+            let emitted = String(held[..<match.lowerBound])
+            held = ""
+            return emitted
+        }
+        // Keep the longest tail that is still the start of a stop sequence.
+        var keep = held.endIndex
+        for start in held.indices where Self.stopSequences.contains(where: { $0.hasPrefix(held[start...]) }) {
+            keep = start
+            break
+        }
+        let emitted = String(held[..<keep])
+        held = String(held[keep...])
+        return emitted
+    }
+
+    /// The held tail, once generation ended without completing a stop sequence.
+    mutating func flush() -> String {
+        defer { held = "" }
+        return stopped ? "" : held
+    }
+}
+
 // MARK: - Live implementation (compiled only when llama.cpp is resolved)
 
 #if canImport(llama)
@@ -597,6 +678,8 @@ actor GGUFLlamaService: LocalGGUFRunner {
     private var context: OpaquePointer?
     private var loadedPath: String?
     private var promptFormat: GGUFPromptFormat?
+    /// The prompt whose tokens the KV cache holds from position 0; empty when unknown.
+    private var lastPromptTokens: [llama_token] = []
     private(set) var lastGenerationMetrics: LocalGenerationMetrics?
     private static let performanceLogger = Logger(subsystem: "com.rhymeai.app", category: "LocalGeneration")
     private var transactionIsActive = false
@@ -620,6 +703,9 @@ actor GGUFLlamaService: LocalGGUFRunner {
         residentStore.get()?.matchesCurrentFile(selection: GGUFModelSelection.snapshot()) == true
     }
     nonisolated var residentIdentity: GGUFResidentIdentity? { residentStore.get() }
+    nonisolated var usesGreedySampling: Bool {
+        GGUFModelService.usesV7Sampling(verifiedSHA256: residentStore.get()?.verifiedSHA256)
+    }
 
 
     func loadModel(filePath: String) async throws {
@@ -719,6 +805,9 @@ actor GGUFLlamaService: LocalGGUFRunner {
         let threads = Int32(max(1, ProcessInfo.processInfo.processorCount / 2))
         ctxParams.n_threads = threads
         ctxParams.n_threads_batch = threads
+        // A sliding-window cache drops old positions, which would make a reused prompt
+        // prefix incomplete; the full-size one keeps every position within n_ctx.
+        ctxParams.swa_full = true
 
         guard let ctx = llama_init_from_model(loadedModel, ctxParams) else {
             llama_model_free(loadedModel)
@@ -755,14 +844,64 @@ actor GGUFLlamaService: LocalGGUFRunner {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             if let loadedPath { try await loadModelTracked(filePath: loadedPath, cancelled: cancelled) }
-            return try await generateText(prompt: prompt, onChunk: nil, cancelled: cancelled, modelLoadSeconds: 0)
+            return try await generateText(prompt: prompt, maxTokens: nil, onChunk: nil, cancelled: cancelled, modelLoadSeconds: 0)
         } onCancel: {
             cancelled.set(true)
         }
     }
 
+    func tokenCount(for prompt: String, loading filePath: String) async throws -> Int? {
+        await acquireTransaction()
+        defer { releaseTransaction() }
+        let cancelled = LockedBool()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await loadModelTracked(filePath: filePath, cancelled: cancelled)
+            guard let model, let promptFormat else { return nil }
+            return try tokenize(GGUFModelService.gemmaPrompt(prompt, format: promptFormat), vocab: llama_model_get_vocab(model)).count
+        } onCancel: {
+            cancelled.set(true)
+        }
+    }
+
+    private func tokenize(_ text: String, vocab: OpaquePointer?) throws -> [llama_token] {
+        let utf8Length = Int32(text.utf8.count)
+        var tokens = [llama_token](repeating: 0, count: Int(utf8Length) + 64)
+        // parse_special: the Gemma turn markers must map to their special tokens.
+        let nTokens = text.withCString { cStr in
+            llama_tokenize(vocab, cStr, utf8Length, &tokens, Int32(tokens.count), GGUFModelService.addSpecialTokens, GGUFModelService.parseSpecialTokens)
+        }
+        guard nTokens > 0 else {
+            throw AIServiceError.localModelUnavailable(reason: "Tokenization produced no tokens.")
+        }
+        tokens.removeSubrange(Int(nTokens)...)
+        return tokens
+    }
+
+    /// Keeps the cached prefix `tokens` shares with the previous prompt and drops the
+    /// rest of the KV cache (that prompt's tail and its generated tokens). Returns how
+    /// many tokens were kept; 0 after a full clear.
+    private func prepareMemory(for tokens: [llama_token], ctx: OpaquePointer, model: OpaquePointer) -> Int {
+        let memory = llama_get_memory(ctx)
+        var keep = GGUFModelService.reusablePrefixLength(previous: lastPromptTokens, current: tokens)
+        if keep > 0 {
+            let removed = llama_memory_seq_rm(memory, 0, Int32(keep), -1)
+            // Every kept position must still be cached; llama_batch_get_one continues at pos_max + 1.
+            let window = max(1, llama_model_n_swa(model))
+            if !removed
+                || llama_memory_seq_pos_max(memory, 0) != Int32(keep - 1)
+                || llama_memory_seq_pos_min(memory, 0) > max(0, Int32(keep) - window) {
+                keep = 0
+            }
+        }
+        if keep == 0 { llama_memory_clear(memory, true) }
+        lastPromptTokens = []
+        return keep
+    }
+
     private func generateText(
         prompt: String,
+        maxTokens: Int?,
         onChunk: (@Sendable (String) -> Void)?,
         cancelled: LockedBool,
         modelLoadSeconds: Double
@@ -779,30 +918,26 @@ actor GGUFLlamaService: LocalGGUFRunner {
         defer { llama_set_abort_callback(ctx, nil, nil) }
         let vocab = llama_model_get_vocab(model)
 
-        // Each request is a fresh single-turn conversation: drop KV state.
-        llama_memory_clear(llama_get_memory(ctx), true)
-
         let startedAtNs = DispatchTime.now().uptimeNanoseconds
         let fullPrompt = GGUFModelService.gemmaPrompt(prompt, format: promptFormat)
-        let utf8Length = Int32(fullPrompt.utf8.count)
-        var tokens = [llama_token](repeating: 0, count: Int(utf8Length) + 64)
-        // parse_special: the Gemma turn markers must map to their special tokens.
-        let nTokens = fullPrompt.withCString { cStr in
-            llama_tokenize(vocab, cStr, utf8Length, &tokens, Int32(tokens.count), GGUFModelService.addSpecialTokens, GGUFModelService.parseSpecialTokens)
-        }
-        guard nTokens > 0 else {
-            throw AIServiceError.localModelUnavailable(reason: "Tokenization produced no tokens.")
-        }
+        let tokens = try tokenize(fullPrompt, vocab: vocab)
+        let nTokens = Int32(tokens.count)
         guard nTokens < Int32(GGUFModelService.contextLength) else {
             throw AIServiceError.localModelUnavailable(
                 reason: "Prompt is too long for the local model. Shorten the lyric context."
             )
         }
-        tokens.removeSubrange(Int(nTokens)...)
+        // Each request is a fresh single-turn conversation; the shared prompt prefix
+        // (instructions, earlier lyrics) is reused from the KV cache instead of re-decoded.
+        let keptPrefix = prepareMemory(for: tokens, ctx: ctx, model: model)
+        let maxGeneratedTokens = min(
+            maxTokens ?? GGUFModelService.defaultMaxTokens,
+            Int(GGUFModelService.contextLength) - Int(nTokens)
+        )
 
         // One sampler chain per request — the dist sampler carries RNG state.
         let seed = UInt32.random(in: 0..<UInt32.max)
-        GGUFModelService.recordGenerationStarted(seed: seed, userPrompt: prompt, renderedPrompt: fullPrompt, tokens: Int(nTokens), modelLoadSeconds: modelLoadSeconds)
+        GGUFModelService.recordGenerationStarted(seed: seed, userPrompt: prompt, renderedPrompt: fullPrompt, tokens: Int(nTokens), cachedPrefixTokens: keptPrefix, modelLoadSeconds: modelLoadSeconds)
         var terminationReason = "error"
         defer {
             GGUFModelService.recordGenerationFinished(
@@ -820,27 +955,40 @@ actor GGUFLlamaService: LocalGGUFRunner {
         var generatedTokenCount = 0
         var firstTokenAtNs: UInt64?
         var resultBytes: [UInt8] = []
+        var output = ""
         defer {
             let finishedAtNs = DispatchTime.now().uptimeNanoseconds
             if let firstTokenAtNs {
                 let metrics = LocalGenerationMetrics(
                     timeToFirstTokenMilliseconds: Double(firstTokenAtNs - startedAtNs) / 1_000_000,
                     totalDurationMilliseconds: Double(finishedAtNs - startedAtNs) / 1_000_000,
-                    outputCharacters: String(decoding: resultBytes, as: UTF8.self).count,
+                    outputCharacters: output.count,
                     generatedTokenCount: generatedTokenCount,
                     tokensPerSecond: Double(generatedTokenCount) / max(Double(finishedAtNs - firstTokenAtNs) / 1_000_000_000, 0.001)
                 )
                 lastGenerationMetrics = metrics
-                Self.performanceLogger.info("generation ttft_ms=\(metrics.timeToFirstTokenMilliseconds) total_ms=\(metrics.totalDurationMilliseconds) tokens=\(metrics.generatedTokenCount) tok_per_s=\(metrics.tokensPerSecond)")
+                Self.performanceLogger.info("generation ttft_ms=\(metrics.timeToFirstTokenMilliseconds) total_ms=\(metrics.totalDurationMilliseconds) tokens=\(metrics.generatedTokenCount) tok_per_s=\(metrics.tokensPerSecond) cached_prefix=\(keptPrefix)")
             }
         }
+        var stopBuffer = LocalStopSequenceBuffer()
+        func emit(_ text: String) {
+            guard !text.isEmpty else { return }
+            output += text
+            onChunk?(text)
+        }
         var chunkBytes: [UInt8] = []
-        var pending = tokens // next batch to decode; positions auto-tracked (pos == NULL)
+        // Only the uncached tail of the prompt is decoded; llama_batch_get_one continues
+        // at the cache's pos_max + 1, which prepareMemory checked is the kept prefix.
+        var pending = Array(tokens[keptPrefix...])
         var nPast = nTokens
         let deadline = Date().addingTimeInterval(GGUFModelService.generationTimeoutSeconds)
 
         generationLoop: while nPast < Int32(GGUFModelService.contextLength),
               resultBytes.count < GGUFModelService.maxResponseBytes {
+            guard generatedTokenCount < maxGeneratedTokens else {
+                terminationReason = "maxTokens"
+                break
+            }
             try Task.checkCancellation()
             guard Date() < deadline else {
                 terminationReason = "deadline"
@@ -849,6 +997,7 @@ actor GGUFLlamaService: LocalGGUFRunner {
                 )
             }
 
+            let decodesPrompt = generatedTokenCount == 0
             let status = pending.withUnsafeMutableBufferPointer { buffer in
                 llama_decode(ctx, llama_batch_get_one(buffer.baseAddress, Int32(buffer.count)))
             }
@@ -856,6 +1005,8 @@ actor GGUFLlamaService: LocalGGUFRunner {
             guard status == 0 else {
                 throw AIServiceError.localModelUnavailable(reason: "Failed to evaluate tokens.")
             }
+            // The cache now holds this whole prompt; the next request may reuse its prefix.
+            if decodesPrompt { lastPromptTokens = tokens }
 
             let nextToken = llama_sampler_sample(sampler, ctx, -1)
             if llama_vocab_is_eog(vocab, nextToken) {
@@ -880,8 +1031,12 @@ actor GGUFLlamaService: LocalGGUFRunner {
                 resultBytes.append(contentsOf: bytes)
                 chunkBytes.append(contentsOf: bytes)
                 if let chunk = String(bytes: chunkBytes, encoding: .utf8) {
-                    onChunk?(chunk)
                     chunkBytes.removeAll(keepingCapacity: true)
+                    emit(stopBuffer.append(chunk))
+                    if stopBuffer.stopped {
+                        terminationReason = "stopSequence"
+                        break generationLoop
+                    }
                 }
             }
 
@@ -895,21 +1050,32 @@ actor GGUFLlamaService: LocalGGUFRunner {
                 ? "maximumResponseLength"
                 : "contextExhausted"
         }
+        emit(stopBuffer.flush())
 
         try Task.checkCancellation()
-        guard terminationReason == "eog", let response = String(bytes: resultBytes, encoding: .utf8) else {
+        // A capped or cut-off response keeps the lines it already produced.
+        guard terminationReason == "eog" || !output.isEmpty else {
             throw AIServiceError.decodingError
         }
-        return response
+        return output
     }
 
     func generate(prompt: String, loading filePath: String) async throws -> String {
-        try await generate(prompt: prompt, loading: filePath, onChunk: { _ in })
+        try await generate(prompt: prompt, loading: filePath, maxTokens: nil, onChunk: { _ in })
     }
 
     func generate(
         prompt: String,
         loading filePath: String,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        try await generate(prompt: prompt, loading: filePath, maxTokens: nil, onChunk: onChunk)
+    }
+
+    func generate(
+        prompt: String,
+        loading filePath: String,
+        maxTokens: Int?,
         onChunk: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         await acquireTransaction()
@@ -921,7 +1087,7 @@ actor GGUFLlamaService: LocalGGUFRunner {
             try await loadModelTracked(filePath: filePath, cancelled: cancelled)
             let modelLoadSeconds = Date().timeIntervalSince(loadStarted)
             try Task.checkCancellation()
-            return try await generateText(prompt: prompt, onChunk: onChunk, cancelled: cancelled, modelLoadSeconds: modelLoadSeconds)
+            return try await generateText(prompt: prompt, maxTokens: maxTokens, onChunk: onChunk, cancelled: cancelled, modelLoadSeconds: modelLoadSeconds)
         } onCancel: {
             cancelled.set(true)
         }
@@ -947,6 +1113,7 @@ actor GGUFLlamaService: LocalGGUFRunner {
         model = nil
         loadedPath = nil
         promptFormat = nil
+        lastPromptTokens = []
         residentStore.set(nil)
     }
 
@@ -979,6 +1146,7 @@ actor GGUFLlamaService: LocalGGUFRunner {
         }
         llama_sampler_chain_add(chain, llama_sampler_init_top_k(GGUFModelService.samplerTopK))
         llama_sampler_chain_add(chain, llama_sampler_init_top_p(GGUFModelService.samplerTopP, 1))
+        llama_sampler_chain_add(chain, llama_sampler_init_min_p(GGUFModelService.samplerMinP, 1))
         llama_sampler_chain_add(chain, llama_sampler_init_temp(GGUFModelService.samplerTemperature))
         llama_sampler_chain_add(chain, llama_sampler_init_dist(seed))
         return chain

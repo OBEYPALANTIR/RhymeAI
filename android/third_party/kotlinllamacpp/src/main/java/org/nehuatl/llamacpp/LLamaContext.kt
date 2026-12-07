@@ -9,6 +9,9 @@ import java.io.File
 import java.io.FileReader
 import java.io.IOException
 
+@androidx.annotation.Keep
+class ChatPromptSizeException(message: String) : IllegalArgumentException(message)
+
 class LlamaContext(
     private val id: Int,
     params: Map<String, Any>
@@ -215,6 +218,8 @@ class LlamaContext(
         return isPredicting(context)
     }
 
+    fun countPromptTokens(text: String): Int = countPromptTokens(context, text)
+
     fun tokenize(text: String): List<Int> {
         val result = tokenize(context, text)
         return result.map { it as Int }
@@ -305,6 +310,8 @@ class LlamaContext(
     private external fun stopCompletion(contextPtr: Long)
 
     private external fun isPredicting(contextPtr: Long): Boolean
+
+    private external fun countPromptTokens(contextPtr: Long, text: String): Int
 
     private external fun tokenize(contextPtr: Long, text: String): List<Any>
 

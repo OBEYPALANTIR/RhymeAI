@@ -59,6 +59,22 @@ class LocalSuggestionRetryTest {
     private fun response(lines: List<String>) = lines.joinToString("\n")
 
     @Test
+    fun markupFailureKeepsCompleteLinesAndRetriesButEngineFailureEscapes() = runBlocking {
+        var passes = 0
+        val tokens = {
+            flow {
+                if (++passes == 1) {
+                    emit(rhymes[0] + "\n")
+                    emit("<analysis>")
+                } else emit(response(rhymes.subList(1, 6)))
+            }
+        }
+        assertEquals(rhymes.take(6), service.validatedLocalSuggestionStream(tokens, "", constraint).toList().map { it.text })
+        assertEquals(2, passes)
+        assertEquals("generation failed", assertFailsWith<IllegalStateException> { streamed(null) }.message)
+    }
+
+    @Test
     fun sixSurvivorsDoNotRetry() {
         val run = streamed(response(rhymes.take(6)))
         assertEquals(rhymes.take(6), run.first)

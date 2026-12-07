@@ -2200,7 +2200,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val stream = script?.lines() ?: aiService.streamSuggestions(
                     provider, key, modelId, requestTheme, requestLyrics, context.targetLine,
                     requestRhymeType, requestScheme, context.currentLetter, context.currentSection,
-                    requestComplexity, wholeSong, sectionRef, requestLyrics, cursorLine
+                    requestComplexity, useWholeSongContext = wholeSong, sectionRef = sectionRef,
+                    fullLyrics = requestLyrics, cursorLine = cursorLine
                 )
                 stream.collect { line ->
                     if (revision != suggestionsRevision || !isCurrentAIContext(requestContext)) return@collect

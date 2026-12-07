@@ -22,7 +22,8 @@ struct CloudPrivacyFlowTests {
             currentSection: .chorus,
             sectionOrdinal: 2,
             firstChorusLines: [chorusSentinel],
-            useWholeSongContext: false
+            useWholeSongContext: false,
+            cursorLineIndex: 2
         )
 
         #expect(suggestionPrompt.contains("quiet resolve"))

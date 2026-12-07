@@ -332,6 +332,9 @@ Java_org_nehuatl_llamacpp_LlamaContext_initContextWithFd(
     defaultParams.embedding = embedding;
     defaultParams.n_ctx = n_ctx;
     defaultParams.n_batch = n_batch;
+    // Gemma 4 uses sliding-window attention; keeping the full SWA cache lets
+    // llama_memory_seq_rm preserve shared prompt prefixes between requests.
+    defaultParams.swa_full = true;
 
     int max_threads = std::thread::hardware_concurrency();
     int auto_threads = max_threads == 4 ? 2 : std::min(4, max_threads);
@@ -479,7 +482,7 @@ Java_org_nehuatl_llamacpp_LlamaContext_getFormattedChat(
     std::string messages;
     std::string chatTemplate;
     if (!readBoundedJString(env, messages_json, kMaxMessagesBytes, messages)) {
-        throwJavaException(env, "java/lang/IllegalArgumentException", "Chat messages are invalid or too large");
+        throwJavaException(env, "org/nehuatl/llamacpp/ChatPromptSizeException", "Chat messages exceed the native input limit");
         return nullptr;
     }
     if (!readBoundedJString(env, chat_template, kMaxChatTemplateBytes, chatTemplate)) {
@@ -502,8 +505,12 @@ Java_org_nehuatl_llamacpp_LlamaContext_getFormattedChat(
                 {},
                 true
         ).prompt;
-        if (formatted.empty() || formatted.size() >= kMaxFormattedPromptBytes) {
-            throwJavaException(env, "java/lang/IllegalStateException", "Formatted chat prompt is empty or too large");
+        if (formatted.size() >= kMaxFormattedPromptBytes) {
+            throwJavaException(env, "org/nehuatl/llamacpp/ChatPromptSizeException", "Formatted chat prompt exceeds native limit");
+            return nullptr;
+        }
+        if (formatted.empty()) {
+            throwJavaException(env, "java/lang/IllegalStateException", "Formatted chat prompt is empty");
             return nullptr;
         }
         jstring result = newJStringUtf8(env, formatted);
@@ -694,6 +701,11 @@ Java_org_nehuatl_llamacpp_LlamaContext_doCompletion(
     
     try {
         llama->completion->loadPrompt(images);
+        if (llama->completion->context_full || llama->completion->decode_failed) {
+            putStringHashMap(env, result, "error", llama->completion->context_full
+                ? "Local model prompt exceeds context length" : "Local model prompt encoding failed");
+            return result;
+        }
         llama->completion->beginCompletion();
 
         jclass cb_class = env->GetObjectClass(partialCompletionCallback);
@@ -718,12 +730,17 @@ Java_org_nehuatl_llamacpp_LlamaContext_doCompletion(
             }
         }
         
-        llama->completion->endCompletion();
-    } catch (const std::exception&) {
-        LOGW("doCompletion: completion failed");
+        if (llama->completion->context_full || llama->completion->decode_failed) {
+            llama->clearCache();
+            putStringHashMap(env, result, "error", llama->completion->context_full
+                ? "Local model context filled during generation" : "Local model decode failed");
+        }
+        putBooleanHashMap(env, result, "stopped_limit", llama->completion->stopped_limit);
     } catch (...) {
-        LOGW("doCompletion: Caught unknown exception");
+        llama->clearCache();
+        putStringHashMap(env, result, "error", "Local model completion failed");
     }
+    llama->completion->endCompletion();
 
     return result;
 }
@@ -749,6 +766,24 @@ Java_org_nehuatl_llamacpp_LlamaContext_isPredicting(
     auto llama = it->second;
     if (llama->completion) return llama->completion->is_predicting.load();
     return false;
+}
+
+JNIEXPORT jint JNICALL
+Java_org_nehuatl_llamacpp_LlamaContext_countPromptTokens(
+        JNIEnv *env, jobject, jlong context_ptr, jstring text) {
+    auto it = context_map.find((long) context_ptr);
+    if (it == context_map.end() || !it->second->completion) {
+        throwJavaException(env, "java/lang/IllegalStateException", "Model context not found");
+        return -1;
+    }
+    std::string prompt;
+    if (!jstringToUtf8(env, text, prompt)) return -1;
+    try {
+        return (jint) it->second->completion->tokenizePrompt(prompt).size();
+    } catch (...) {
+        throwJavaException(env, "java/lang/IllegalStateException", "Local model tokenization failed");
+        return -1;
+    }
 }
 
 JNIEXPORT jobject JNICALL
