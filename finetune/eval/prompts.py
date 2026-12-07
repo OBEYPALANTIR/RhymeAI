@@ -203,7 +203,7 @@ def _is_header_line(line: str) -> bool:
     return bool((bracketed and bracketed.group(1).strip()) or _BARE_HEADER.fullmatch(trimmed))
 
 
-def _chorus_context(lyrics, whole_song, cursor_line):
+def _chorus_context(lyrics, whole_song):
     return lyrics if whole_song else ""
 
 
@@ -211,7 +211,7 @@ def first_chorus_end_words(lyrics: str, use_whole_song_context=True, cursor_line
     """AIService.firstChorusEndWords — normalized end-words of the first CHORUS
     section's lyric lines (its header skipped, as SectionMap.headerTitle does on
     Android), in document order (Kotlin builds a LinkedHashSet)."""
-    lyrics = _chorus_context(lyrics, use_whole_song_context, cursor_line)
+    lyrics = _chorus_context(lyrics, use_whole_song_context)
     refs = parse_section_map(lyrics)
     first_chorus = next((r for r in refs if r.type == "CHORUS"), None)
     if first_chorus is None:
@@ -336,7 +336,7 @@ def _build_section_directive(ref: Optional[SectionRef], lyrics: str, whole_song=
     if ref.type == "CHORUS":
         if ref.ordinal < 2:
             return ""
-        chorus_lines = first_chorus_lines(_chorus_context(lyrics, whole_song, cursor_line))[:6] if include_excerpt else []
+        chorus_lines = first_chorus_lines(_chorus_context(lyrics, whole_song))[:6] if include_excerpt else []
         if not chorus_lines:
             return ""
         chorus_block = "\n" + _utf16_slice("\n".join(chorus_lines), 0, 320)

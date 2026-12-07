@@ -263,7 +263,7 @@ class AIService {
         useWholeSongContext: Boolean = true,
         cursorLine: Int? = null
     ): Set<String> {
-        val scoped = chorusContext(lyrics, useWholeSongContext, cursorLine)
+        val scoped = chorusContext(lyrics, useWholeSongContext)
         val map = SectionMap.parse(scoped)
         val firstChorus = map.allSections.firstOrNull { it.type == SongSection.CHORUS }
             ?: return emptySet()
@@ -287,11 +287,11 @@ class AIService {
      * These exact sentences are part of the iOS/Android prompt parity contract —
      * do NOT change them without updating the iOS AIService mirror.
      */
-    private fun chorusContext(lyrics: String, wholeSong: Boolean, cursorLine: Int?): String =
+    private fun chorusContext(lyrics: String, wholeSong: Boolean): String =
         if (wholeSong) lyrics else ""
 
     private fun buildSectionDirective(
-        ref: SectionRef?, lyrics: String, wholeSong: Boolean = true, cursorLine: Int? = null,
+        ref: SectionRef?, lyrics: String, wholeSong: Boolean = true,
         includeExcerpt: Boolean = true
     ): String {
         if (ref == null) return ""
@@ -301,7 +301,7 @@ class AIService {
             SongSection.CHORUS -> {
                 if (ref.ordinal < 2) return ""
                 // Collect the first chorus's lines to anchor hook language.
-                val firstChorusLines = if (includeExcerpt) firstChorusLines(chorusContext(lyrics, wholeSong, cursorLine)) else emptyList()
+                val firstChorusLines = if (includeExcerpt) firstChorusLines(chorusContext(lyrics, wholeSong)) else emptyList()
                 if (firstChorusLines.isEmpty()) return ""
                 val chorusBlock = "\n" + firstChorusLines.take(6).joinToString("\n").takeUtf16CodeUnits(320)
                 "This is the chorus (instance ${ref.ordinal}). Keep hook language and ending words consistent with the established chorus:$chorusBlock\n"
@@ -831,7 +831,7 @@ Respond ONLY with a JSON object of the form {"synonyms": ["..."]}. No code fence
 
     private fun centeredLine(line: String, word: String, limit: Int): String {
         if (line.length <= limit) return line
-        val index = Regex("(?<![\\\\p{L}\\\\p{N}'-])" + Regex.escape(word) + "(?![\\\\p{L}\\\\p{N}'-])",
+        val index = Regex("(?<![\\p{L}\\p{N}'-])" + Regex.escape(word) + "(?![\\p{L}\\p{N}'-])",
             RegexOption.IGNORE_CASE).find(line)?.range?.first
         val start = index?.let { (it - (limit - word.length) / 2).coerceIn(0, line.length - limit) } ?: 0
         return line.substring(start, start + limit).dropWhile { it.isLowSurrogate() }.dropLastWhile { it.isHighSurrogate() }
@@ -1158,6 +1158,9 @@ $outputRules
             if (parsed.isBlank()) {
                 throw RuntimeException("Local model returned no rewrite. Try a different model or use a cloud provider.")
             }
+            if (normalizeSuggestionKey(parsed) == normalizeSuggestionKey(selection)) {
+                throw RuntimeException("Local model returned the original text unchanged. Try again or use a cloud provider.")
+            }
             if (rejectedCandidates.any { normalizeSuggestionKey(parsed) == normalizeSuggestionKey(it) }) {
                 throw RuntimeException("Local model repeated a rejected rewrite. Try again or use a cloud provider.")
             }
@@ -1447,7 +1450,7 @@ $outputRules
         }
         val effectiveTheme = if (theme.isNotBlank()) theme.trim() else "Infer from the lyrics."
         val lyricContext = limitLyricContext(localLyricsContext(lyrics, useWholeSongContext, cursorLine), lyricLimit)
-        val sectionDirective = buildSectionDirective(sectionRef, lyrics, useWholeSongContext, cursorLine, includeExcerpt)
+        val sectionDirective = buildSectionDirective(sectionRef, lyrics, useWholeSongContext, includeExcerpt)
         val endWordRule = localEndWordRule(constraint?.candidateWords)
         return """
 You are RhymeAI's on-device songwriting assistant.
