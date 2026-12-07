@@ -134,7 +134,7 @@ void llama_rn_context_completion::loadPrompt(const std::vector<std::string> &med
         n_past = is_enc_dec ? 0 : find_common_prefix_length(embd, text_tokens);
 
         embd = text_tokens;
-        if (n_past == num_prompt_tokens) {
+        if (n_past > 0 && n_past == num_prompt_tokens) {
             // we have to evaluate at least 1 token to generate logits.
             n_past--;
         }
@@ -174,6 +174,10 @@ void llama_rn_context_completion::loadPrompt(const std::vector<std::string> &med
             int n_remaining = embd.size() - n_past;
 
             while (n_remaining > 0) {
+                if (is_interrupted.load()) {
+                    has_next_token = false;
+                    return;
+                }
                 int n_eval = n_remaining;
                 if (n_eval > parent_ctx->params.n_batch) {
                     n_eval = parent_ctx->params.n_batch;
@@ -231,6 +235,8 @@ void llama_rn_context_completion::beginCompletion(int chat_format, common_reason
 }
 
 void llama_rn_context_completion::endCompletion() {
+    // A queued token is reusable only after llama has evaluated it.
+    if (embd.size() > (size_t)n_past) embd.resize(n_past);
     is_predicting.store(false);
 }
 
@@ -273,6 +279,10 @@ completion_token_output llama_rn_context_completion::nextToken()
     bool tg = true;
     while (n_past < embd.size())
     {
+        if (is_interrupted.load()) {
+            has_next_token = false;
+            return result;
+        }
         int n_eval = (int)embd.size() - n_past;
         tg = n_eval == 1;
         if (n_eval > parent_ctx->params.n_batch)
@@ -294,7 +304,6 @@ completion_token_output llama_rn_context_completion::nextToken()
 
         if(is_interrupted.load()) {
             LOG_INFO("Decoding Interrupted");
-            embd.resize(n_past);
             has_next_token = false;
             return result;
         }

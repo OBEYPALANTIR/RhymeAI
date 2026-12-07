@@ -189,7 +189,6 @@ import com.rhymeai.app.ScriptedSuggestionStream
 import com.rhymeai.app.SaveStatus
 import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
-import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.ui.components.AssistantPanel
 import com.rhymeai.app.ui.components.ExportSheet
 import com.rhymeai.app.ui.components.EditorUndoRedoControls
@@ -224,18 +223,15 @@ import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
 import com.rhymeai.app.ui.motion.rewriteLoadingHighlight
 import com.rhymeai.app.ui.motion.rememberPressScale
-import com.rhymeai.app.util.LyricsExporter
 import com.rhymeai.app.util.SectionMap
 import com.rhymeai.app.util.SyllableCounter
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal data class LyricStatsSnapshot(
     val wordCount: Int,
@@ -494,41 +490,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     val voiceMemoFinishFailed = stringResource(R.string.voice_memo_finish_failed)
     val voiceMemoSaveFailed = stringResource(R.string.voice_memo_save_failed)
     val voiceMemoRetry = stringResource(R.string.voice_memo_retry)
-    var pendingExport by remember { mutableStateOf<Pair<ExportFormat, SongProject>?>(null) }
-
-    fun writeExport(format: ExportFormat, project: SongProject, uri: android.net.Uri) {
-        scope.launch {
-            try {
-                val bytes = withContext(Dispatchers.IO) {
-                    when (format) {
-                        ExportFormat.TXT -> LyricsExporter.buildTxt(project)
-                        ExportFormat.JSON -> LyricsExporter.buildJson(project)
-                        ExportFormat.PDF -> LyricsExporter.buildPdf(project)
-                        ExportFormat.LRC -> LyricsExporter.buildLrc(project)
-                    }
-                }
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-                        ?: throw Exception("Cannot open destination for writing")
-                }
-            } catch (_: Exception) {
-                snackbarHostState.showSnackbar("Export failed. Try a different location.")
-            }
-        }
-    }
-
-    fun consumeExportUri(uri: android.net.Uri?) {
-        val pending = pendingExport
-        pendingExport = null
-        if (uri != null && pending != null) {
-            writeExport(pending.first, pending.second, uri)
-        }
-    }
-
-    val txtLauncher = rememberExportDocumentLauncher(ExportFormat.TXT, ::consumeExportUri)
-    val jsonLauncher = rememberExportDocumentLauncher(ExportFormat.JSON, ::consumeExportUri)
-    val pdfLauncher = rememberExportDocumentLauncher(ExportFormat.PDF, ::consumeExportUri)
-    val lrcLauncher = rememberExportDocumentLauncher(ExportFormat.LRC, ::consumeExportUri)
+    val txtLauncher = rememberExportDocumentLauncher(ExportFormat.TXT, viewModel::finishSongExport)
+    val jsonLauncher = rememberExportDocumentLauncher(ExportFormat.JSON, viewModel::finishSongExport)
+    val pdfLauncher = rememberExportDocumentLauncher(ExportFormat.PDF, viewModel::finishSongExport)
+    val lrcLauncher = rememberExportDocumentLauncher(ExportFormat.LRC, viewModel::finishSongExport)
 
     // Android 13+: the notification that keeps Stop at hand while a memo records in the background.
     // Asked once per launch at the first memo; recording never waits for it or needs it.
@@ -629,13 +594,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     }
 
     fun launchExport(format: ExportFormat) {
-        val project = viewModel.snapshotCurrentForExport()
+        val project = viewModel.prepareSongExport(format)
         val safeTitle = project.title
             .replace(Regex("[^A-Za-z0-9_\\- ]"), "")
             .trim()
             .ifEmpty { "Untitled" }
         val filename = "$safeTitle.${format.extension}"
-        pendingExport = format to project
         when (format) {
             ExportFormat.TXT -> txtLauncher.launch(filename)
             ExportFormat.JSON -> jsonLauncher.launch(filename)

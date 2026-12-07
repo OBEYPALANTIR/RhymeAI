@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.IOException
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -100,6 +101,63 @@ class BackupArchiveTest {
         assertEquals(listOf("c"), repo.trashedProjectsFlow.first().map { it.project.id })
         assertContentEquals("audio".toByteArray(), RecordingFileStore.targetFile(targetDir, "a", take.entry.id, "take.m4a").readBytes())
         assertEquals(1, summary.recordingsAdded)
+    }
+
+    @Test
+    fun audioIsReadFromTheArchiveAtImportAndLocallyHeldAudioIsSkipped() = runBlocking {
+        val target = File(root, "target").apply { mkdirs() }
+        val repo = repository("lazy")
+        val local = memo(File(root, "source"), "a", "local.m4a", "held audio".toByteArray())
+        val changed = memo(File(root, "source"), "a", "changed.m4a", "archive audio".toByteArray())
+        val valid = memo(File(root, "source"), "a", "valid.m4a", "another take".toByteArray())
+        val files = listOf(local, changed, valid)
+        repo.saveProjects(library.projects)
+        assertTrue(RecordingFileStore.importVerified(repo, target, local.entry, local.file.readBytes(), RecordingRecord.IMPORTED))
+
+        val archive = File(root, "lazy.zip")
+        BackupArchive.write(library, files, 1L, "device", archive::outputStream)
+        val contents = BackupArchive.read(archive)
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            val names = BackupArchive.exportNames(contents.manifest.recordings)
+            for (audio in files) {
+                zip.putNextEntry(ZipEntry("recordings/a/${names.getValue(audio.entry.id)}"))
+                zip.write(if (audio == valid) audio.file.readBytes() else "damaged".toByteArray())
+                zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry(BackupArchive.MANIFEST_ENTRY))
+            zip.write(BackupManifest.encode(contents.manifest, 1L, "device"))
+            zip.closeEntry()
+        }
+
+        val summary = BackupArchive.import(contents, repo, target)
+        assertEquals(1, summary.recordingsAdded)
+        assertEquals(1, summary.damagedRecordings)
+        assertContentEquals(local.file.readBytes(), RecordingFileStore.targetFile(target, "a", local.entry.id, local.entry.fileName).readBytes())
+        assertContentEquals(valid.file.readBytes(), RecordingFileStore.targetFile(target, "a", valid.entry.id, valid.entry.fileName).readBytes())
+        assertFalse(RecordingFileStore.targetFile(target, "a", changed.entry.id, changed.entry.fileName).exists())
+    }
+
+    @Test
+    fun exactManifestSizeLimitRoundTripsAndOneByteOverDoesNotOpenDestination() = runBlocking {
+        val project = SongProject(id = "limit", updatedAt = 1L)
+        val base = SyncBlob(trashed = listOf(TrashedSongProject(project, deletedAt = 2L)))
+        val overhead = BackupManifest.encode(base, 3L, "device").size
+        val lyrics = "x".repeat(DriveSyncService.MAX_SYNC_BLOB_BYTES.toInt() - overhead)
+        fun blob(text: String) = base.copy(trashed = listOf(TrashedSongProject(project.copy(lyrics = text), deletedAt = 2L)))
+        val archive = File(root, "limit.zip")
+
+        BackupArchive.write(blob(lyrics), emptyList(), 3L, "device", archive::outputStream)
+        assertEquals(DriveSyncService.MAX_SYNC_BLOB_BYTES, ZipFile(archive).use { it.getEntry(BackupArchive.MANIFEST_ENTRY).size })
+        val repo = repository("manifest-limit")
+        val target = File(root, "target").apply { mkdirs() }
+        BackupArchive.import(BackupArchive.read(archive), repo, target)
+        assertEquals(lyrics, repo.trashedProjectsFlow.first().single().project.lyrics)
+        val error = assertFailsWith<IOException> {
+            BackupArchive.write(blob(lyrics + "x"), emptyList(), 3L, "device") {
+                error("An oversized manifest must be rejected before the destination is opened")
+            }
+        }
+        assertTrue(error.message.orEmpty().contains("exceeds 16 MiB"))
     }
 
     @Test

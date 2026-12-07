@@ -147,6 +147,60 @@ struct VoiceMemoLiveActivityTests {
         #expect(vm.selectedRange.length == 0)
     }
 
+    /// Android parity: the song a take records into stays out of Trash until the take stops,
+    /// so the Live Activity never returns to a song that is gone.
+    @Test func aSongRecordingATakeIsNotMovedToTrash() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("memo-trash-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transitions = VoiceMemoAudioSessionTransitions(activateRecording: {}, activatePlayback: {}, deactivate: {})
+        let service = VoiceMemoService(
+            sessionTransitions: transitions,
+            stagingRoot: root,
+            requestRecordingPermission: { true },
+            makeRecorder: { url, delegate in
+                let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1]
+                guard let recorder = try? SilentMemoRecorder(url: url, settings: settings) else { return nil }
+                recorder.delegate = delegate
+                return recorder
+            }
+        )
+        let vm = EditorViewModel(voiceMemoService: service)
+        let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        let context = container.mainContext
+        let song = SongProject(id: "song-a", title: "Midnight Rain", lyrics: "City lights on glass")
+        let other = SongProject(id: "song-b", title: "Paper Moon", lyrics: "tide")
+        context.insert(song)
+        context.insert(other)
+        try context.save()
+        vm.modelContext = context
+        vm.loadProject(song)
+
+        await service.startRecording(projectId: song.id)
+        defer { if service.isRecording { service.stopRecording() } }
+        #expect(service.isRecording)
+
+        #expect(!vm.moveProjectToTrash(song))
+        #expect(vm.projectDeletionNotice == EditorViewModel.recordingTrashNotice)
+        #expect(vm.currentProjectId == song.id)
+        #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+        // Another song is not held by the take.
+        #expect(vm.moveProjectToTrash(other))
+        #expect(vm.projectDeletionNotice == nil)
+
+        #expect(!vm.moveProjectToTrash(song))
+        service.stopRecording()
+        var tries = 0
+        while vm.projectDeletionNotice != nil && tries < 200 {
+            tries += 1
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(vm.projectDeletionNotice == nil, "the notice clears once the take ends")
+        #expect(vm.moveProjectToTrash(song))
+    }
+
     @Test func onTakeFinishedReportsFailureWhenRecorderFailsToFinish() async {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("memo-fail-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

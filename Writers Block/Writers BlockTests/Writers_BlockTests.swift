@@ -681,6 +681,19 @@ struct Writers_BlockTests {
         )
     }
 
+    @Test func singleWordRewriteContextFindsTheWordOnEmojiAndCRLFLines() throws {
+        let service = AIService()
+        let line = "fire in my soul tonight"
+        // The plain line, an emoji (two UTF-16 units, one Character) before it, and a CRLF song.
+        for lyrics in [line, "🔥 \(line)", "🔥🔥🔥 \(line)", "first line\r\nsecond line\r\n\(line)"] {
+            let start = lyrics.distance(from: lyrics.startIndex, to: try #require(lyrics.range(of: "tonight")).lowerBound)
+            let context = try #require(service.singleWordRewriteContext(lyrics: lyrics, selection: "tonight", selectionStart: start))
+            #expect(context.previousWord == "soul", "\(lyrics.debugDescription)")
+            #expect(context.isLineEnding, "\(lyrics.debugDescription)")
+            #expect(context.nextWord == nil, "\(lyrics.debugDescription)")
+        }
+    }
+
     @Test func localHarderRhymeValidatorRejectsPreviousPreviewOnRedo() {
         let service = AIService()
         let lyrics = "Cold corporate walls"

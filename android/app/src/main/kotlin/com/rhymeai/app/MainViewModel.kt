@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.data.model.RhymeComplexity
@@ -72,6 +73,7 @@ import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.util.LyricTokenizer
+import com.rhymeai.app.util.LyricsExporter
 import com.rhymeai.app.util.ProsodyAnalyzer
 import com.rhymeai.app.util.EditHistory
 import com.rhymeai.app.util.RhymeMatches
@@ -86,6 +88,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -743,7 +746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Debug builds only: answers Suggest Next Line for UI tests and emulator QA
      * (see [ScriptedSuggestionStream]). Null in normal use.
      */
-    private var scriptedSuggestions by mutableStateOf<ScriptedSuggestionStream?>(null)
+    private var scriptedSuggestions: Flow<SuggestedLine>? = null
     val localReady: Boolean get() = localModelLoaded && !localModelLoading && localModelError == null
     internal val localModelUnloadCount: Int get() = localModelService.unloadCount
     /** Suggest Next Line can run on the device: the local model is ready, or a scripted stream answers it. */
@@ -1727,12 +1730,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val files = snapshot.map { it.copy(entry = byId.getValue(it.entry.id)) }
                     val allowed = recordingsAllowedForUpload(files.map { it.entry }, base.blob.deletions, emptyList())
                         .mapTo(HashSet()) { it.identityKey }
-                    app.contentResolver.openOutputStream(uri)?.use { output ->
-                        BackupArchive.write(
-                            output, established, files.filter { it.entry.identityKey in allowed },
-                            System.currentTimeMillis(), backupClientId
-                        )
-                    } ?: throw java.io.IOException("The export file could not be opened")
+                    BackupArchive.write(
+                        established, files.filter { it.entry.identityKey in allowed },
+                        System.currentTimeMillis(), backupClientId
+                    ) {
+                        app.contentResolver.openOutputStream(uri)
+                            ?: throw java.io.IOException("The export file could not be opened")
+                    }
                 }
                 buildString {
                     append("Exported ${plural(summary.songs, "song")} and ${plural(summary.recordings, "recording")}.")
@@ -1759,18 +1763,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         backupNotice = null
         backupBusyLabel = "Importing…"
         viewModelScope.launch {
+            var temp: java.io.File? = null
             backupNotice = try {
                 // Copied and read before the editor is held: a stalled file provider never locks the editor.
                 val contents = withContext(Dispatchers.IO) {
-                    val temp = java.io.File.createTempFile("import-", ".backup", app.cacheDir)
-                    try {
-                        app.contentResolver.openInputStream(uri)?.use { input ->
-                            temp.outputStream().use { input.copyTo(it) }
-                        } ?: throw java.io.IOException("The file could not be opened")
-                        BackupArchive.read(temp)
-                    } finally {
-                        temp.delete()
-                    }
+                    val file = java.io.File.createTempFile("import-", ".backup", app.cacheDir).also { temp = it }
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        file.outputStream().use { input.copyTo(it) }
+                    } ?: throw java.io.IOException("The file could not be opened")
+                    BackupArchive.read(file)
                 }
                 var imported: BackupArchive.ImportSummary? = null
                 val ran = backupMutex.withLock {
@@ -1783,8 +1784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 buildString {
                     append("Imported ${plural(summary.songs, "song")} and added ${plural(summary.recordingsAdded, "recording")}.")
                     if (summary.damagedRecordings > 0) {
-                        val verb = if (summary.damagedRecordings == 1) "was" else "were"
-                        append(" ${plural(summary.damagedRecordings, "recording")} failed the checksum and $verb skipped.")
+                        append(" Skipped ${plural(summary.damagedRecordings, "recording")} with missing or damaged audio.")
                     }
                     if (summary.skippedLargeRecordings > 0) {
                         append(" ${plural(summary.skippedLargeRecordings, "recording")} over 16 MB skipped.")
@@ -1804,6 +1804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 "Import failed: ${error.message ?: "unexpected error"}"
             } finally {
+                withContext(NonCancellable + Dispatchers.IO) { temp?.delete() }
                 backupBusyLabel = null
             }
         }
@@ -2156,8 +2157,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * loading, arrival and cancellation states are what get exercised.
      */
     internal fun enableScriptedSuggestionsForTesting(script: ScriptedSuggestionStream = ScriptedSuggestionStream()) {
+        enableScriptedSuggestionsForTesting(script.lines())
+    }
+
+    internal fun enableScriptedSuggestionsForTesting(lines: Flow<SuggestedLine>) {
         check(BuildConfig.DEBUG) { "Scripted suggestions are only available in debug builds." }
-        scriptedSuggestions = script
+        scriptedSuggestions = lines
     }
 
     fun getSuggestions() {
@@ -2197,7 +2202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val key = resolveApiKey(provider)
                 if (revision != suggestionsRevision || !isCurrentAIContext(requestContext)) return@launch
                 var emittedSuggestion = false
-                val stream = script?.lines() ?: aiService.streamSuggestions(
+                val stream = script ?: aiService.streamSuggestions(
                     provider, key, modelId, requestTheme, requestLyrics, context.targetLine,
                     requestRhymeType, requestScheme, context.currentLetter, context.currentSection,
                     requestComplexity, useWholeSongContext = wholeSong, sectionRef = sectionRef,
@@ -2280,9 +2285,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestRewrite(action: RewriteAction) {
         val selection = pendingRewriteRange ?: lyricsFieldValue.selection
-        val start = selection.min.coerceIn(0, lyrics.length)
-        val end = selection.max.coerceIn(0, lyrics.length)
+        var start = selection.min.coerceIn(0, lyrics.length)
+        var end = selection.max.coerceIn(0, lyrics.length)
         if (start >= end) return
+        while (start < end && (lyrics[start] == '\r' || lyrics[start] == '\n')) start++
+        while (end > start && (lyrics[end - 1] == '\r' || lyrics[end - 1] == '\n')) end--
         val original = lyrics.substring(start, end)
         if (original.isBlank()) {
             clearPendingRewriteSelection()
@@ -2757,6 +2764,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun moveSavedProjectToTrash(id: String, onCommitted: (Boolean) -> Unit) {
+        if (voiceMemoService.recordingProjectId == id) {
+            persistenceError = "Stop the recording before moving this song to Trash."
+            onCommitted(false)
+            return
+        }
         if (projects.none { it.id == id }) return
         if (currentProjectId == id) autoSaveJob?.cancel()
         viewModelScope.launch {
@@ -3023,7 +3035,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun snapshotCurrentForExport(): SongProject {
+    private var pendingSongExport: Pair<ExportFormat, SongProject>? = null
+
+    fun prepareSongExport(format: ExportFormat): SongProject =
+        snapshotCurrentForExport().also { pendingSongExport = format to it }
+
+    fun finishSongExport(uri: android.net.Uri?) {
+        val pending = pendingSongExport
+        pendingSongExport = null
+        if (uri == null) return
+        if (pending == null) {
+            persistenceError = "The song export could not be resumed. Start the export again."
+            return
+        }
+        val (format, project) = pending
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val bytes = when (format) {
+                        ExportFormat.TXT -> LyricsExporter.buildTxt(project)
+                        ExportFormat.JSON -> LyricsExporter.buildJson(project)
+                        ExportFormat.PDF -> LyricsExporter.buildPdf(project)
+                        ExportFormat.LRC -> LyricsExporter.buildLrc(project)
+                    }
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                        ?: throw java.io.IOException("Cannot open destination for writing")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                persistenceError = "Export failed. Try a different location."
+            }
+        }
+    }
+
+    private fun snapshotCurrentForExport(): SongProject {
         return SongProject(
             id = currentProjectId ?: java.util.UUID.randomUUID().toString(),
             title = title.ifBlank { "Untitled Song" },
