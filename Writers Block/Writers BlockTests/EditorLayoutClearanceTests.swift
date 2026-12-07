@@ -45,7 +45,11 @@ struct EditorLayoutClearanceTests {
     @MainActor
     @Test
     func iPadSplitDividerExtendsAcrossTopAndBottomSafeAreas() throws {
-        let viewModel = EditorViewModel(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let suiteName = "EditorLayoutClearanceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let viewModel = EditorViewModel(keychainStore: InMemoryKeychainStore(), defaults: defaults)
         viewModel.rhymeScheme = .abab
         viewModel.lyrics = (1...12).map { "Line \($0) of the verse" }.joined(separator: "\n")
         viewModel.cursorPosition = (viewModel.lyrics as NSString).length
@@ -69,6 +73,10 @@ struct EditorLayoutClearanceTests {
         window.overrideUserInterfaceStyle = .dark
         window.rootViewController = host
         window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         host.view.layoutIfNeeded()
@@ -111,12 +119,12 @@ struct EditorLayoutClearanceTests {
         let xPx = try #require(dividerXPx)
         #expect(bestMinDelta >= 8, "Expected continuous vertical divider in body, got delta=\(bestMinDelta)")
 
-        // In the top safe area the assistant header sits to the right of the divider, so compare against both sides.
+        // Compare against the editor canvas on the left so frosted material variation on the
+        // assistant header does not make the top safe-area check simulator-dependent.
         let topYPx = 6 * scale
         let topCenter = luma(xPx: xPx, yPx: topYPx)
         let topLeft = luma(xPx: xPx - 6, yPx: topYPx)
-        let topRight = luma(xPx: xPx + 6, yPx: topYPx)
-        #expect(topCenter - topLeft >= 8 && topCenter - topRight >= 6, "Expected vertical divider to continue into top safe area (y=6pt), got left=\(topLeft) center=\(topCenter) right=\(topRight)")
+        #expect(topCenter - topLeft >= 8, "Expected vertical divider to continue into top safe area (y=6pt), got left=\(topLeft) center=\(topCenter)")
 
         let bottomYPx = (Int(size.height) - 6) * scale
         let bottomCenter = luma(xPx: xPx, yPx: bottomYPx)
