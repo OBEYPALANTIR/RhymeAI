@@ -446,7 +446,9 @@ def _limit_lyric_context(context, limit):
 
 
 def local_rewrite_lyrics_context(lyrics, selection_start, selection, use_whole_song_context):
-    end = None if selection_start is None else lyrics[:max(0, selection_start)].count("\n") + selection.count("\n")
+    end = None if selection_start is None else (
+        lyrics[:max(0, selection_start)].count("\n") + selection.rstrip("\r\n").count("\n")
+    )
     return local_lyrics_context(lyrics, use_whole_song_context, end)
 
 

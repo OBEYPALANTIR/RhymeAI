@@ -1577,7 +1577,8 @@ $endWordRule
         lyrics: String, selectionStart: Int?, selection: String, useWholeSongContext: Boolean
     ): String {
         val endLine = selectionStart?.let { start ->
-            lyrics.take(start.coerceIn(0, lyrics.length)).count { it == '\n' } + selection.count { it == '\n' }
+            lyrics.take(start.coerceIn(0, lyrics.length)).count { it == '\n' } +
+                selection.trimEnd('\r', '\n').count { it == '\n' }
         }
         return localLyricsContext(lyrics, useWholeSongContext, endLine)
     }

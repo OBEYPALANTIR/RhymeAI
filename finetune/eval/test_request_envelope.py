@@ -198,6 +198,18 @@ class RequestEnvelopeTests(unittest.TestCase):
         closed.server.server_close()
         self.assertIn("could not read", run_eval.envelope_mismatch(closed.url, prompts.GEMMA4))
 
+    def test_rewrite_context_trailing_newline_stays_on_selected_line(self):
+        lyrics = "[Verse]\nfirst line here\nsecond line here\n\n[Chorus]\nlater line"
+        start = lyrics.index("first")
+        self.assertEqual(
+            prompts.local_rewrite_lyrics_context(lyrics, start, "first line here\n", False),
+            "[Verse]\nfirst line here",
+        )
+        self.assertEqual(
+            prompts.local_rewrite_lyrics_context(lyrics, start, "first line here\r\n", True),
+            "[Verse]\nfirst line here",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
