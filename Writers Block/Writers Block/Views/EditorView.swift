@@ -286,7 +286,10 @@ struct EditorView: View {
             .frame(maxWidth: .infinity)
 
             if inlineAssistantIsOpen {
+                // Runs under the status bar and home indicator, where the assistant's
+                // header surface already extends, so the column seam never breaks.
                 Divider()
+                    .ignoresSafeArea(.container, edges: .vertical)
 
                 AssistantPanelView(
                     isInline: true,

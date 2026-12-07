@@ -1,5 +1,10 @@
 import CoreGraphics
 import Testing
+#if canImport(UIKit)
+import SwiftData
+import SwiftUI
+import UIKit
+#endif
 @testable import Writers_Block
 
 struct EditorLayoutClearanceTests {
@@ -35,6 +40,89 @@ struct EditorLayoutClearanceTests {
         let iPadAccessibility = EditorView.iPadFloatingActionClearance(actionsVisible: true, isAccessibilitySize: true)
         #expect(iPadStandard > RhymeAITokens.Touch.comfortable)
         #expect(iPadAccessibility > iPadStandard)
+    }
+
+    @MainActor
+    @Test
+    func iPadSplitDividerExtendsAcrossTopAndBottomSafeAreas() throws {
+        let viewModel = EditorViewModel(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        viewModel.rhymeScheme = .abab
+        viewModel.lyrics = (1...12).map { "Line \($0) of the verse" }.joined(separator: "\n")
+        viewModel.cursorPosition = (viewModel.lyrics as NSString).length
+
+        let size = CGSize(width: 1024, height: 768)
+        let root = EditorView()
+            .environmentObject(viewModel)
+            .environmentObject(GGUFDownloadManager.shared)
+            .environment(\.horizontalSizeClass, .regular)
+            .environment(\.appAppearanceStyle, .graphite)
+            .preferredColorScheme(.dark)
+            .modelContainer(
+                for: [SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self],
+                inMemory: true
+            )
+
+        let host = UIHostingController(rootView: root)
+        host.overrideUserInterfaceStyle = .dark
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.view.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let cgImage = try #require(image.cgImage)
+        let data = try #require(cgImage.dataProvider?.data)
+        let bytes = try #require(CFDataGetBytePtr(data))
+        let bpp = cgImage.bitsPerPixel / 8
+        let bpr = cgImage.bytesPerRow
+        let scale = Int(format.scale)
+        let widthPx = cgImage.width
+
+        func luma(xPx: Int, yPx: Int) -> Int {
+            let off = yPx * bpr + xPx * bpp
+            return (Int(bytes[off]) + Int(bytes[off + 1]) + Int(bytes[off + 2])) / 3
+        }
+
+        // Find the continuous vertical split divider column (40%..75% of width) by requiring
+        // the hairline peak across multiple body rows so cards or text cannot masquerade as it.
+        let sampleYs = [180, 300, 420, 540].map { $0 * scale }
+        var dividerXPx: Int?
+        var bestMinDelta = 0
+        for x in (widthPx * 40 / 100)...(widthPx * 75 / 100) {
+            let minDelta = sampleYs.map { yPx -> Int in
+                let center = luma(xPx: x, yPx: yPx)
+                let left = luma(xPx: x - 6, yPx: yPx)
+                let right = luma(xPx: x + 6, yPx: yPx)
+                return min(center - left, center - right)
+            }.min() ?? 0
+            if minDelta > bestMinDelta {
+                bestMinDelta = minDelta
+                dividerXPx = x
+            }
+        }
+        let xPx = try #require(dividerXPx)
+        #expect(bestMinDelta >= 8, "Expected continuous vertical divider in body, got delta=\(bestMinDelta)")
+
+        // In the top safe area the assistant header sits to the right of the divider, so compare against both sides.
+        let topYPx = 6 * scale
+        let topCenter = luma(xPx: xPx, yPx: topYPx)
+        let topLeft = luma(xPx: xPx - 6, yPx: topYPx)
+        let topRight = luma(xPx: xPx + 6, yPx: topYPx)
+        #expect(topCenter - topLeft >= 8 && topCenter - topRight >= 6, "Expected vertical divider to continue into top safe area (y=6pt), got left=\(topLeft) center=\(topCenter) right=\(topRight)")
+
+        let bottomYPx = (Int(size.height) - 6) * scale
+        let bottomCenter = luma(xPx: xPx, yPx: bottomYPx)
+        let bottomLeft = luma(xPx: xPx - 6, yPx: bottomYPx)
+        let bottomRight = luma(xPx: xPx + 6, yPx: bottomYPx)
+        #expect(bottomCenter - bottomLeft >= 8 && bottomCenter - bottomRight >= 8, "Expected vertical divider to continue into bottom safe area (y=762pt), got left=\(bottomLeft) center=\(bottomCenter) right=\(bottomRight)")
     }
     #endif
 }
