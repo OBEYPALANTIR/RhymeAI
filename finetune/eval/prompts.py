@@ -703,7 +703,7 @@ def build_rewrite_prompt(
         rejected = sorted({item for item in rejected_candidates if item.strip() and item != selection})[-4:]
         passages = [_utf16_slice(re.sub(r"\s+", " ", item.strip()), 0, 96) for item in rejected]
         passage_rule = "- Do not repeat any of these rejected rewrites: %s.\n" % " | ".join(passages) if passages else ""
-        line_count = len(re.split(r"\r\n|\r|\n", selection))
+        line_count = len(re.split(r"\r\n|\r|\n", selection.strip()))
         output_rules = (
             "- Output the rewritten passage only.\n"
             "- Return exactly %d %s.\n"

@@ -746,7 +746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Debug builds only: answers Suggest Next Line for UI tests and emulator QA
      * (see [ScriptedSuggestionStream]). Null in normal use.
      */
-    private var scriptedSuggestions: Flow<SuggestedLine>? = null
+    private var scriptedSuggestions by mutableStateOf<Flow<SuggestedLine>?>(null)
     val localReady: Boolean get() = localModelLoaded && !localModelLoading && localModelError == null
     internal val localModelUnloadCount: Int get() = localModelService.unloadCount
     /** Suggest Next Line can run on the device: the local model is ready, or a scripted stream answers it. */
@@ -2288,8 +2288,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var start = selection.min.coerceIn(0, lyrics.length)
         var end = selection.max.coerceIn(0, lyrics.length)
         if (start >= end) return
-        while (start < end && (lyrics[start] == '\r' || lyrics[start] == '\n')) start++
-        while (end > start && (lyrics[end - 1] == '\r' || lyrics[end - 1] == '\n')) end--
+        // Leave boundary line breaks (and any whitespace-only boundary lines) in the lyrics
+        // so applying a trimmed rewrite never joins the passage to its neighbouring lines.
+        while (start < end) {
+            if (lyrics[start] == '\r' || lyrics[start] == '\n') {
+                start++
+                continue
+            }
+            var scan = start
+            while (scan < end && (lyrics[scan] == ' ' || lyrics[scan] == '\t')) scan++
+            if (scan < end && (lyrics[scan] == '\r' || lyrics[scan] == '\n')) {
+                start = scan + 1
+            } else {
+                break
+            }
+        }
+        while (end > start) {
+            if (lyrics[end - 1] == '\r' || lyrics[end - 1] == '\n') {
+                end--
+                continue
+            }
+            var scan = end
+            while (scan > start && (lyrics[scan - 1] == ' ' || lyrics[scan - 1] == '\t')) scan--
+            if (scan > start && (lyrics[scan - 1] == '\r' || lyrics[scan - 1] == '\n')) {
+                end = scan - 1
+            } else {
+                break
+            }
+        }
         val original = lyrics.substring(start, end)
         if (original.isBlank()) {
             clearPendingRewriteSelection()

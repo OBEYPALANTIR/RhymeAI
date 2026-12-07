@@ -516,7 +516,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         payloads: Flow<String>,
         constraint: SuggestionRhymeConstraint? = null
     ): Flow<SuggestedLine> = flow {
-        emitLinesFromTokens(payloads.mapNotNull(::parseClaudeStreamToken), constraint, consumeToEnd = true)
+        emitLinesFromTokens(payloads.mapNotNull(::parseClaudeStreamToken), constraint)
     }
 
     internal fun buildOpenAIChatRequestBody(
@@ -628,8 +628,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         excludedKeys: Set<String> = emptySet(),
         onDecision: ((LocalSuggestionDecision) -> Unit)? = null,
         /** Local path only: state carried into the retry pass; the caller applies the count rule afterwards. */
-        localPass: LineStreamState? = null,
-        consumeToEnd: Boolean = false
+        localPass: LineStreamState? = null
     ) {
         val buffer = StringBuilder()
         val state = localPass ?: LineStreamState()
@@ -673,8 +672,6 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
 
         // Stop consuming the model once a cap is reached, as iOS `emitLines` breaks its loop.
         tokens.transformWhile<String, Unit> { chunk ->
-            // Claude can still report a provider failure after the suggestion cap.
-            if (passAccepted >= acceptLimit || state.emitted >= SUGGESTION_COUNT) return@transformWhile consumeToEnd
             buffer.append(chunk)
             while (passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT) {
                 val newlineIdx = buffer.indexOf('\n')
@@ -683,7 +680,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
                 buffer.delete(0, newlineIdx + 1)
                 flushLine(rawLine)
             }
-            consumeToEnd || (passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT)
+            passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT
         }.collect()
         if (buffer.isNotBlank()) {
             flushLine(buffer.toString())
@@ -941,9 +938,17 @@ Rules:
                 useWholeSongContext
             )
             val raw = callCloudRaw(provider, apiKey, modelId, prompt)
-            extractRewriteField(raw)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
-                ?.let { restoreRewriteLineEndings(selection, it) }
+            normalizeCloudRewrite(raw, selection)
                 ?: throw RuntimeException("AI did not return a rewrite. Try again.")
+        }
+    }
+
+    internal fun normalizeCloudRewrite(raw: String, selection: String): String? {
+        val normalized = extractRewriteField(raw)?.trim('\r', '\n')?.takeIf { it.isNotBlank() } ?: return null
+        return if ("\r\n" in selection) {
+            normalized.replace("\r\n", "\n").replace("\n", "\r\n")
+        } else {
+            normalized
         }
     }
 
@@ -1037,7 +1042,7 @@ Respond ONLY with a JSON object of the form {"rewrite": "..."}. No code fences.
             .map { it.trim().replace(Regex("\\s+"), " ").takeUtf16CodeUnits(96) }
         val passageRule = if (!singleWord && rejectedPassages.isNotEmpty())
             "- Do not repeat any of these rejected rewrites: ${rejectedPassages.joinToString(" | ")}.\n" else ""
-        val selectedLineCount = selection.trim('\r', '\n').lines().size
+        val selectedLineCount = selection.trim().lines().size
         val selectedLineNoun = if (selectedLineCount == 1) "line" else "lines"
         val outputRules = if (singleWord) {
             """
@@ -1335,7 +1340,7 @@ $outputRules
     }
 
     private fun restoreRewriteLineEndings(selection: String, rewrite: String): String? {
-        val passage = selection.trim('\r', '\n')
+        val passage = selection.trim()
         val sourceLines = passage.lines()
         val candidateLines = rewrite.lines()
         if (sourceLines.size != candidateLines.size ||

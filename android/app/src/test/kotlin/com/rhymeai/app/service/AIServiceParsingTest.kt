@@ -16,14 +16,14 @@ import kotlin.test.assertTrue
 
 class AIServiceParsingTest {
     @Test
-    fun claudeErrorsAfterTheSuggestionCapStillFailTheStream() = runBlocking<Unit> {
-        val payload = """{"type":"content_block_delta","delta":{"text":"We bend like branches\nLight from the kitchen\nThe sky falls silent\nNothing breaks the quiet\nStay in the doorway\nI wait for morning\n"}}"""
+    fun claudeErrorsBeforeTheSuggestionCapFailTheStream() = runBlocking<Unit> {
+        val payload = """{"type":"content_block_delta","delta":{"text":"We bend like branches\nLight from the kitchen\n"}}"""
         val failure = """{"type":"error","error":{"type":"overloaded_error","message":"private provider detail"}}"""
         val received = mutableListOf<SuggestedLine>()
         val error = assertFailsWith<IllegalStateException> {
             AIService().claudeSuggestionsFromPayloads(flowOf(payload, failure)).toList(received)
         }
-        assertEquals(6, received.size)
+        assertEquals(2, received.size)
         assertEquals("Claude could not finish the response. Try again.", error.message)
     }
 
@@ -164,6 +164,28 @@ class AIServiceParsingTest {
             )
             assertEquals("", service.cleanLocalRewrite("First changed line${newline}Second changed line", selection))
         }
+        val paddedSelection = "   \nFirst source line\n   "
+        assertContains(
+            service.buildLocalRewriteUserPrompt(RewriteAction.REPHRASE, paddedSelection, paddedSelection),
+            "Return exactly 1 line."
+        )
+        assertEquals("First changed line", service.cleanLocalRewrite("First changed line", paddedSelection))
+    }
+
+    @Test
+    fun cloudRewriteAcceptsDifferentLineCountAndPreservesCrlf() {
+        val service = AIService()
+        assertEquals(
+            "Single concise line",
+            service.normalizeCloudRewrite("""{"rewrite":"Single concise line"}""", "First line\nSecond line")
+        )
+        assertEquals(
+            "Line one\r\nLine two\r\nLine three",
+            service.normalizeCloudRewrite(
+                """{"rewrite":"Line one\nLine two\nLine three\n"}""",
+                "Original one\r\nOriginal two"
+            )
+        )
     }
 
     @Test

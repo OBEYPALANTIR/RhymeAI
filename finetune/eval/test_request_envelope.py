@@ -210,6 +210,23 @@ class RequestEnvelopeTests(unittest.TestCase):
             "[Verse]\nfirst line here",
         )
 
+    def test_rewrite_prompt_trims_boundary_breaks_and_whitespace_for_line_count(self):
+        for selection, expected in [
+            ("First line\n", "Return exactly 1 line."),
+            ("First line\r\n", "Return exactly 1 line."),
+            ("   \nFirst line\n   ", "Return exactly 1 line."),
+            ("\r\nFirst line\r\n\r\nSecond line\r\n", "Return exactly 3 lines."),
+        ]:
+            with self.subTest(selection=selection):
+                prompt = prompts.build_rewrite_prompt(
+                    action="REPHRASE",
+                    lyrics=selection,
+                    selection=selection,
+                    current_section="VERSE",
+                    selection_start=0,
+                )
+                self.assertIn(expected, prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
