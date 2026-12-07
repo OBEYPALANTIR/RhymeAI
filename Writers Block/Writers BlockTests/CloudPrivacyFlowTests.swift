@@ -767,6 +767,112 @@ struct CloudPrivacyFlowTests {
         #expect(viewModel.completedSuggestionsRequestID == requestID)
     }
 
+    private static func ssePayload(_ object: [String: Any]) -> String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private static func collectSuggestions(provider: AIProvider, service: AIService) async throws -> [String] {
+        var streamed: [String] = []
+        for try await line in service.streamSuggestions(
+            provider: provider,
+            apiKey: "synthetic-key",
+            modelId: try #require(AIModel.models(for: provider).first?.id),
+            theme: "",
+            lyrics: "one line",
+            targetRhymeLine: nil,
+            rhymeType: .perfect,
+            rhymeScheme: "AABB",
+            currentLetter: "B",
+            currentSection: .verse,
+            complexity: .moderate,
+            useWholeSongContext: false
+        ) {
+            streamed.append(line)
+        }
+        return streamed
+    }
+
+    @Test func cloudSuggestionStreamSplitsCRLFLinesAcrossChunkBoundaries() async throws {
+        // "\r\n" is one Character; the second chunk boundary falls between its CR and LF.
+        let chunks = ["Amber light\r\nBorrowed night\r", "\nCandle bright\r\nDistant kite\r\n", "Every height\r\nFading white\r\n"]
+        PrivacyURLProtocol.reset(streamPayloads: chunks.map {
+            Self.ssePayload(["candidates": [["content": ["parts": [["text": $0]]]]]])
+        })
+
+        let streamed = try await Self.collectSuggestions(provider: .gemini, service: AIService(session: Self.makeSession()))
+
+        #expect(streamed == ["Amber light", "Borrowed night", "Candle bright", "Distant kite", "Every height", "Fading white"])
+    }
+
+    @Test func claudeStreamErrorEventFailsTheStreamInsteadOfEndingIt() async throws {
+        PrivacyURLProtocol.reset(streamPayloads: [
+            Self.ssePayload(["type": "content_block_delta", "delta": ["type": "text_delta", "text": "Amber light\n"]]),
+            Self.ssePayload(["type": "error", "error": ["type": "overloaded_error", "message": "PRIVATE_PROVIDER_DETAIL"]])
+        ])
+        let service = AIService(session: Self.makeSession())
+
+        do {
+            let streamed = try await Self.collectSuggestions(provider: .claude, service: service)
+            Issue.record("A Claude error event ended the stream as a success with \(streamed)")
+        } catch let error as AIServiceError {
+            guard case .apiError(let status, _) = error else {
+                Issue.record("Unexpected error \(error)")
+                return
+            }
+            #expect(status == 500)
+            #expect(error.localizedDescription.contains("Provider service error"))
+            #expect(!error.localizedDescription.contains("PRIVATE_PROVIDER_DETAIL"))
+        }
+    }
+
+    /// Selects `selection` (UTF-16 range) in `lyrics`, runs a cloud rewrite, applies `preview`.
+    private static func applyRewrite(lyrics: String, selection: NSRange, preview: String) async throws -> (original: String?, lyrics: String) {
+        let (defaults, suiteName) = Self.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let keychain = InMemoryKeychainStore()
+        keychain.setKey(provider: AIProvider.gemini.rawValue, key: "synthetic-key")
+        PrivacyURLProtocol.reset()
+        let viewModel = EditorViewModel(
+            aiService: AIService(session: Self.makeSession()),
+            keychainStore: keychain,
+            defaults: defaults
+        )
+        viewModel.saveProvider(.gemini)
+        viewModel.setCloudAISharingConsent(true, for: .gemini, scope: .selectedContext)
+        viewModel.lyrics = lyrics
+        viewModel.selectedRange = selection
+        viewModel.requestRewrite(.rephrase)
+        #expect(await Self.waitUntil { viewModel.rewritePreview != nil })
+        let original = viewModel.rewriteOriginal
+        viewModel.rewritePreview = preview
+        viewModel.applyRewrite()
+        return (original, viewModel.lyrics)
+    }
+
+    @Test func rewriteKeepsBoundaryLineBreaksInTheLyrics() async throws {
+        // Trailing LF.
+        var result = try await Self.applyRewrite(lyrics: "one\ntwo\nthree", selection: NSRange(location: 0, length: 4), preview: "uno")
+        #expect(result.original == "one")
+        #expect(result.lyrics == "uno\ntwo\nthree")
+
+        // Trailing CRLF.
+        result = try await Self.applyRewrite(lyrics: "one\r\ntwo\r\nthree", selection: NSRange(location: 5, length: 5), preview: "dos")
+        #expect(result.original == "two")
+        #expect(result.lyrics == "one\r\ndos\r\nthree")
+
+        // Leading and trailing breaks around a two-line passage.
+        let around = "one\n\ntwo\nthree\n\nfour"
+        result = try await Self.applyRewrite(lyrics: around, selection: NSRange(location: 4, length: 11), preview: "dos\ntres")
+        #expect(result.original == "two\nthree")
+        #expect(result.lyrics == "one\n\ndos\ntres\n\nfour")
+
+        // An internal stanza break stays, in the passage's CRLF.
+        let stanzas = "intro\r\nline a\r\n\r\nline b\r\noutro"
+        result = try await Self.applyRewrite(lyrics: stanzas, selection: NSRange(location: 7, length: 18), preview: "new a\n\nnew b")
+        #expect(result.original == "line a\r\n\r\nline b")
+        #expect(result.lyrics == "intro\r\nnew a\r\n\r\nnew b\r\noutro")
+    }
+
     private static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PrivacyURLProtocol.self]
@@ -801,16 +907,20 @@ private final class PrivacyURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var responseDelay: TimeInterval = 0
     nonisolated(unsafe) private static var heldResponse: DispatchSemaphore?
     nonisolated(unsafe) private static var configuredSuggestionText = defaultSuggestionText
+    /// Raw SSE `data:` payloads that replace the single streamed chunk.
+    nonisolated(unsafe) private static var configuredStreamPayloads: [String]?
 
     nonisolated static func reset(
         delay: TimeInterval = 0,
         suggestionText: String = defaultSuggestionText,
+        streamPayloads: [String]? = nil,
         holdResponse: Bool = false
     ) {
         stateLock.withLock {
             bodies = []
             responseDelay = delay
             configuredSuggestionText = suggestionText
+            configuredStreamPayloads = streamPayloads
             heldResponse = holdResponse ? DispatchSemaphore(value: 0) : nil
         }
     }
@@ -876,6 +986,9 @@ private final class PrivacyURLProtocol: URLProtocol, @unchecked Sendable {
         default: provider = .gemini
         }
 
+        if isStreaming(request), let payloads = stateLock.withLock({ configuredStreamPayloads }) {
+            return Data((payloads.map { "data: \($0)\n\n" }.joined() + "data: [DONE]\n\n").utf8)
+        }
         if isStreaming(request) {
             let payload: [String: Any]
             switch provider {

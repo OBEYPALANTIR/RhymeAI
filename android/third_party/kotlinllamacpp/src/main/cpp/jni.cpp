@@ -704,6 +704,7 @@ Java_org_nehuatl_llamacpp_LlamaContext_doCompletion(
         if (llama->completion->context_full || llama->completion->decode_failed) {
             putStringHashMap(env, result, "error", llama->completion->context_full
                 ? "Local model prompt exceeds context length" : "Local model prompt encoding failed");
+            llama->completion->endCompletion();
             return result;
         }
         llama->completion->beginCompletion();

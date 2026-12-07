@@ -346,9 +346,12 @@ struct AIService {
         streamLoop: for try await chunk in tokens {
             try Task.checkCancellation()
             buffer += chunk
-            while passAccepted < rawLimit, let newlineIdx = buffer.firstIndex(of: "\n") {
-                let rawLine = String(buffer[..<newlineIdx])
-                buffer = String(buffer[buffer.index(after: newlineIdx)...])
+            // "\r\n" is one Character, so look for the LF scalar; a CR left at the end of a
+            // chunk joins the next chunk's LF and is trimmed with the line.
+            while passAccepted < rawLimit, let newlineIdx = buffer.unicodeScalars.firstIndex(of: "\n") {
+                var rawLine = String(buffer.unicodeScalars[..<newlineIdx])
+                if rawLine.unicodeScalars.last == "\r" { rawLine.unicodeScalars.removeLast() }
+                buffer = String(buffer.unicodeScalars[buffer.unicodeScalars.index(after: newlineIdx)...])
                 if rejectsLocalArtifacts, SynonymSanitizer.containsMarkupOrControl(rawLine) {
                     throw AIServiceError.decodingError
                 }
@@ -413,7 +416,7 @@ struct AIService {
                         body: request.body
                     )
                     for try await payload in payloads {
-                        if let text = Self.streamText(provider: provider, payload: payload) {
+                        if let text = try Self.streamText(provider: provider, payload: payload) {
                             continuation.yield(text)
                         }
                     }
@@ -1018,7 +1021,7 @@ struct AIService {
         return text
     }
 
-    private static func streamText(provider: AIProvider, payload: String) -> String? {
+    private static func streamText(provider: AIProvider, payload: String) throws -> String? {
         guard let chunk = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else {
             return nil
         }
@@ -1039,6 +1042,12 @@ struct AIService {
             }
             return content
         case .claude:
+            // A mid-stream error event ends the reply; its message is not shown, as with HTTP errors.
+            if chunk["type"] as? String == "error" {
+                let errorType = (chunk["error"] as? [String: Any])?["type"] as? String
+                let status = errorType == "rate_limit_error" ? 429 : 500
+                throw AIServiceError.apiError(statusCode: status, message: userFacingStatusMessage(for: status))
+            }
             guard chunk["type"] as? String == "content_block_delta",
                   let delta = chunk["delta"] as? [String: Any],
                   let text = delta["text"] as? String else {
@@ -1608,7 +1617,7 @@ struct AIService {
             - No quotes, no markdown, no labels, no commentary.
             """
         } else {
-            let lineCount = selection
+            let lineCount = selection.trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")
                 .components(separatedBy: "\n").count
@@ -2350,11 +2359,15 @@ struct AIService {
               let startIndex = lyrics.index(lyrics.startIndex, offsetBy: selectionStart, limitedBy: lyrics.endIndex) else {
             return nil
         }
-        let lineStart = lyrics[..<startIndex].lastIndex(of: "\n").map { lyrics.index(after: $0) } ?? lyrics.startIndex
-        let lineEnd = lyrics[startIndex...].firstIndex(of: "\n") ?? lyrics.endIndex
-        let line = String(lyrics[lineStart..<lineEnd])
-        let relativeStart = lyrics.distance(from: lineStart, to: startIndex)
-        let relativeEnd = relativeStart + selection.count
+        // Scalars, not Characters: "\r\n" is one Character that equals neither "\n" nor "\r".
+        let scalars = lyrics.unicodeScalars
+        let isBreak: (Unicode.Scalar) -> Bool = { $0 == "\n" || $0 == "\r" }
+        let lineStart = scalars[..<startIndex].lastIndex(where: isBreak).map { scalars.index(after: $0) } ?? scalars.startIndex
+        let lineEnd = scalars[startIndex...].firstIndex(where: isBreak) ?? scalars.endIndex
+        let line = String(scalars[lineStart..<lineEnd])
+        // UTF-16, the unit of the NSRegularExpression ranges below.
+        let relativeStart = lyrics.utf16.distance(from: lineStart, to: startIndex)
+        let relativeEnd = relativeStart + selection.utf16.count
         let regex = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'-]+"#)
         let nsLine = line as NSString
         let matches = regex?.matches(in: line, range: NSRange(location: 0, length: nsLine.length)) ?? []

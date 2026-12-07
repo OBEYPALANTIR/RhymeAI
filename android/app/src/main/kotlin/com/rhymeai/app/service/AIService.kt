@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -493,7 +494,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         emitLinesFromTokens(tokens, constraint)
     }
 
-    private fun streamClaude(apiKey: String, modelId: String, prompt: String, constraint: SuggestionRhymeConstraint? = null): Flow<SuggestedLine> = flow {
+    private fun streamClaude(apiKey: String, modelId: String, prompt: String, constraint: SuggestionRhymeConstraint? = null): Flow<SuggestedLine> {
         val payloads = httpPostStream(
             url = "https://api.anthropic.com/v1/messages",
             headers = mapOf(
@@ -508,8 +509,14 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
                 stream = true
             ).toString()
         )
-        val tokens = payloads.mapNotNull(::parseClaudeStreamToken)
-        emitLinesFromTokens(tokens, constraint)
+        return claudeSuggestionsFromPayloads(payloads, constraint)
+    }
+
+    internal fun claudeSuggestionsFromPayloads(
+        payloads: Flow<String>,
+        constraint: SuggestionRhymeConstraint? = null
+    ): Flow<SuggestedLine> = flow {
+        emitLinesFromTokens(payloads.mapNotNull(::parseClaudeStreamToken), constraint, consumeToEnd = true)
     }
 
     internal fun buildOpenAIChatRequestBody(
@@ -578,12 +585,16 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
             ?.get("text")?.jsonPrimitive?.content
     }
 
-    private fun parseClaudeStreamToken(payload: String): String? =
-        runCatching {
-            val obj = json.parseToJsonElement(payload).jsonObject
-            if (obj["type"]?.jsonPrimitive?.content != "content_block_delta") return@runCatching null
-            obj["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
-        }.getOrNull()
+    private fun parseClaudeStreamToken(payload: String): String? {
+        val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return null
+        return when ((obj["type"] as? JsonPrimitive)?.content) {
+            "error" -> throw IllegalStateException("Claude could not finish the response. Try again.")
+            "content_block_delta" -> runCatching {
+                obj["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
+            }.getOrNull()
+            else -> null
+        }
+    }
 
     private fun geminiModel(
         apiKey: String,
@@ -617,7 +628,8 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         excludedKeys: Set<String> = emptySet(),
         onDecision: ((LocalSuggestionDecision) -> Unit)? = null,
         /** Local path only: state carried into the retry pass; the caller applies the count rule afterwards. */
-        localPass: LineStreamState? = null
+        localPass: LineStreamState? = null,
+        consumeToEnd: Boolean = false
     ) {
         val buffer = StringBuilder()
         val state = localPass ?: LineStreamState()
@@ -661,6 +673,8 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
 
         // Stop consuming the model once a cap is reached, as iOS `emitLines` breaks its loop.
         tokens.transformWhile<String, Unit> { chunk ->
+            // Claude can still report a provider failure after the suggestion cap.
+            if (passAccepted >= acceptLimit || state.emitted >= SUGGESTION_COUNT) return@transformWhile consumeToEnd
             buffer.append(chunk)
             while (passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT) {
                 val newlineIdx = buffer.indexOf('\n')
@@ -669,7 +683,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
                 buffer.delete(0, newlineIdx + 1)
                 flushLine(rawLine)
             }
-            passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT
+            consumeToEnd || (passAccepted < acceptLimit && state.emitted < SUGGESTION_COUNT)
         }.collect()
         if (buffer.isNotBlank()) {
             flushLine(buffer.toString())
@@ -927,7 +941,8 @@ Rules:
                 useWholeSongContext
             )
             val raw = callCloudRaw(provider, apiKey, modelId, prompt)
-            extractRewriteField(raw)?.takeIf { it.isNotBlank() }
+            extractRewriteField(raw)?.trim('\r', '\n')?.takeIf { it.isNotBlank() }
+                ?.let { restoreRewriteLineEndings(selection, it) }
                 ?: throw RuntimeException("AI did not return a rewrite. Try again.")
         }
     }
@@ -1022,7 +1037,7 @@ Respond ONLY with a JSON object of the form {"rewrite": "..."}. No code fences.
             .map { it.trim().replace(Regex("\\s+"), " ").takeUtf16CodeUnits(96) }
         val passageRule = if (!singleWord && rejectedPassages.isNotEmpty())
             "- Do not repeat any of these rejected rewrites: ${rejectedPassages.joinToString(" | ")}.\n" else ""
-        val selectedLineCount = selection.lines().size
+        val selectedLineCount = selection.trim('\r', '\n').lines().size
         val selectedLineNoun = if (selectedLineCount == 1) "line" else "lines"
         val outputRules = if (singleWord) {
             """
@@ -1316,15 +1331,19 @@ $outputRules
             .trim()
         if (cleaned.isBlank()) return ""
         if (localControlMarkerPattern.containsMatchIn(cleaned)) return ""
-        if (selection != null) {
-            val sourceLines = selection.trim().lines()
-            val candidateLines = cleaned.lines()
-            if (sourceLines.size != candidateLines.size) return ""
-            if (sourceLines.zip(candidateLines).any { (source, candidate) -> source.isBlank() != candidate.isBlank() }) {
-                return ""
-            }
-        }
-        return cleaned
+        return if (selection == null) cleaned else restoreRewriteLineEndings(selection, cleaned).orEmpty()
+    }
+
+    private fun restoreRewriteLineEndings(selection: String, rewrite: String): String? {
+        val passage = selection.trim('\r', '\n')
+        val sourceLines = passage.lines()
+        val candidateLines = rewrite.lines()
+        if (sourceLines.size != candidateLines.size ||
+            sourceLines.indices.any { sourceLines[it].isBlank() != candidateLines[it].isBlank() }
+        ) return null
+        val lineEnding = Regex("\\r\\n|\\r|\\n")
+        val originalEndings = lineEnding.findAll(passage).iterator()
+        return lineEnding.replace(rewrite) { originalEndings.next().value }
     }
 
     private fun cleanSingleWordRewrite(response: String, selection: String): String {

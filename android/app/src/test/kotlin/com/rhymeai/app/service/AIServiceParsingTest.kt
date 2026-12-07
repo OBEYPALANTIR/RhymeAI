@@ -15,6 +15,18 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AIServiceParsingTest {
+    @Test
+    fun claudeErrorsAfterTheSuggestionCapStillFailTheStream() = runBlocking<Unit> {
+        val payload = """{"type":"content_block_delta","delta":{"text":"We bend like branches\nLight from the kitchen\nThe sky falls silent\nNothing breaks the quiet\nStay in the doorway\nI wait for morning\n"}}"""
+        val failure = """{"type":"error","error":{"type":"overloaded_error","message":"private provider detail"}}"""
+        val received = mutableListOf<SuggestedLine>()
+        val error = assertFailsWith<IllegalStateException> {
+            AIService().claudeSuggestionsFromPayloads(flowOf(payload, failure)).toList(received)
+        }
+        assertEquals(6, received.size)
+        assertEquals("Claude could not finish the response. Try again.", error.message)
+    }
+
     private val dictionary = PronunciationDictionary.fromLines(
         sequenceOf(
             "glow\tG L OW1",
@@ -137,6 +149,21 @@ class AIServiceParsingTest {
         assertTrue(service.cleanLocalRewrite("First changed line\nSecond changed line\nThird line", selection).isBlank())
         assertTrue(service.cleanLocalRewrite(selection, selection).isBlank())
         assertTrue(service.cleanLocalRewrite("<end_of_turn>\nFirst changed line\n\nSecond changed line", selection).isBlank())
+    }
+
+    @Test
+    fun rewritePromptAndValidatorUseTheSameInnerPassageForLfAndCrlf() {
+        val service = AIService()
+        for (newline in listOf("\n", "\r\n")) {
+            val selection = "${newline}First source line$newline${newline}Second source line$newline"
+            val prompt = service.buildLocalRewriteUserPrompt(RewriteAction.REPHRASE, selection, selection)
+            assertContains(prompt, "Return exactly 3 lines.")
+            assertEquals(
+                "First changed line$newline${newline}Second changed line",
+                service.cleanLocalRewrite("First changed line\n\nSecond changed line", selection)
+            )
+            assertEquals("", service.cleanLocalRewrite("First changed line${newline}Second changed line", selection))
+        }
     }
 
     @Test

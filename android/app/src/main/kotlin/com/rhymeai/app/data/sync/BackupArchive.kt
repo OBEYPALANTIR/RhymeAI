@@ -5,6 +5,7 @@ import com.rhymeai.app.data.recording.RecordingTransitions
 import com.rhymeai.app.data.repository.ProjectRepository
 import com.rhymeai.app.util.LyricsExporter
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneId
@@ -24,8 +25,41 @@ object BackupArchive {
     const val MIME_TYPE = "application/zip"
     private val unsafeFileNameCharacters = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
 
-    /** [recordings] are keyed by recording id; [damagedIds] are recordings whose audio failed its check. */
-    class Contents(val manifest: SyncBlob, val recordings: Map<String, ByteArray>, val damagedIds: Set<String> = emptySet()) {
+    class Contents internal constructor(
+        val manifest: SyncBlob,
+        private val suppliedRecordings: Map<String, ByteArray>,
+        internal val sourceZip: File? = null,
+        private val recordingPaths: Map<String, String> = emptyMap()
+    ) {
+        private val manifestById = manifest.recordings.associateBy { it.id }
+
+        fun readRecording(id: String, zip: ZipFile?): ByteArray? {
+            if (zip == null) return suppliedRecordings[id]
+            val path = recordingPaths[id] ?: return null
+            return readAudio(zip, path, manifestById.getValue(id))
+        }
+
+        // Inspection uses the same verification as import and never caches audio payloads.
+        val recordings: Map<String, ByteArray> = if (sourceZip == null) suppliedRecordings else
+            object : AbstractMap<String, ByteArray>() {
+                override fun get(key: String): ByteArray? =
+                    if (key in recordingPaths) ZipFile(sourceZip).use { readRecording(key, it) } else null
+
+                override val entries: Set<Map.Entry<String, ByteArray>> = object : AbstractSet<Map.Entry<String, ByteArray>>() {
+                    override val size: Int get() = recordingPaths.size - damagedRecordings
+
+                    override fun iterator(): Iterator<Map.Entry<String, ByteArray>> =
+                        recordingPaths.keys.asSequence().mapNotNull { id ->
+                            get(id)?.let { java.util.AbstractMap.SimpleImmutableEntry(id, it) }
+                        }.iterator()
+                }
+            }
+
+        val damagedIds: Set<String>
+            get() = sourceZip?.let { file ->
+                ZipFile(file).use { zip -> recordingPaths.keys.filterTo(HashSet()) { readRecording(it, zip) == null } }
+            }.orEmpty()
+
         val damagedRecordings: Int get() = damagedIds.size
     }
 
@@ -119,14 +153,26 @@ object BackupArchive {
         files: List<LocalRecordingFile>,
         savedAtMillis: Long,
         clientId: String
+    ): ExportSummary = write(blob, files, savedAtMillis, clientId) { output }
+
+    internal fun write(
+        blob: SyncBlob,
+        files: List<LocalRecordingFile>,
+        savedAtMillis: Long,
+        clientId: String,
+        openOutput: () -> OutputStream
     ): ExportSummary {
         // Entries come from snapshotLocalRecordings, so each carries its stored precedence time.
         val included = files.filter { !it.inTrash && it.entry.isTransferable }
         val manifest = blob.copy(recordings = included.map { it.entry })
+        val manifestBytes = BackupManifest.encode(manifest, savedAtMillis, clientId)
+        if (manifestBytes.size > DriveSyncService.MAX_SYNC_BLOB_BYTES) {
+            throw IOException("The backup manifest exceeds 16 MiB. Export individual songs instead.")
+        }
         val names = exportNames(manifest.recordings)
-        ZipOutputStream(output).use { zip ->
+        ZipOutputStream(openOutput()).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST_ENTRY))
-            zip.write(BackupManifest.encode(manifest, savedAtMillis, clientId))
+            zip.write(manifestBytes)
             zip.closeEntry()
             val usedNames = HashSet<String>()
             for (project in blob.projects) {
@@ -167,25 +213,13 @@ object BackupArchive {
                 val manifest = BackupManifest.decode(
                     zip.getInputStream(manifestEntry).use { it.readBytesBounded(DriveSyncService.MAX_SYNC_BLOB_BYTES) }
                 )
-                val damaged = HashSet<String>()
-                val recordings = HashMap<String, ByteArray>()
                 val names = exportNames(manifest.recordings)
+                val recordingPaths = HashMap<String, String>()
                 for (entry in manifest.recordings.filter { it.isTransferable }) {
-                    val zipEntry = zip.getEntry("recordings/${entry.projectId}/${names.getValue(entry.id)}") ?: continue
-                    val bytes = try {
-                        zip.getInputStream(zipEntry).use { it.readBytesBounded(entry.sizeBytes) }
-                    } catch (_: DriveNetworkException) {
-                        null
-                    }
-                    if (bytes == null || bytes.size.toLong() != entry.sizeBytes ||
-                        BackupManifest.sha256Hex(bytes) != entry.sha256
-                    ) {
-                        damaged += entry.id
-                        continue
-                    }
-                    recordings[entry.id] = bytes
+                    val path = "recordings/${entry.projectId}/${names.getValue(entry.id)}"
+                    if (zip.getEntry(path) != null) recordingPaths[entry.id] = path
                 }
-                Contents(manifest, recordings, damaged)
+                Contents(manifest, emptyMap(), file, recordingPaths)
             }
         } catch (e: DamagedBackupException) {
             throw e
@@ -194,6 +228,19 @@ object BackupArchive {
         } catch (e: Exception) {
             throw DamagedBackupException(e)
         }
+    }
+
+    private fun readAudio(zip: ZipFile, path: String, entry: RecordingManifestEntry): ByteArray? {
+        val zipEntry = zip.getEntry(path) ?: return null
+        if (zipEntry.size >= 0L && zipEntry.size != entry.sizeBytes) return null
+        val bytes = try {
+            zip.getInputStream(zipEntry).use { it.readBytesBounded(entry.sizeBytes) }
+        } catch (_: IOException) {
+            return null
+        } catch (_: DriveNetworkException) {
+            return null
+        }
+        return bytes.takeIf { it.size.toLong() == entry.sizeBytes && BackupManifest.sha256Hex(it) == entry.sha256 }
     }
 
     /** Merges imported songs, trash and tombstones; adds recordings this device lacks and never replaces one. */
@@ -217,16 +264,18 @@ object BackupArchive {
         // display name; its audio is found by id and verified on publication.
         val wanted = merged.recordings.filter { it.id in imported && it.id !in local }
         var added = 0
-        var missing = 0
-        for (entry in wanted) {
-            // Each affected recording is counted once: oversized ones are size skips, damaged
-            // ones were counted on reading, and only audio that is simply absent counts here.
-            val bytes = contents.recordings[entry.id] ?: run {
-                if (entry.isTransferable && entry.id !in contents.damagedIds) missing++
-                null
-            } ?: continue
-            // Published with the archive entry's id and time, never the time it was written.
-            if (RecordingFileStore.importVerified(repository, filesDir, entry, bytes, RecordingRecord.IMPORTED)) added++
+        var damagedOrMissing = 0
+        contents.sourceZip?.let(::ZipFile).use { zip ->
+            for (entry in wanted) {
+                if (!imported.getValue(entry.id).isTransferable) continue
+                val bytes = contents.readRecording(entry.id, zip)
+                if (bytes == null) {
+                    damagedOrMissing++
+                    continue
+                }
+                // Publish each verified payload before reading the next one.
+                if (RecordingFileStore.importVerified(repository, filesDir, entry, bytes, RecordingRecord.IMPORTED)) added++
+            }
         }
         // The apply needs the last reconciliation to still hold (it throws otherwise).
         RecordingTransitions.reconcile(repository, filesDir)
@@ -237,7 +286,7 @@ object BackupArchive {
         return ImportSummary(
             songs = contents.manifest.projects.size,
             recordingsAdded = added,
-            damagedRecordings = contents.damagedRecordings + missing,
+            damagedRecordings = damagedOrMissing,
             skippedLargeRecordings = contents.manifest.recordings.count { !it.isTransferable },
             songsSetAside = repository.recoveredSongs().size - setAsideBefore
         )

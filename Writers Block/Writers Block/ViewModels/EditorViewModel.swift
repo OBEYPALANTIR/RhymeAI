@@ -1099,6 +1099,7 @@ final class EditorViewModel: ObservableObject {
         voiceMemoService.onTakeChanged = { [weak self] in self?.syncVoiceMemoActivity() }
         voiceMemoService.onTakeFinished = { [weak self] projectId, saved in
             self?.voiceMemoActivity.finishPublication(projectId: projectId, saved: saved)
+            if self?.projectDeletionNotice == Self.recordingTrashNotice { self?.projectDeletionNotice = nil }
         }
         // The Live Activity's Stop saves the take to its song, even from the Lock Screen.
         VoiceMemoRouter.shared.stopHandler = { [weak self] in
@@ -1441,10 +1442,15 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Rewrite
 
     func requestRewrite(_ action: RewriteAction) {
-        let range = selectedRangeForRewriteRequest()
+        var range = selectedRangeForRewriteRequest()
         guard range.length > 0 else { return }
         let ns = lyrics as NSString
         guard range.location >= 0, range.location + range.length <= ns.length else { return }
+        // Line breaks at the selection's edges stay in the lyrics: the rewrite has none there,
+        // so replacing them would join the passage to its neighbouring lines (Android parity).
+        let isBreak = { (unit: unichar) in unit == 0x0A || unit == 0x0D }
+        while range.length > 0, isBreak(ns.character(at: range.location)) { range.location += 1; range.length -= 1 }
+        while range.length > 0, isBreak(ns.character(at: range.location + range.length - 1)) { range.length -= 1 }
         let original = ns.substring(with: range)
         guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
@@ -1555,9 +1561,13 @@ final class EditorViewModel: ObservableObject {
             dismissRewrite()
             return
         }
-        let newCursor = range.location + (preview as NSString).length
+        // Rewrites come back with LF breaks; a CRLF passage keeps its CRLF.
+        let replacement = rewriteOriginal?.contains("\r\n") == true
+            ? preview.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+            : preview
+        let newCursor = range.location + (replacement as NSString).length
         applyAtomicLyricsEdit(
-            text: ns.replacingCharacters(in: range, with: preview),
+            text: ns.replacingCharacters(in: range, with: replacement),
             cursorPosition: newCursor
         )
         dismissRewrite()
@@ -1917,12 +1927,13 @@ final class EditorViewModel: ObservableObject {
             return
         }
         cancelEditorAIWork()
-        autoSaveTask?.cancel()
         title = project.title
         lyrics = project.lyrics
         theme = project.theme
         cursorPosition = 0
         bindEditor(to: project)
+        // After the fields: a theme change schedules an autosave for the outgoing song.
+        autoSaveTask?.cancel()
         editorOpen = EditorOpen(isNewSong: false)
         restoreCompanionPosition()
         suggestions = []
@@ -1959,13 +1970,18 @@ final class EditorViewModel: ObservableObject {
 
     /// Why the last `moveProjectToTrash` was refused, for the song lists. Kept
     /// out of `errorMessage`, which the assistant panel treats as an AI failure,
-    /// and cleared when the backup or restore that caused it ends.
+    /// and cleared when the backup, restore or recording take that caused it ends.
     @Published private(set) var projectDeletionNotice: String?
+    static let recordingTrashNotice = "Stop the recording before moving this song to Trash."
 
     @discardableResult
     func moveProjectToTrash(_ project: SongProject) -> Bool {
         if activeCloudEditorOperation != nil {
             projectDeletionNotice = "This song can be moved to Trash once the backup or restore finishes."
+            return false
+        }
+        if voiceMemoService.isRecording, voiceMemoService.recordingProjectId == project.id {
+            projectDeletionNotice = Self.recordingTrashNotice
             return false
         }
         if projectDeletionNotice != nil { projectDeletionNotice = nil }
@@ -2525,6 +2541,8 @@ final class EditorViewModel: ObservableObject {
         theme = project.theme
         cursorPosition = project.lyrics.utf16.count
         bindEditor(to: project)
+        // After the fields: a theme change schedules an autosave for the outgoing song.
+        autoSaveTask?.cancel()
         resetCompanionPosition()
         suggestions = []
         errorMessage = nil
