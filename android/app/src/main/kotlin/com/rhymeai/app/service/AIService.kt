@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -139,9 +140,9 @@ class AIService {
         /** Local rule (PARITY.md): fewer than [SUGGESTION_COUNT] survivors retries once; fewer than this after that is an error. */
         const val MIN_SUGGESTIONS = 3
         // On-device lyric context budget, shared with iOS (see PARITY.md).
-        const val LOCAL_RECENT_CONTEXT_CHARS = 2600
-        const val LOCAL_WHOLE_SONG_HEAD_CHARS = 900
-        const val LOCAL_WHOLE_SONG_TAIL_CHARS = 2200
+        const val LOCAL_RECENT_CONTEXT_CHARS = 1200
+        const val LOCAL_WHOLE_SONG_HEAD_CHARS = 450
+        const val LOCAL_WHOLE_SONG_TAIL_CHARS = 1350
         const val LOCAL_TRIM_MARKER = "[Lyrics trimmed for on-device speed]"
         /** Next-line intent sentence, byte-identical to iOS `localSuggestionIntent`. */
         const val LOCAL_SUGGESTION_INTENT =
@@ -258,12 +259,15 @@ class AIService {
      *  CHORUS section in [lyrics]. Returns an empty set when no chorus exists. */
     internal fun firstChorusEndWords(
         lyrics: String,
-        dictionary: PronunciationDictionary = PronunciationDictionary.shared
+        dictionary: PronunciationDictionary = PronunciationDictionary.shared,
+        useWholeSongContext: Boolean = true,
+        cursorLine: Int? = null
     ): Set<String> {
-        val map = SectionMap.parse(lyrics)
+        val scoped = chorusContext(lyrics, useWholeSongContext, cursorLine)
+        val map = SectionMap.parse(scoped)
         val firstChorus = map.allSections.firstOrNull { it.type == SongSection.CHORUS }
             ?: return emptySet()
-        val lines = lyrics.split('\n')
+        val lines = scoped.split('\n')
         return firstChorus.lineRange
             .mapNotNull { idx -> lines.getOrNull(idx) }
             .filter { SectionMap.headerTitle(it) == null }
@@ -283,7 +287,13 @@ class AIService {
      * These exact sentences are part of the iOS/Android prompt parity contract —
      * do NOT change them without updating the iOS AIService mirror.
      */
-    private fun buildSectionDirective(ref: SectionRef?, lyrics: String): String {
+    private fun chorusContext(lyrics: String, wholeSong: Boolean, cursorLine: Int?): String =
+        if (wholeSong) lyrics else ""
+
+    private fun buildSectionDirective(
+        ref: SectionRef?, lyrics: String, wholeSong: Boolean = true, cursorLine: Int? = null,
+        includeExcerpt: Boolean = true
+    ): String {
         if (ref == null) return ""
         val instanceDirective = when (ref.type) {
             SongSection.VERSE -> "This is Verse ${ref.ordinal}.\n"
@@ -291,12 +301,9 @@ class AIService {
             SongSection.CHORUS -> {
                 if (ref.ordinal < 2) return ""
                 // Collect the first chorus's lines to anchor hook language.
-                val firstChorusLines = firstChorusLines(lyrics)
-                val chorusBlock = if (firstChorusLines.isNotEmpty()) {
-                    "\n" + firstChorusLines.joinToString("\n")
-                } else {
-                    ""
-                }
+                val firstChorusLines = if (includeExcerpt) firstChorusLines(chorusContext(lyrics, wholeSong, cursorLine)) else emptyList()
+                if (firstChorusLines.isEmpty()) return ""
+                val chorusBlock = "\n" + firstChorusLines.take(6).joinToString("\n").takeUtf16CodeUnits(320)
                 "This is the chorus (instance ${ref.ordinal}). Keep hook language and ending words consistent with the established chorus:$chorusBlock\n"
             }
             SongSection.UNKNOWN -> ""
@@ -403,7 +410,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         }
 
         val includeSong = provider == AIProvider.LOCAL || useWholeSongContext
-        val chorusEnds = if (includeSong) firstChorusEndWords(fullLyrics) else emptySet()
+        val chorusEnds = if (includeSong) firstChorusEndWords(fullLyrics, useWholeSongContext = useWholeSongContext, cursorLine = cursorLine) else emptySet()
         val constraint = suggestionRhymeConstraint(
             targetRhymeLine, rhymeType, sectionRef = sectionRef.takeIf { includeSong }, chorusEndWords = chorusEnds,
             complexity = complexity
@@ -414,20 +421,25 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
             if (!service.isLoaded) {
                 throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
             }
-            val prompt = buildLocalPrompt(
-                theme = theme,
-                lyrics = lyrics,
-                targetRhymeLine = targetRhymeLine,
-                rhymeType = rhymeType,
-                rhymeScheme = rhymeScheme,
-                currentLetter = currentLetter,
-                currentSection = currentSection,
-                complexity = complexity,
-                useWholeSongContext = useWholeSongContext,
-                constraint = constraint,
-                cursorLine = cursorLine
-            )
-            validatedLocalSuggestionStream({ service.streamResponse(prompt) }, lyrics, constraint)
+            val prompts = localSuggestionPromptCandidates { lyricLimit, excerpt, themeLimit ->
+                buildLocalPrompt(
+                    theme = theme.takeUtf16CodeUnits(themeLimit),
+                    lyrics = lyrics,
+                    targetRhymeLine = targetRhymeLine,
+                    rhymeType = rhymeType,
+                    rhymeScheme = rhymeScheme,
+                    currentLetter = currentLetter,
+                    currentSection = currentSection,
+                    complexity = complexity,
+                    useWholeSongContext = useWholeSongContext,
+                    constraint = constraint,
+                    cursorLine = cursorLine,
+                    sectionRef = sectionRef,
+                    lyricLimit = lyricLimit,
+                    includeExcerpt = excerpt
+                )
+            }
+            validatedLocalSuggestionStream({ service.streamResponse(prompts, LocalModelService.SUGGESTION_TOKENS) }, lyrics, constraint)
                 .collect { emit(it) }
         } else {
             val prompt = buildPrompt(
@@ -708,11 +720,12 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
             } catch (error: Exception) {
                 // A failed optional retry ends the pass once the first already met the minimum;
                 // its unterminated tail is dropped, as iOS skips the flush on a throw.
+                if (retryFloor == null && error.message == LOCAL_INCOMPLETE_RESPONSE) return
                 if (retryFloor == null || retryFloor < MIN_SUGGESTIONS) throw error
             }
         }
         pass(retryFloor = null)
-        // Retry once: LocalModelService samples with seed -1, a fresh llama.cpp seed per call.
+        // The retry keeps the lines already emitted and starts a fresh completion.
         if (state.emitted < SUGGESTION_COUNT) pass(retryFloor = state.emitted)
         requireMinimumLocalSuggestions(state.emitted, state.accepted, constraint?.lineFilter)
     }
@@ -778,7 +791,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
             if (!service.isLoaded) {
                 throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
             }
-            service.generateResponse(buildLocalSynonymsPrompt(target, lineContext, limit))
+            service.generateResponse(buildLocalSynonymsPrompt(target, lineContext, limit), LocalModelService.SYNONYM_TOKENS)
         } else {
             val prompt = buildSynonymsPrompt(target, lineContext, limit)
             callCloudRaw(provider, apiKey, modelId, prompt)
@@ -816,8 +829,16 @@ Respond ONLY with a JSON object of the form {"synonyms": ["..."]}. No code fence
     internal fun buildLocalSynonymsPrompt(word: String, lineContext: String, limit: Int): String =
         buildLocalSynonymsUserPrompt(word, lineContext, limit)
 
+    private fun centeredLine(line: String, word: String, limit: Int): String {
+        if (line.length <= limit) return line
+        val index = Regex("(?<![\\\\p{L}\\\\p{N}'-])" + Regex.escape(word) + "(?![\\\\p{L}\\\\p{N}'-])",
+            RegexOption.IGNORE_CASE).find(line)?.range?.first
+        val start = index?.let { (it - (limit - word.length) / 2).coerceIn(0, line.length - limit) } ?: 0
+        return line.substring(start, start + limit).dropWhile { it.isLowSurrogate() }.dropLastWhile { it.isHighSurrogate() }
+    }
+
     internal fun buildLocalSynonymsUserPrompt(word: String, lineContext: String, limit: Int): String {
-        val contextLine = lineContext.trim().take(180)
+        val contextLine = centeredLine(lineContext.trim(), word, 180)
         val contextBlock = if (contextLine.isEmpty()) {
             "(no surrounding line)"
         } else {
@@ -894,7 +915,8 @@ Rules:
                 selection = selection,
                 currentSection = currentSection,
                 selectionStart = selectionStart,
-                rejectedCandidates = rejectedCandidates
+                rejectedCandidates = rejectedCandidates,
+                useWholeSongContext = useWholeSongContext
             )
         } else {
             val prompt = buildRewritePrompt(
@@ -950,14 +972,18 @@ Respond ONLY with a JSON object of the form {"rewrite": "..."}. No code fences.
         selection: String,
         currentSection: SongSection = SongSection.UNKNOWN,
         selectionStart: Int? = null,
-        rejectedCandidates: Set<String> = emptySet()
+        rejectedCandidates: Set<String> = emptySet(),
+        useWholeSongContext: Boolean = false,
+        lyricLimit: Int = Int.MAX_VALUE
     ): String = buildLocalRewriteUserPrompt(
             action,
             lyrics,
             selection,
             currentSection,
             selectionStart,
-            rejectedCandidates
+            rejectedCandidates,
+            useWholeSongContext,
+            lyricLimit
         )
 
     internal fun buildLocalRewriteUserPrompt(
@@ -966,24 +992,36 @@ Respond ONLY with a JSON object of the form {"rewrite": "..."}. No code fences.
         selection: String,
         currentSection: SongSection = SongSection.UNKNOWN,
         selectionStart: Int? = null,
-        rejectedCandidates: Set<String> = emptySet()
+        rejectedCandidates: Set<String> = emptySet(),
+        useWholeSongContext: Boolean = false,
+        lyricLimit: Int = Int.MAX_VALUE
     ): String {
-        val lyricContext = localLyricsContext(lyrics, useWholeSongContext = false)
+        val lyricContext = limitLyricContext(localRewriteLyricsContext(lyrics, selectionStart, selection, useWholeSongContext), lyricLimit)
         val singleWord = isSingleWordSelection(selection)
-        val selectedLine = selectionStart
+        val selectedLine = selectionStart?.takeIf { singleWord }
             ?.let { lyricLineAt(lyrics, it) }
             ?.takeIf { it.isNotBlank() }
+            ?.let { if (lyricLimit == Int.MAX_VALUE) it else centeredLine(it, selection, 180) }
+        val instructionText = if (singleWord && action == RewriteAction.HARDER_RHYME) {
+            "Replace this line-ending word with a stronger, fresher rhyming word that keeps the rhyme sound of \"$selection\" and fits the line's meaning and meter."
+        } else action.instruction
         val taskLine = if (singleWord) {
             "Task: replace the selected word with a different word that fits the song."
         } else {
             "Task: rewrite the selected passage from the user's song."
         }
-        val rejectedKeys = rewriteRejectKeys(selection, rejectedCandidates)
+        val originalKey = canonicalWordKey(selection)
+        val rejectedKeys = (rewriteRejectKeys(selection, rejectedCandidates) - originalKey).sorted() +
+            listOfNotNull(originalKey.takeIf(String::isNotBlank))
         val rejectedRule = if (singleWord && rejectedKeys.isNotEmpty()) {
             "- Do not return any of these rejected words: ${rejectedKeys.joinToString(", ")}."
         } else {
             ""
         }
+        val rejectedPassages = rejectedCandidates.filter { it.isNotBlank() && it != selection }.sorted().takeLast(4)
+            .map { it.trim().replace(Regex("\\s+"), " ").takeUtf16CodeUnits(96) }
+        val passageRule = if (!singleWord && rejectedPassages.isNotEmpty())
+            "- Do not repeat any of these rejected rewrites: ${rejectedPassages.joinToString(" | ")}.\n" else ""
         val selectedLineCount = selection.lines().size
         val selectedLineNoun = if (selectedLineCount == 1) "line" else "lines"
         val outputRules = if (singleWord) {
@@ -999,7 +1037,7 @@ $rejectedRule
 - Output the rewritten passage only.
 - Return exactly $selectedLineCount $selectedLineNoun.
 - Preserve line breaks if the selection has multiple lines.
-- No quotes, no markdown, no labels, no commentary.
+${passageRule}- No quotes, no markdown, no labels, no commentary.
 """.trimIndent()
         }
         return """
@@ -1009,7 +1047,7 @@ $taskLine
 Current song section: ${currentSection.displayName}.
 ${currentSection.promptHint}
 Action: ${action.label}.
-Instruction: ${action.instruction}
+Instruction: $instructionText
 
 Lyrics context:
 ${"\"\"\""}
@@ -1092,44 +1130,43 @@ $outputRules
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>
+        rejectedCandidates: Set<String>,
+        useWholeSongContext: Boolean
     ): String {
+        val singleWord = isSingleWordSelection(selection)
+        val context = if (singleWord) singleWordRewriteContext(lyrics, selection, selectionStart) else null
+        if (action == RewriteAction.HARDER_RHYME && context?.isLineEnding == false) {
+            throw RuntimeException("No safe rhyme. Select the line.")
+        }
         val service = localModelService
             ?: throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
         if (!service.isLoaded) {
             throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
         }
 
-        if (!isSingleWordSelection(selection)) {
-            val prompt = buildLocalRewritePrompt(
-                action,
-                lyrics,
-                selection,
-                currentSection,
-                selectionStart
-            )
-            val parsed = cleanLocalRewrite(service.generateResponse(prompt), selection)
+        suspend fun generate(rejected: Set<String>): String {
+            val prompts = sequenceOf(Int.MAX_VALUE, 700, 350, 0).map { limit ->
+                buildLocalRewritePrompt(action, lyrics, selection, currentSection, selectionStart,
+                    rejected, useWholeSongContext, limit)
+            }
+            val maxTokens = if (singleWord) LocalModelService.WORD_TOKENS else LocalModelService.PASSAGE_TOKENS
+            return cleanLocalRewrite(service.streamResponse(prompts, maxTokens).toList().joinToString(""), selection)
+        }
+
+        if (!singleWord) {
+            val parsed = generate(rejectedCandidates)
             if (parsed.isBlank()) {
                 throw RuntimeException("Local model returned no rewrite. Try a different model or use a cloud provider.")
             }
-            if (normalizeSuggestionKey(parsed) == normalizeSuggestionKey(selection)) {
-                throw RuntimeException("Local model returned the original text unchanged. Try again or use a cloud provider.")
+            if (rejectedCandidates.any { normalizeSuggestionKey(parsed) == normalizeSuggestionKey(it) }) {
+                throw RuntimeException("Local model repeated a rejected rewrite. Try again or use a cloud provider.")
             }
             return parsed
         }
 
-        val context = singleWordRewriteContext(lyrics, selection, selectionStart)
         val rejectedKeys = rewriteRejectKeys(selection, rejectedCandidates).toMutableSet()
         repeat(LOCAL_REWRITE_ATTEMPTS) {
-            val prompt = buildLocalRewritePrompt(
-                action = action,
-                lyrics = lyrics,
-                selection = selection,
-                currentSection = currentSection,
-                selectionStart = selectionStart,
-                rejectedCandidates = rejectedKeys
-            )
-            val parsed = cleanLocalRewrite(service.generateResponse(prompt), selection)
+            val parsed = generate(rejectedKeys)
             val accepted = acceptLocalSingleWordRewrite(parsed, selection, action, context, rejectedKeys)
             if (accepted.isNotBlank()) return accepted
             canonicalWordKey(parsed).takeIf { it.isNotBlank() }?.let { rejectedKeys += it }
@@ -1181,7 +1218,7 @@ $outputRules
     ): SingleWordRewriteContext? {
         val start = selectionStart ?: return null
         if (start !in 0..lyrics.length) return null
-        val lineStart = lyrics.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineStart = lyrics.lastIndexOf('\n', start - 1).let { if (it < 0) 0 else it + 1 }
         val lineEnd = lyrics.indexOf('\n', start).let { if (it < 0) lyrics.length else it }
         val line = lyrics.substring(lineStart, lineEnd)
         val relativeStart = start - lineStart
@@ -1235,7 +1272,7 @@ $outputRules
 
     private fun lyricLineAt(lyrics: String, selectionStart: Int): String {
         val start = selectionStart.coerceIn(0, lyrics.length)
-        val lineStart = lyrics.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val lineStart = lyrics.lastIndexOf('\n', start - 1).let { if (it < 0) 0 else it + 1 }
         val lineEnd = lyrics.indexOf('\n', start).let { if (it < 0) lyrics.length else it }
         return lyrics.substring(lineStart, lineEnd).trim()
     }
@@ -1321,6 +1358,18 @@ $outputRules
         return isChorusRepeat && endWord.isNotEmpty() && endWord in constraint.chorusEndWords
     }
 
+    internal fun localSuggestionPromptCandidates(build: (Int, Boolean, Int) -> String): Sequence<String> = sequence {
+        for (limit in listOf(Int.MAX_VALUE, 700, 350, 0)) yield(build(limit, true, Int.MAX_VALUE))
+        yield(build(0, false, Int.MAX_VALUE))
+        for (limit in listOf(320, 96, 0)) yield(build(0, false, limit))
+    }
+
+    private fun limitLyricContext(context: String, limit: Int): String = when {
+        limit == 0 -> ""
+        context.length <= limit -> context
+        else -> localLyricWindow(context, null, limit, 0)
+    }
+
     internal fun buildLocalPrompt(
         theme: String,
         lyrics: String,
@@ -1332,7 +1381,10 @@ $outputRules
         complexity: RhymeComplexity,
         useWholeSongContext: Boolean,
         constraint: SuggestionRhymeConstraint? = null,
-        cursorLine: Int? = null
+        cursorLine: Int? = null,
+        sectionRef: SectionRef? = constraint?.sectionRef,
+        lyricLimit: Int = Int.MAX_VALUE,
+        includeExcerpt: Boolean = true
     ): String = buildLocalSuggestionUserPrompt(
             theme,
             lyrics,
@@ -1344,7 +1396,10 @@ $outputRules
             complexity,
             useWholeSongContext,
             constraint,
-            cursorLine
+            cursorLine,
+            sectionRef,
+            lyricLimit,
+            includeExcerpt
         )
 
     /**
@@ -1370,7 +1425,10 @@ $outputRules
         complexity: RhymeComplexity,
         useWholeSongContext: Boolean,
         constraint: SuggestionRhymeConstraint? = null,
-        cursorLine: Int? = null
+        cursorLine: Int? = null,
+        sectionRef: SectionRef? = constraint?.sectionRef,
+        lyricLimit: Int = Int.MAX_VALUE,
+        includeExcerpt: Boolean = true
     ): String {
         val rhymeHint = if (targetRhymeLine != null) {
             "End every suggestion with a ${rhymeType.displayName.lowercase()} for: \"$targetRhymeLine\"."
@@ -1388,8 +1446,8 @@ $outputRules
             "Use the immediate stanza, rhyme target, and theme first."
         }
         val effectiveTheme = if (theme.isNotBlank()) theme.trim() else "Infer from the lyrics."
-        val lyricContext = localLyricsContext(lyrics, useWholeSongContext, cursorLine)
-        val sectionDirective = buildSectionDirective(constraint?.sectionRef, lyrics)
+        val lyricContext = limitLyricContext(localLyricsContext(lyrics, useWholeSongContext, cursorLine), lyricLimit)
+        val sectionDirective = buildSectionDirective(sectionRef, lyrics, useWholeSongContext, cursorLine, includeExcerpt)
         val endWordRule = localEndWordRule(constraint?.candidateWords)
         return """
 You are RhymeAI's on-device songwriting assistant.
@@ -1494,56 +1552,51 @@ $endWordRule
      * stanza being written. `cursorLine` is the editor line the cursor is on
      * (`NextLinePlacement.cursorLineIndex`); null means the last line.
      */
-    internal fun localLyricsContext(lyrics: String, useWholeSongContext: Boolean, cursorLine: Int? = null): String =
-        if (useWholeSongContext) {
-            localLyricWindow(lyrics, cursorLine, LOCAL_WHOLE_SONG_HEAD_CHARS + LOCAL_WHOLE_SONG_TAIL_CHARS, LOCAL_WHOLE_SONG_HEAD_CHARS)
-        } else {
-            localLyricWindow(lyrics, cursorLine, LOCAL_RECENT_CONTEXT_CHARS, 0)
-        }
+    internal fun localLyricsContext(lyrics: String, useWholeSongContext: Boolean, cursorLine: Int? = null): String {
+        val lines = lyrics.split('\n')
+        val c = (cursorLine ?: lines.lastIndex).coerceIn(lines.indices)
+        val start = if (useWholeSongContext) 0 else stanzaStart(lines, c)
+        val prefix = lines.subList(start, c + 1).joinToString("\n")
+        val head = if (useWholeSongContext) LOCAL_WHOLE_SONG_HEAD_CHARS else 0
+        val budget = if (useWholeSongContext) head + LOCAL_WHOLE_SONG_TAIL_CHARS else LOCAL_RECENT_CONTEXT_CHARS
+        return localLyricWindow(prefix, c - start, budget, head)
+    }
 
-    /**
-     * Lyrics over [budget] characters keep, in order: the cursor's blank-line-delimited
-     * stanza plus the lines either side of the cursor; the opening lines up to
-     * [headBudget]; then the lines nearest that window, one above then one below,
-     * until the budget is spent. Each skipped run that holds a lyric becomes one
-     * marker line, and room for two markers is reserved, so the result never exceeds
-     * [budget]. A stanza too long for the budget keeps only the cursor's neighbours
-     * before the nearest-line fill, and if those are still too long, only the cursor
-     * line. A cursor line longer than the budget keeps its end (where the next line is
-     * inserted) after a marker; the cut never starts on a low surrogate. Byte-identical to iOS `AIService.localLyricWindow`
-     * and `finetune/eval/prompts.py` (shared fixture: shared/fixtures/local-lyric-window-v1.json).
-     */
+    private fun stanzaStart(lines: List<String>, cursor: Int): Int {
+        for (i in cursor downTo 0) {
+            if (i < cursor && lines[i].isBlank()) return i + 1
+            if (SectionMap.headerTitle(lines[i]) != null) return i
+        }
+        return 0
+    }
+
+    internal fun localRewriteLyricsContext(
+        lyrics: String, selectionStart: Int?, selection: String, useWholeSongContext: Boolean
+    ): String {
+        val endLine = selectionStart?.let { start ->
+            lyrics.take(start.coerceIn(0, lyrics.length)).count { it == '\n' } + selection.count { it == '\n' }
+        }
+        return localLyricsContext(lyrics, useWholeSongContext, endLine)
+    }
+
     internal fun localLyricWindow(lyrics: String, cursorLine: Int?, budget: Int, headBudget: Int): String {
-        val trimmed = lyrics.trim()
-        if (trimmed.length <= budget) return trimmed
-        val lines = lyrics.split("\n")
-        val last = lines.lastIndex
-        val c = (cursorLine ?: last).coerceIn(0, last)
-        val lineBudget = budget - 2 * (LOCAL_TRIM_MARKER.length + 1)
+        val allLines = lyrics.split('\n')
+        val c = (cursorLine ?: allLines.lastIndex).coerceIn(allLines.indices)
+        val lines = allLines.subList(0, c + 1)
+        val prefix = lines.joinToString("\n").trim()
+        if (prefix.length <= budget) return prefix
+        val lineBudget = (budget - 2 * (LOCAL_TRIM_MARKER.length + 1)).coerceAtLeast(1)
         fun cost(i: Int) = lines[i].length + 1
-        fun blank(i: Int) = lines[i].isBlank()
-        fun cost(range: IntRange) = range.sumOf { cost(it) }
+        fun costFrom(start: Int) = (start..c).sumOf { cost(it) }
 
-        val blockStart = (c - 1 downTo 0).firstOrNull { blank(it) }?.plus(1) ?: 0
-        val blockEnd = if (blank(c)) c else (c + 1..last).firstOrNull { blank(it) }?.minus(1) ?: last
-        var lo = minOf(blockStart, maxOf(c - 1, 0))
-        var hi = maxOf(blockEnd, minOf(c + 1, last))
-        if (cost(lo..hi) > lineBudget) {
-            lo = maxOf(c - 1, 0)
-            hi = minOf(c + 1, last)
+        var lo = stanzaStart(lines, c)
+        if (costFrom(lo) > lineBudget) lo = maxOf(c - 1, 0)
+        if (costFrom(lo) > lineBudget) lo = c
+        if (cost(c) > lineBudget) {
+            val cut = lines[c].takeLast(lineBudget - 1).dropWhile { it.isLowSurrogate() }
+            return "$LOCAL_TRIM_MARKER\n$cut".trim()
         }
-        if (cost(lo..hi) > lineBudget) {
-            lo = c
-            hi = c
-        }
-        val cut: String? = if (cost(c) > lineBudget) {
-            val line = lines[c]
-            var start = line.length - (lineBudget - 1)
-            if (line[start].isLowSurrogate()) start++
-            line.substring(start)
-        } else null
-        var used = if (cut != null) lineBudget else cost(lo..hi)
-
+        var used = costFrom(lo)
         var headCount = 0
         var headUsed = 0
         while (headCount < lo && headUsed + cost(headCount) <= headBudget && used + cost(headCount) <= lineBudget) {
@@ -1551,27 +1604,13 @@ $endWordRule
             used += cost(headCount)
             headCount++
         }
-
-        while (true) {
-            var grew = false
-            if (lo - 1 >= headCount && used + cost(lo - 1) <= lineBudget) {
-                lo--
-                used += cost(lo)
-                grew = true
-            }
-            if (hi + 1 <= last && used + cost(hi + 1) <= lineBudget) {
-                hi++
-                used += cost(hi)
-                grew = true
-            }
-            if (!grew) break
+        while (lo > headCount && used + cost(lo - 1) <= lineBudget) {
+            lo--
+            used += cost(lo)
         }
-
-        fun hasLyric(from: Int, until: Int) = (from until until).any { !blank(it) }
-        val out = lines.subList(0, headCount).toMutableList()
-        if (hasLyric(headCount, lo) || cut != null) out += LOCAL_TRIM_MARKER
-        out += (lo..hi).map { if (it == c) cut ?: lines[it] else lines[it] }
-        if (hasLyric(hi + 1, last + 1)) out += LOCAL_TRIM_MARKER
+        val out = lines.take(headCount).toMutableList()
+        if ((headCount until lo).any { lines[it].isNotBlank() }) out += LOCAL_TRIM_MARKER
+        out += lines.subList(lo, c + 1)
         return out.joinToString("\n").trim()
     }
 
@@ -1637,13 +1676,13 @@ $endWordRule
     private fun normalizeSuggestionKey(text: String): String =
         normalizedLinePattern.replace(text.lowercase().trim(), "")
 
-    private fun canonicalWordKey(text: String): String = text.trim().lowercase()
+    private fun canonicalWordKey(text: String): String = normalizeSuggestionKey(text)
 
     private fun isKnownSingleWord(
         word: String,
         dictionary: PronunciationDictionary = PronunciationDictionary.shared
     ): Boolean {
-        val key = canonicalWordKey(word)
+        val key = word.trim().lowercase()
         return word.length <= 32 &&
             isSingleWordSelection(word) &&
             key.isNotEmpty() &&

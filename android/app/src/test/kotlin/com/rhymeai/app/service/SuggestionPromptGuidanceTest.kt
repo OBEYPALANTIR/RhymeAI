@@ -293,12 +293,27 @@ class SuggestionPromptGuidanceTest {
         sequenceOf("../../$path", "../$path", path).map(::File).first(File::isFile)
 
     @Test
+    fun stanzaAndDirectiveFollowTheCursorWithoutARhymeTarget() {
+        val song = "[Verse]\nOld lyric\nVerse 2\nWrite here\nUnwritten line\n[Chorus]\nFuture hook"
+        assertEquals("[Verse]\nOld lyric", service.localLyricsContext(song, false, 1))
+        assertEquals("Verse 2\nWrite here", service.localLyricsContext(song, false, 3))
+        assertEquals("[Verse]\nOld lyric\nVerse 2\nWrite here", service.localLyricsContext(song, true, 3))
+        assertTrue(service.firstChorusEndWords(song, useWholeSongContext = false, cursorLine = 3).isEmpty())
+        assertEquals(setOf("hook"), service.firstChorusEndWords(song, useWholeSongContext = true, cursorLine = 3))
+        val prompt = service.buildLocalPrompt("", song, null, RhymeType.NEAR, "AABB", "B",
+            SongSection.VERSE, RhymeComplexity.MODERATE, false, cursorLine = 3,
+            sectionRef = com.rhymeai.app.util.SectionMap.parse(song).sectionAt(3))
+        assertContains(prompt, "This is Verse 2.")
+        assertFalse(prompt.contains("Future hook"))
+    }
+
+    @Test
     fun everyWindowStaysWithinBudget() {
         val songs = fixture().getValue("songs").jsonObject.mapValues { it.value.jsonPrimitive.content }
         for ((id, song) in songs) {
             val lineCount = song.split("\n").size
             for (cursor in (0 until lineCount).map<Int, Int?> { it } + null) {
-                for ((wholeSong, budget) in listOf(true to 3100, false to 2600)) {
+                for ((wholeSong, budget) in listOf(true to 1800, false to 1200)) {
                     val window = service.localLyricsContext(song, wholeSong, cursor)
                     assertTrue(window.length <= budget, "$id cursor=$cursor wholeSong=$wholeSong: ${window.length}")
                 }
@@ -361,7 +376,7 @@ class SuggestionPromptGuidanceTest {
             val expected = case.getValue("expected").jsonPrimitive.content
             val actual = service.localLyricsContext(songs.getValue(songId), wholeSong, cursor)
             assertEquals(expected, actual, name)
-            assertTrue(actual.length <= if (wholeSong) 3100 else 2600, name)
+            assertTrue(actual.length <= if (wholeSong) 1800 else 1200, name)
             if (songId == "main") {
                 // The cursor's stanza and the cursor line are always present.
                 val c = cursor ?: lines.lastIndex

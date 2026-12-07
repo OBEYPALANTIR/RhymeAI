@@ -42,6 +42,7 @@ void llama_rn_context_completion::rewind() {
     generated_text.reserve(parent_ctx->params.n_ctx);
     truncated = false;
     context_full = false;
+    decode_failed = false;
     stopped_eos = false;
     stopped_word = false;
     stopped_limit = false;
@@ -87,18 +88,21 @@ void llama_rn_context_completion::truncatePrompt(std::vector<llama_token> &promp
     prompt_tokens = new_tokens;
 }
 
+std::vector<llama_token> llama_rn_context_completion::tokenizePrompt(const std::string &text) const {
+    const auto vocab = llama_model_get_vocab(parent_ctx->model);
+    const bool special = llama_vocab_get_add_bos(vocab) || llama_model_has_encoder(parent_ctx->model);
+    return common_tokenize(parent_ctx->ctx, text, special, true);
+}
+
 void llama_rn_context_completion::loadPrompt(const std::vector<std::string> &media_paths) {
     bool has_media = !media_paths.empty();
 
     // Check if this is an encoder-decoder model (like T5)
     const bool is_enc_dec = llama_model_has_encoder(parent_ctx->model);
     const auto vocab = llama_model_get_vocab(parent_ctx->model);
-    const bool add_bos = llama_vocab_get_add_bos(vocab);
 
     if (!has_media) {
-        std::vector<llama_token> text_tokens;
-        // Text-only path - use modified tokenization for encoder-decoder models
-        text_tokens = ::common_tokenize(parent_ctx->ctx, parent_ctx->params.prompt, add_bos || is_enc_dec, true);
+        auto text_tokens = tokenizePrompt(parent_ctx->params.prompt);
         num_prompt_tokens = text_tokens.size();
 
         LOG_INFO("Prompt tokenized: %zu tokens", num_prompt_tokens);
@@ -178,6 +182,7 @@ void llama_rn_context_completion::loadPrompt(const std::vector<std::string> &med
                 int ret = llama_encode(parent_ctx->ctx, llama_batch_get_one(embd.data() + n_past_batch, n_eval));
                 if (ret < 0) {
                     LOG_ERROR("Failed to encode token batch, code: %d, n_eval: %d, n_past_batch: %d", ret, n_eval, n_past_batch);
+                    decode_failed = true;
                     has_next_token = false;
                     return;
                 }
@@ -281,6 +286,7 @@ completion_token_output llama_rn_context_completion::nextToken()
                 n_past,
                 parent_ctx->params.cpuparams.n_threads
             );
+            decode_failed = true;
             has_next_token = false;
             return result;
         }
@@ -426,11 +432,7 @@ completion_token_output llama_rn_context_completion::doCompletion()
         break;
     }
 
-    if (incomplete && !has_next_token)
-    {
-        has_next_token = true;
-        n_remain++;
-    }
+    // Never extend the token budget to complete a partial UTF-8 character.
 
     if (!has_next_token && n_remain == 0)
     {

@@ -305,24 +305,234 @@ struct LocalGenerationBoundaryTests {
         }
     }
 
-    @Test func localPromptRetainsLongStanzaAndWholeSongPolicy() {
+    /// Only lyrics up to the cursor are sent; off mode sends the cursor's stanza within
+    /// 1,200 UTF-16 units, whole-song mode the opening lines plus the stanza within 1,800.
+    @Test func localPromptSendsOnlyLyricsUpToTheCursor() {
         let service = AIService()
-        let stanza = ["FIRST CONTEXT DETAIL", String(repeating: "midnight ", count: 350), "LAST CONTEXT DETAIL"]
+        let lyrics = ["OPENING LINE", "", "FIRST CONTEXT DETAIL", String(repeating: "midnight ", count: 350),
+                      "LAST CONTEXT DETAIL", "", "LATER LINE AFTER CURSOR"].joined(separator: "\n")
         for wholeSong in [false, true] {
             let prompt = service.buildLocalSuggestionPromptForTest(
-                theme: "quiet harbor", lyrics: "FULL SONG CONTEXT", stanzaLines: stanza,
-                targetRhymeLine: nil, rhymeType: .perfect, rhymeScheme: "ABAB", currentLetter: "B",
-                currentSection: .verse, sectionOrdinal: 1, firstChorusLines: nil,
-                complexity: .complex, useWholeSongContext: wholeSong
+                theme: "quiet harbor", lyrics: lyrics, targetRhymeLine: nil, rhymeType: .perfect,
+                rhymeScheme: "ABAB", currentLetter: "B", currentSection: .verse, sectionOrdinal: 1,
+                firstChorusLines: nil, complexity: .complex, useWholeSongContext: wholeSong, cursorLineIndex: 4
             )
             #expect(prompt.contains("Rhyme scheme: \"ABAB\""))
             #expect(prompt.contains("Complexity: Complex"))
-            #expect(prompt.contains(wholeSong ? "FULL SONG CONTEXT" : "FIRST CONTEXT DETAIL"))
             #expect(prompt.contains("Theme: quiet harbor"))
-            if !wholeSong { #expect(!prompt.contains("FULL SONG CONTEXT")) }
+            #expect(prompt.contains("[Lyrics trimmed for on-device speed]\nLAST CONTEXT DETAIL\n\"\"\""))
+            #expect(!prompt.contains("LATER LINE AFTER CURSOR"))
+            #expect(!prompt.contains("midnight midnight"))
+            #expect(prompt.contains("OPENING LINE") == wholeSong)
+            #expect(prompt.contains("FIRST CONTEXT DETAIL") == wholeSong)
         }
     }
 
+    // MARK: - GGUF stop sequences, partial output, retry
+
+    @Test func stopBufferNeverLeaksASplitMarker() {
+        var buffer = LocalStopSequenceBuffer()
+        #expect(buffer.append("Moon on the water\n<tu") == "Moon on the water\n")
+        #expect(buffer.append("rn|>more") == "")
+        #expect(buffer.stopped)
+        #expect(buffer.append("ignored") == "")
+        #expect(buffer.flush() == "")
+
+        var legacy = LocalStopSequenceBuffer()
+        var emitted = ""
+        for piece in ["Line one\n<", "end_of", "_turn>", "after"] { emitted += legacy.append(piece) }
+        #expect(emitted == "Line one\n")
+        #expect(legacy.stopped)
+
+        var userTurn = LocalStopSequenceBuffer()
+        #expect(userTurn.append("done\n<|turn>") == "done\n")
+        #expect(userTurn.append("user\nnext") == "")
+        #expect(userTurn.stopped)
+
+        // Text that only starts like a marker is released once it cannot match, or at the end.
+        var plain = LocalStopSequenceBuffer()
+        #expect(plain.append("a <") == "a ")
+        #expect(plain.append("bold> line") == "<bold> line")
+        #expect(plain.append("<turn") == "")
+        #expect(!plain.stopped)
+        #expect(plain.flush() == "<turn")
+    }
+
+    /// A first pass cut short by a stray marker keeps its lines and the retry fills the set.
+    @Test func malformedFirstPassKeepsItsLinesAndTheRetryFillsTheSet() async throws {
+        let first = Array(Self.rhymes.prefix(4)).joined(separator: "\n") + "\n<|turn>model\n"
+        var lines: [String] = []
+        var calls = 0
+        for try await line in AIService().validatedLocalSuggestionStreamForTest(
+            chunks: [first], retryChunks: [Self.rhymes[4...].joined(separator: "\n") + "\n"],
+            lyrics: "Existing lyric", targetRhymeLine: Self.target, retryCalls: { calls = $0 }
+        ) { lines.append(line) }
+        #expect(lines == Self.rhymes)
+        #expect(calls == 2)
+    }
+
+    /// Greedy decoding (the macOS 12B V7 model) would repeat itself, so it gets no retry:
+    /// three or more valid lines are shown, fewer surface the first pass's error.
+    @Test func greedySamplingSkipsTheIdenticalRetry() async throws {
+        var lines: [String] = []
+        var calls = 0
+        let first = Array(Self.rhymes.prefix(4)) + ["<|turn>model"]
+        for try await line in AIService().validatedLocalSuggestionStreamForTest(
+            chunks: [first.joined(separator: "\n") + "\n"], retryChunks: [Self.rhymes.joined(separator: "\n")],
+            lyrics: "Existing lyric", targetRhymeLine: Self.target, retryAllowed: false, retryCalls: { calls = $0 }
+        ) { lines.append(line) }
+        #expect(lines == Array(Self.rhymes.prefix(4)))
+        #expect(calls == 1)
+
+        do {
+            for try await _ in AIService().validatedLocalSuggestionStreamForTest(
+                chunks: [(Array(Self.rhymes.prefix(2)) + ["<|turn>model"]).joined(separator: "\n") + "\n"],
+                lyrics: "Existing lyric", targetRhymeLine: Self.target, retryAllowed: false
+            ) {}
+            Issue.record("Expected the first pass's error")
+        } catch AIServiceError.decodingError {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
+    @Test func kvPrefixReuseAlwaysDecodesAtLeastOneToken() {
+        #expect(GGUFModelService.reusablePrefixLength(previous: [], current: [1, 2, 3]) == 0)
+        #expect(GGUFModelService.reusablePrefixLength(previous: [1, 2, 9, 9, 9], current: [1, 2, 3, 4]) == 2)
+        #expect(GGUFModelService.reusablePrefixLength(previous: [1, 2, 3], current: [1, 2, 3]) == 2)
+        #expect(GGUFModelService.reusablePrefixLength(previous: [1, 2, 3, 4], current: [1, 2]) == 1)
+        #expect(GGUFModelService.reusablePrefixLength(previous: [5], current: [1, 2]) == 0)
+        #expect(GGUFModelService.cachePolicy == "reuse_kv_common_prefix_keep_model_resident")
+    }
+
+    @Test func samplerMatchesAndroidAndTheEvalGate() {
+        #expect(GGUFModelService.samplerTemperature == 0.7)
+        #expect(GGUFModelService.samplerTopK == 40)
+        #expect(GGUFModelService.samplerTopP == 0.95)
+        #expect(GGUFModelService.samplerMinP == 0.05)
+        #expect(AIService.suggestionMaxTokens == 384)
+        #expect(AIService.passageRewriteMaxTokens == 256)
+        #expect(AIService.singleWordRewriteMaxTokens == 64)
+        #expect(AIService.synonymMaxTokens == 128)
+    }
+
+    // MARK: - GGUF rewrites
+
+    private static let rewriteLyrics = "[Verse]\nThe city lights glow\nWe walk where rivers flow\n\n[Chorus]\nLATER PRIVATE LINE"
+
+    /// Byte-for-byte the Android `buildLocalRewriteUserPrompt` / eval `build_rewrite_prompt` shape.
+    @Test func ggufSingleWordRewritePromptMatchesTheTrainedContract() throws {
+        let start = (Self.rewriteLyrics as NSString).range(of: "glow").location
+        let prompt = AIService().buildGemmaRewritePromptForTest(
+            action: .harderRhyme, lyrics: Self.rewriteLyrics, selection: "glow", currentSection: .verse,
+            selectionStart: start, rejectedCandidates: ["shine", "glow"], useWholeSongContext: false
+        )
+        let expected = """
+        You are RhymeAI's on-device songwriting assistant.
+
+        Task: replace the selected word with a different word that fits the song.
+        Current song section: Verse.
+        \(SongSection.verse.promptHint)
+        Action: Harder Rhyme.
+        Instruction: Replace this line-ending word with a stronger, fresher rhyming word that keeps the rhyme sound of "glow" and fits the line's meaning and meter.
+
+        Lyrics context:
+        \"""
+        [Verse]
+        The city lights glow
+        \"""
+
+        Line containing the selected word:
+        \"""
+        The city lights glow
+        \"""
+
+        Selected passage to rewrite:
+        \"""
+        glow
+        \"""
+
+        Rules:
+        - Return exactly one replacement word.
+        - The replacement must be different from the selected word.
+        - Do not return "glow".
+        - Do not return any of these rejected words: shine, glow.
+        - No quotes, no markdown, no labels, no commentary.
+        """
+        #expect(prompt == expected)
+
+        let passage = AIService().buildGemmaRewritePromptForTest(
+            action: .punchUp, lyrics: Self.rewriteLyrics, selection: "The city lights glow\nWe walk where rivers flow",
+            currentSection: .verse, selectionStart: start - 16,
+            rejectedCandidates: ["The city lights glow\nWe walk where rivers flow", "Old  try\none"], useWholeSongContext: true
+        )
+        #expect(passage.contains("\nInstruction: \(RewriteAction.punchUp.instruction)\n"))
+        #expect(!passage.contains("Line containing the selected word"))
+        #expect(passage.contains("\"\"\"\n\n\nSelected passage to rewrite:\n"))
+        #expect(passage.contains("- Return exactly 2 lines.\n"))
+        #expect(passage.contains("- Do not repeat any of these rejected rewrites: Old try one.\n"))
+        #expect(!passage.contains("LATER PRIVATE LINE"))
+    }
+
+    @Test func ggufSingleWordRewriteAcceptsPunctuatedWordAndRetriesOnce() async throws {
+        let start = (Self.rewriteLyrics as NSString).range(of: "lights").location
+        let accepted = ScriptedGGUFRunner(responses: ["Glow."])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: Self.rewriteLyrics, selection: "lights", selectionStart: start, runner: accepted
+        ) == "Glow")
+        #expect(await accepted.maxTokens == [64])
+
+        let retried = ScriptedGGUFRunner(responses: ["zqxvplight", "lamps"])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: Self.rewriteLyrics, selection: "lights", selectionStart: start, runner: retried
+        ) == "lamps")
+        let prompts = await retried.prompts
+        #expect(prompts.count == 2)
+        #expect(prompts.last?.contains("- Do not return any of these rejected words: zqxvplight, lights.") == true)
+
+        let exhausted = ScriptedGGUFRunner(responses: ["lights", "zqxvplight", "never asked"])
+        await #expect(throws: AIServiceError.self) {
+            try await AIService().ggufRewriteForTest(
+                action: .rephrase, lyrics: Self.rewriteLyrics, selection: "lights", selectionStart: start, runner: exhausted
+            )
+        }
+        #expect(await exhausted.prompts.count == 2)
+    }
+
+    @Test func ggufHarderRhymeOnAnInternalWordFailsBeforeInference() async {
+        let runner = ScriptedGGUFRunner(responses: ["sights"])
+        do {
+            _ = try await AIService().ggufRewriteForTest(
+                action: .harderRhyme, lyrics: Self.rewriteLyrics, selection: "lights",
+                selectionStart: (Self.rewriteLyrics as NSString).range(of: "lights").location, runner: runner
+            )
+            Issue.record("Expected noSafeSingleWordRhyme")
+        } catch AIServiceError.noSafeSingleWordRhyme {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+        #expect(await runner.prompts.isEmpty)
+    }
+
+    @Test func ggufPassageRewriteRejectsARepeatedCandidateAndMarkup() async throws {
+        let selection = "The city lights glow"
+        let start = (Self.rewriteLyrics as NSString).range(of: selection).location
+        for response in ["The old rewrite here", "Bright <|turn> lights"] {
+            let runner = ScriptedGGUFRunner(responses: [response])
+            await #expect(throws: AIServiceError.self) {
+                try await AIService().ggufRewriteForTest(
+                    action: .rephrase, lyrics: Self.rewriteLyrics, selection: selection, selectionStart: start,
+                    rejectedCandidates: [selection, "The old rewrite here"], runner: runner
+                )
+            }
+        }
+        let fresh = ScriptedGGUFRunner(responses: ["\"The neon lamps burn\""])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: Self.rewriteLyrics, selection: selection, selectionStart: start,
+            rejectedCandidates: [selection], runner: fresh
+        ) == "The neon lamps burn")
+        #expect(await fresh.maxTokens == [256])
+    }
 
     @Test func cumulativeLocalSnapshotsPreserveCombiningScalars() throws {
         let previous = "cafe"
@@ -370,4 +580,29 @@ struct LocalGenerationBoundaryTests {
         }
     }
 
+}
+
+/// Returns scripted responses in order and records each prompt and output cap.
+private actor ScriptedGGUFRunner: LocalGGUFRunner {
+    nonisolated var isLoaded: Bool { true }
+    private var responses: [String]
+    private(set) var prompts: [String] = []
+    private(set) var maxTokens: [Int?] = []
+
+    init(responses: [String]) { self.responses = responses }
+
+    func loadModel(filePath: String) {}
+    func generate(prompt: String) -> String { responses.isEmpty ? "" : responses.removeFirst() }
+    func generate(prompt: String, loading filePath: String) -> String { generate(prompt: prompt) }
+    func generate(prompt: String, loading filePath: String, onChunk: @escaping @Sendable (String) -> Void) -> String {
+        generate(prompt: prompt)
+    }
+    func generate(
+        prompt: String, loading filePath: String, maxTokens: Int?, onChunk: @escaping @Sendable (String) -> Void
+    ) -> String {
+        prompts.append(prompt)
+        self.maxTokens.append(maxTokens)
+        return generate(prompt: prompt)
+    }
+    func unload() {}
 }

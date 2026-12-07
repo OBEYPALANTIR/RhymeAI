@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import org.nehuatl.llamacpp.ChatPromptSizeException
 import org.nehuatl.llamacpp.LlamaAndroid
 import java.io.File
 import java.nio.ByteBuffer
@@ -78,9 +79,46 @@ class LocalModelService : AutoCloseable {
         const val TEMPERATURE = 0.7
         const val TOP_K = 40
         const val TOP_P = 0.95
-        const val N_PREDICT = -1
+        const val MIN_P = 0.05
+        const val SUGGESTION_TOKENS = 384
+        const val PASSAGE_TOKENS = 256
+        const val WORD_TOKENS = 64
+        const val SYNONYM_TOKENS = 128
         const val IGNORE_EOS = false
         const val SEED = -1
+
+        fun fitPrompt(
+            candidates: Sequence<String>, maxTokens: Int,
+            format: (String) -> String,
+            countTokens: (String) -> Int = { it.toByteArray(Charsets.UTF_8).size + 1 }
+        ): Pair<String, String> {
+            require(maxTokens in 1 until CONTEXT_LENGTH)
+            for (prompt in candidates) {
+                val rendered = try {
+                    format(prompt)
+                } catch (_: ChatPromptSizeException) {
+                    continue
+                }
+                val count = countTokens(rendered)
+                check(count >= 0) { "Local model tokenization failed" }
+                if (count <= CONTEXT_LENGTH - maxTokens) return prompt to rendered
+            }
+            throw IllegalArgumentException("Local model context is too small for this request. Shorten the selection or rhyme target.")
+        }
+    }
+
+    private var previousSeed = SEED
+
+    @Synchronized
+    internal fun resolveSeed(requested: Int = SEED): Int {
+        var seed = requested
+        if (seed == SEED) {
+            do {
+                seed = kotlin.random.Random.nextInt(1, Int.MAX_VALUE)
+            } while (seed == previousSeed)
+        }
+        previousSeed = seed
+        return seed
     }
 
     private val modelMutex = Mutex()
@@ -209,7 +247,10 @@ class LocalModelService : AutoCloseable {
         }
     }
 
-    fun streamResponse(prompt: String): Flow<String> = channelFlow {
+    fun streamResponse(prompt: String, maxTokens: Int = SUGGESTION_TOKENS): Flow<String> =
+        streamResponse(sequenceOf(prompt), maxTokens)
+
+    internal fun streamResponse(candidates: Sequence<String>, maxTokens: Int): Flow<String> = channelFlow {
         withContext(Dispatchers.IO) {
             modelMutex.withLock {
                 check(!closed.get()) { "Service is closed" }
@@ -220,6 +261,9 @@ class LocalModelService : AutoCloseable {
                 if (!isLoaded || loadedContext == null || format == null || chatTemplate == null) {
                     throw IllegalStateException("No model loaded. Go to Settings to load a GGUF model file.")
                 }
+                val (prompt, renderedPrompt) = fitPrompt(candidates, maxTokens,
+                    format = { formatPrompt(engine, loadedContext, it, chatTemplate) },
+                    countTokens = { engine.countPromptTokens(loadedContext, it) })
                 val capture = pendingSyntheticCapture.getAndSet(null)
                 if (capture != null) {
                     check(BuildConfig.DEBUG)
@@ -230,7 +274,6 @@ class LocalModelService : AutoCloseable {
                         "Synthetic capture prompt did not match the armed fixture"
                     }
                 }
-                val renderedPrompt = formatPrompt(engine, loadedContext, prompt, chatTemplate)
 
                 val result = StringBuilder()
                 val tokenChannel = Channel<String>(Channel.UNLIMITED)
@@ -287,18 +330,20 @@ class LocalModelService : AutoCloseable {
                             "temperature" to TEMPERATURE,
                             "top_k" to TOP_K,
                             "top_p" to TOP_P,
-                            "n_predict" to N_PREDICT,
+                            "min_p" to MIN_P,
+                            "n_predict" to maxTokens,
                             "ignore_eos" to IGNORE_EOS,
-                            "seed" to (capture?.seed ?: SEED),
+                            "seed" to resolveSeed(capture?.seed ?: SEED),
                             "emit_partial_completion" to true
                         )
-                    ) ?: throw IllegalStateException("Local model generation failed")
+                    )
                 }
 
                 try {
-                    withTimeout(GENERATION_TIMEOUT_MS) { completionJob.await() }
+                    val status = withTimeout(GENERATION_TIMEOUT_MS) { completionJob.await() }
                     tokenChannel.close()
                     relayJob.join()
+                    if (status["stopped_limit"] == true && terminationReason == "eog") terminationReason = "maximumOutputTokens"
                 } catch (error: TimeoutCancellationException) {
                     terminationReason = "deadline"
                     throw IllegalStateException(
@@ -314,7 +359,7 @@ class LocalModelService : AutoCloseable {
                 } finally {
                     withContext(NonCancellable) {
                         activeTokenChannel = null
-                        tokenChannel.close()
+                        tokenChannel.cancel()
                         val stopFailure = runCatching {
                             withTimeout(STOP_TIMEOUT_MS) { engine.stopCompletion(loadedContext) }
                         }.exceptionOrNull()
@@ -351,8 +396,8 @@ class LocalModelService : AutoCloseable {
         }
     }.buffer(Channel.UNLIMITED)
 
-    suspend fun generateResponse(prompt: String): String =
-        streamResponse(prompt).toList().joinToString(separator = "")
+    suspend fun generateResponse(prompt: String, maxTokens: Int = SUGGESTION_TOKENS): String =
+        streamResponse(prompt, maxTokens).toList().joinToString(separator = "")
 
     internal suspend fun formatLoadedPromptForContract(
         prompt: String,
@@ -379,7 +424,7 @@ class LocalModelService : AutoCloseable {
             chatTemplate
         )
         if (renderedPrompt.toByteArray(Charsets.UTF_8).size >= MAX_FORMATTED_PROMPT_BYTES) {
-            throw IllegalStateException("Formatted local-model prompt is too large")
+            throw ChatPromptSizeException("Formatted local-model prompt is too large")
         }
         return renderedPrompt
     }

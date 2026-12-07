@@ -56,7 +56,9 @@ class FakeLlamaServer:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 recorded.append(("POST", self.path, body))
-                if self.path == "/completion":
+                if self.path == "/tokenize":
+                    self.reply({"tokens": [1] * (len(body["content"].encode()) // 3 + 1)})
+                elif self.path == "/completion":
                     self.reply({"content": "glow", "tokens_predicted": 1})
                 else:
                     self.reply({"choices": [{"message": {"content": "glow"}}]})
@@ -89,6 +91,30 @@ class FakeLlamaServer:
 
 
 class RequestEnvelopeTests(unittest.TestCase):
+    def test_preceding_windows_match_the_shared_fixture(self):
+        path = os.path.join(os.path.dirname(__file__), "../../shared/fixtures/local-lyric-window-v1.json")
+        with open(path, encoding="utf-8") as handle:
+            fixture = json.load(handle)
+        for case in fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(case["expected"], prompts.local_lyrics_context(
+                    fixture["songs"][case["song"]], case["useWholeSongContext"], case["cursorLine"]))
+
+    def test_token_budget_keeps_task_and_target_in_the_formatted_request(self):
+        case = dict(sample_cases()[0], theme="火" * 6000, lyrics="[Verse]\n" + "海" * 3000,
+                    section=("VERSE", 1), use_whole_song_context=True)
+        prepared = run_eval.prepare_case(case)
+        with FakeLlamaServer() as server:
+            fitted = run_eval.fitted_request(server.port, prepared, prompts.GEMMA4)
+            counts = [body for _, path, body in server.requests if path == "/tokenize"]
+        self.assertGreater(len(counts), 1)
+        self.assertTrue(all(body["add_special"] and body["parse_special"] for body in counts))
+        self.assertEqual(counts[-1]["content"], fitted)
+        self.assertLessEqual(len(fitted.encode()) // 3 + 1, 2048 - 384)
+        self.assertIn(case["target_rhyme_line"], fitted)
+        self.assertIn("Rules:", fitted)
+        self.assertNotIn("海", fitted)
+
     def test_eval_request_is_the_app_envelope_byte_for_byte(self):
         with FakeLlamaServer() as server:
             for case in sample_cases():
@@ -96,9 +122,13 @@ class RequestEnvelopeTests(unittest.TestCase):
                 user_prompt = prepared["user_prompt"]
                 self.assertFalse(any(m in user_prompt for m in prompts.TURN_MARKERS))
                 text = run_eval.request_text(prepared, prompts.GEMMA4)
-                run_eval.completion(server.port, text, [prompts.GEMMA4.end_of_turn])
+                max_tokens = run_eval.N_PREDICT[case["task"]]
+                run_eval.completion(server.port, text, [prompts.GEMMA4.end_of_turn], max_tokens)
                 _, path, body = server.last_post()
                 self.assertEqual(path, "/completion")
+                self.assertEqual(body["n_predict"], max_tokens)
+                self.assertEqual(body["temperature"], 0.7)
+                self.assertEqual(body["min_p"], 0.05)
                 self.assertEqual(body["prompt"].encode("utf-8"),
                                  app_request(user_prompt).encode("utf-8"))
                 self.assertEqual(body["stop"], ["<turn|>"])

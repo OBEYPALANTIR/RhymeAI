@@ -65,7 +65,7 @@ internal enum class FeatureHelp(
     ),
     WHOLE_SONG_CONTEXT(
         "Whole Song Context",
-        "Uses the full current lyric as context so suggestions fit the story, tone, and previous lines. Turning it off uses only the theme and target line."
+        "Gives the assistant broader song context. On device, it uses earlier lyrics through the cursor. Turning it off focuses on the current stanza, rhyme target, and theme."
     ),
     HIGHLIGHT_RHYMES(
         "Suggestion Rhymes",

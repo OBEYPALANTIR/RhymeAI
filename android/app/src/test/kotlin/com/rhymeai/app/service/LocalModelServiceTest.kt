@@ -21,6 +21,43 @@ import kotlin.test.assertTrue
 
 class LocalModelServiceTest {
     @Test
+    fun retriesResolvePositiveDistinctSeedsAndKeepExplicitCaptureSeed() {
+        val service = LocalModelService()
+        var previous = service.resolveSeed(37)
+        assertEquals(37, previous)
+        repeat(100) {
+            val next = service.resolveSeed()
+            assertTrue(next > 0 && next != previous)
+            previous = next
+        }
+    }
+
+    @Test
+    fun oversizedSongAndThemeFitAfterFormattingWithoutLosingTheTargetOrRules() {
+        val ai = AIService()
+        val target = "Hold the light"
+        val candidates = ai.localSuggestionPromptCandidates { limit, excerpt, themeLimit ->
+            ai.buildLocalPrompt("海".repeat(8000).takeUtf16CodeUnits(themeLimit), "夜".repeat(5000),
+                target, com.rhymeai.app.data.model.RhymeType.PERFECT, "ABAB", "A",
+                complexity = com.rhymeai.app.data.model.RhymeComplexity.MODERATE,
+                useWholeSongContext = true, lyricLimit = limit, includeExcerpt = excerpt)
+        }
+        // ASCII pieces are short; CJK pieces consume a full token each in this test tokenizer.
+        fun tokenCount(text: String) = text.count { it.code > 127 } + (text.filter { it.code <= 127 }.length + 2) / 3
+        val reserve = LocalModelService.SUGGESTION_TOKENS
+        val (_, rendered) = LocalModelService.fitPrompt(candidates, reserve, { "user\n$it\nmodel" }, ::tokenCount)
+        assertTrue(tokenCount(candidates.first()) > LocalModelService.CONTEXT_LENGTH - reserve)
+        assertTrue(tokenCount(rendered) <= LocalModelService.CONTEXT_LENGTH - reserve)
+        assertTrue(rendered.contains(target) && rendered.contains("Rules:") && rendered.contains("Task:"))
+        assertFalse(rendered.contains("夜"))
+        val limit = LocalModelService.CONTEXT_LENGTH - reserve
+        assertEquals("x", LocalModelService.fitPrompt(sequenceOf("x"), reserve, { it }, { limit }).first)
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            LocalModelService.fitPrompt(sequenceOf("x"), reserve, { it }, { limit + 1 })
+        }
+    }
+
+    @Test
     fun responseLimitNeverSplitsUtf16SurrogatePairs() {
         val text = "ab\uD83D\uDE00cd"
 

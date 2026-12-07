@@ -69,6 +69,7 @@ struct llama_rn_context_completion {
     std::vector<llama_token> embd;
     bool incomplete = false;
     bool context_full = false;
+    bool decode_failed = false;
     bool truncated = false;
     bool stopped_eos = false;
     bool stopped_word = false;
@@ -93,6 +94,7 @@ struct llama_rn_context_completion {
     void rewind();
     bool initSampling();
     void truncatePrompt(std::vector<llama_token> &prompt_tokens);
+    std::vector<llama_token> tokenizePrompt(const std::string &text) const;
     void loadPrompt(const std::vector<std::string> &media_paths);
     void beginCompletion();
     void beginCompletion(int chat_format, common_reasoning_format reasoning_format, const std::string &generation_prompt = "", const std::string &chat_parser = "");

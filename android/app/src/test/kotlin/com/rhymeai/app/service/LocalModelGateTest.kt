@@ -46,12 +46,11 @@ class LocalModelGateTest {
     private fun constraint(r: JsonObject): AIService.SuggestionRhymeConstraint? {
         if (r.str("task") != "suggestions") return null
         val c = r.getValue("inputs").jsonObject
-        val section = c["section"]?.takeUnless { it is JsonNull }?.jsonArray
-        val ref = section?.let { wanted -> SectionMap.parse(c.str("lyrics")).allSections.first {
-            it.type.name == wanted[0].jsonPrimitive.content && it.ordinal == wanted[1].jsonPrimitive.int
-        } }
+        val cursor = c.getValue("cursor_line").jsonPrimitive.int
+        val ref = SectionMap.parse(c.str("lyrics")).sectionAt(cursor)
+        val wholeSong = c.getValue("use_whole_song_context").jsonPrimitive.boolean
         return service.suggestionRhymeConstraint(c.nullString("target_rhyme_line"), RhymeType.valueOf(c.str("rhyme_type")),
-            PronunciationDictionary.shared, ref, service.firstChorusEndWords(c.str("lyrics")), RhymeComplexity.valueOf(c.str("complexity")))
+            PronunciationDictionary.shared, ref, service.firstChorusEndWords(c.str("lyrics"), useWholeSongContext = wholeSong, cursorLine = cursor), RhymeComplexity.valueOf(c.str("complexity")))
     }
 
     private fun rejected(c: JsonObject) = c["rejected_candidates"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet()
@@ -64,10 +63,12 @@ class LocalModelGateTest {
                 rhymeScheme=c.str("rhyme_scheme"), currentLetter=c.str("current_letter"),
                 currentSection=SongSection.valueOf(c.str("current_section")), complexity=RhymeComplexity.valueOf(c.str("complexity")),
                 useWholeSongContext=c.getValue("use_whole_song_context").jsonPrimitive.boolean, constraint=constraint(r),
-                cursorLine=c.getValue("cursor_line").jsonPrimitive.int)
+                cursorLine=c.getValue("cursor_line").jsonPrimitive.int,
+                sectionRef=SectionMap.parse(c.str("lyrics")).sectionAt(c.getValue("cursor_line").jsonPrimitive.int))
             "rewrite_passage", "rewrite_word" -> service.buildLocalRewritePrompt(
                 RewriteAction.valueOf(c.str("action")), c.str("lyrics"), c.str("selection"),
-                SongSection.valueOf(c.str("current_section")), c.getValue("selection_start").jsonPrimitive.int, rejects ?: rejected(c))
+                SongSection.valueOf(c.str("current_section")), c.getValue("selection_start").jsonPrimitive.int, rejects ?: rejected(c),
+                useWholeSongContext = c["use_whole_song_context"]?.jsonPrimitive?.boolean ?: false)
             "synonyms" -> service.buildLocalSynonymsPrompt(c.str("word"), c.str("line_context"), c.getValue("limit").jsonPrimitive.int)
             else -> error("Unknown gate task")
         }

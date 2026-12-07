@@ -162,26 +162,30 @@ struct SuggestionPromptGuidanceTests {
         #expect(lines.count == 300)
         #expect(fixture.songs["oneLongLine"]?.utf16.count == 4000)
         #expect(fixture.songs["longMiddleLine"]?.components(separatedBy: "\n").map(\.utf16.count) == [14, 4000, 16])
-        // iOS only trims whole-song context; with it off the cursor's stanza is sent untrimmed.
-        let cases = fixture.cases.filter(\.useWholeSongContext)
-        #expect(cases.count == 11)
+        #expect(fixture.cases.count == 22)
         #expect(fixture.songs["emojiLine"]?.utf16.count == 4000) // 2,000 non-BMP scalars
-        for testCase in cases {
-            let actual = AIService.localLyricWindow(
-                try #require(fixture.songs[testCase.song]),
-                cursorLine: testCase.cursorLine,
-                budget: AIService.localWholeSongHeadChars + AIService.localWholeSongTailChars,
-                headBudget: AIService.localWholeSongHeadChars
+        for testCase in fixture.cases {
+            let actual = AIService.localLyricsContext(
+                lyrics: try #require(fixture.songs[testCase.song]),
+                useWholeSongContext: testCase.useWholeSongContext,
+                cursorLineIndex: testCase.cursorLine
             )
             #expect(actual == testCase.expected, "\(testCase.name)")
-            #expect(actual.utf16.count <= 3100, "\(testCase.name)")
+            #expect(actual.utf16.count <= (testCase.useWholeSongContext ? 1800 : 1200), "\(testCase.name)")
             guard testCase.song == "main" else { continue }
+            // Preceding only: the line after the cursor never reaches the prompt.
             let c = testCase.cursorLine ?? lines.count - 1
-            let start = (0..<c).last(where: { lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }).map { $0 + 1 } ?? 0
+            if c + 1 < lines.count, !lines[c + 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                #expect(!actual.contains(lines[c + 1]), "\(testCase.name)")
+            }
+            // Off mode sends only the cursor's stanza, from its blank line or section header.
+            let start = AIService.stanzaStart(in: Array(lines[0...c]), cursor: c)
             let stanza = lines[start...c].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             #expect(actual.contains(stanza), "\(testCase.name)")
+            if !testCase.useWholeSongContext { #expect(actual == stanza, "\(testCase.name)") }
         }
-        #expect(AIService.localLyricWindow("  a\nb \n", cursorLine: nil, budget: 3100, headBudget: 900) == "a\nb")
+        #expect(AIService.localLyricWindow("  a\nb \n", cursorLine: nil, budget: 1800, headBudget: 450) == "a\nb")
+        #expect(AIService.localLyricWindow("a\nb\nc", cursorLine: 1, budget: 1800, headBudget: 450) == "a\nb")
 
         // Production path: the editor cursor reaches the built prompt.
         let middle = try #require(fixture.cases.first { $0.name == "middle_lyric_whole" })
@@ -201,22 +205,66 @@ struct SuggestionPromptGuidanceTests {
         for (id, song) in fixture.songs {
             let lineCount = song.components(separatedBy: "\n").count
             for cursor in (0..<lineCount).map(Optional.some) + [nil] {
-                let window = AIService.localLyricWindow(
-                    song,
-                    cursorLine: cursor,
-                    budget: AIService.localWholeSongHeadChars + AIService.localWholeSongTailChars,
-                    headBudget: AIService.localWholeSongHeadChars
-                )
-                #expect(window.utf16.count <= 3100, "\(id) cursor=\(String(describing: cursor))")
+                for wholeSong in [true, false] {
+                    let window = AIService.localLyricsContext(
+                        lyrics: song, useWholeSongContext: wholeSong, cursorLineIndex: cursor
+                    )
+                    #expect(window.utf16.count <= (wholeSong ? 1800 : 1200), "\(id) cursor=\(String(describing: cursor))")
+                }
             }
         }
     }
 
+    /// A rewrite's context ends at the selection's last line.
+    @Test func rewriteContextIsAnchoredAtTheSelection() {
+        let lyrics = "[Verse]\nfirst line here\nsecond line here\n\n[Chorus]\nlater private line"
+        let start = (lyrics as NSString).range(of: "second").location
+        for wholeSong in [true, false] {
+            let context = AIService.localRewriteLyricsContext(
+                lyrics: lyrics, selectionStart: start, selection: "second", useWholeSongContext: wholeSong
+            )
+            #expect(context == "[Verse]\nfirst line here\nsecond line here")
+        }
+        let passage = AIService.localRewriteLyricsContext(
+            lyrics: lyrics, selectionStart: (lyrics as NSString).range(of: "first").location,
+            selection: "first line here\nsecond", useWholeSongContext: false
+        )
+        #expect(passage == "[Verse]\nfirst line here\nsecond line here")
+        #expect(AIService.localRewriteLyricsContext(
+            lyrics: lyrics, selectionStart: nil, selection: "later", useWholeSongContext: false
+        ) == "[Chorus]\nlater private line")
+    }
 
-    /// Chorus consistency wins over the level: first-chorus end words stay at the
-    /// front of the allowed list at Simple and Complex, unfiltered by the level,
-    /// and the rest of the list follows the level rule (levelEndWords is not
-    /// reapplied after the merge).
+    /// The on-device suggestion prompt's wording matches Android and finetune/eval/prompts.py.
+    @Test func localPromptMatchesTrainedWording() throws {
+        let lyrics = "[Pre-Chorus]\nI keep the porch light on at home"
+        let prompt = AIService().buildLocalSuggestionPromptForTest(
+            theme: "", lyrics: lyrics, targetRhymeLine: target, rhymeType: .near, rhymeScheme: "AABB",
+            currentLetter: "A", currentSection: .unknown, sectionOrdinal: 1, firstChorusLines: nil,
+            useWholeSongContext: true
+        )
+        #expect(prompt.contains("\nEnd every suggestion with a near rhyme for: \"\(target)\".\n"))
+        #expect(prompt.contains("\nUse the whole-song context for story arc, recurring images, hook language, speaker perspective, tone, and vocabulary.\n"))
+        #expect(!prompt.contains("Current section label"))
+        #expect(!prompt.contains("Section-specific direction"))
+
+        // A later chorus quotes at most six first-chorus lines and 320 UTF-16 units.
+        let chorus = (1...8).map { "Hook line number \($0) " + String(repeating: "la ", count: 20) + "night" }
+        let chorusPrompt = AIService().buildLocalSuggestionPromptForTest(
+            theme: "", lyrics: lyrics, targetRhymeLine: "We burn so bright", rhymeType: .perfect,
+            rhymeScheme: "AABB", currentLetter: "A", currentSection: .chorus, sectionOrdinal: 2,
+            firstChorusLines: chorus, useWholeSongContext: true
+        )
+        let quote = AIService.utf16Prefix(chorus.prefix(6).joined(separator: "\n"), 320)
+        #expect(chorusPrompt.contains("established chorus:\n\(quote)\nEnd every suggestion"))
+        #expect(!chorusPrompt.contains("Hook line number 6"))
+        #expect(AIService.localChorusQuote(["🎵🎵"], charLimit: 3) == ["🎵"])
+    }
+
+    /// Chorus consistency wins over the level: rhyming first-chorus end words stay at
+    /// the front of the allowed list at Simple and Complex, unfiltered by the level,
+    /// the rest follows the level rule (levelEndWords is not reapplied after the
+    /// merge), and the merged list keeps the 12-word limit.
     @Test func chorusHookWordsStayInFrontAtEveryLevel() throws {
         let targetLine = "Yellow lights on a midnight road"
         for (level, hooks) in [
@@ -231,7 +279,8 @@ struct SuggestionPromptGuidanceTests {
             #expect(Array(constraint.words.prefix(hooks.count)) == hooks, "\(level.label) \(constraint.words)")
             let rest = Array(constraint.words.dropFirst(hooks.count))
             let levelList = RhymeConstraint.candidateEndWords(targetWord: "road", rhymeType: .perfect, complexity: level)
-            #expect(rest == levelList.filter { !hooks.contains($0) }, "\(level.label) \(rest)")
+            #expect(rest == Array(levelList.filter { !hooks.contains($0) }.prefix(12 - hooks.count)), "\(level.label) \(rest)")
+            #expect(constraint.words.count <= RhymeConstraint.candidateLimit)
             #expect(!rest.contains { hooks.contains($0) })
             switch level {
             case .simple:
@@ -276,23 +325,43 @@ struct SuggestionPromptGuidanceTests {
         #expect(long.words.count >= 6)
         #expect(localPrompt(targetLine: target).hasSuffix(Self.rulesWithList))
 
-        // A second chorus prepends every first-chorus end word, repeats included: six
-        // copies of "night" plus a short list still give fewer than six endings.
-        try #require(short.words.count <= 4, "silver list: \(short.words)")
+        // A second chorus promotes a rhyming first-chorus end word once, however often the
+        // chorus repeats it; a hook that does not rhyme with the target is not promoted.
         let chorusLines = Array(repeating: "We own the night", count: 6)
         let hook = try #require(AIService.rhymeConstraintWords(
+            targetRhymeLine: "I hold the light", rhymeType: .perfect,
+            currentSection: .chorus, firstChorusEndWords: AIService.endWords(of: chorusLines)
+        ))
+        #expect(hook.words.first == "night")
+        #expect(hook.words.filter { $0 == "night" }.count == 1)
+        #expect(hook.words.count <= RhymeConstraint.candidateLimit)
+        let unrelated = try #require(AIService.rhymeConstraintWords(
             targetRhymeLine: "I hold the silver", rhymeType: .perfect,
             currentSection: .chorus, firstChorusEndWords: AIService.endWords(of: chorusLines)
         ))
-        #expect(hook.words.count >= 6)
-        #expect(Set(hook.words.map { $0.lowercased() }).count < 6)
+        #expect(unrelated.words == short.words)
         let hookPrompt = AIService().buildLocalSuggestionPromptForTest(
             theme: "", lyrics: "I hold the silver", targetRhymeLine: "I hold the silver", rhymeType: .perfect,
             rhymeScheme: "AABB", currentLetter: "A", currentSection: .chorus, sectionOrdinal: 2,
             firstChorusLines: chorusLines, useWholeSongContext: true
         )
-        #expect(hookPrompt.contains("rhyming words: night, night, night, night, night, night, "))
+        #expect(!hookPrompt.contains("rhyming words: night"))
         #expect(hookPrompt.hasSuffix(Self.rulesHead + Self.fewerThanSixRule + "\n" + Self.rulesTail))
+    }
+
+    /// A near-rhyme prompt never leads with a hook that is a perfect rhyme of the target.
+    @Test func chorusHooksArePromotedOnlyForTheirOwnRelation() throws {
+        let hooks = ["night", "fight", "night"]
+        let perfect = try #require(AIService.rhymeConstraintWords(
+            targetRhymeLine: "I hold the light", rhymeType: .perfect, currentSection: .chorus, firstChorusEndWords: hooks
+        ))
+        #expect(Array(perfect.words.prefix(2)) == ["night", "fight"])
+        if let near = AIService.rhymeConstraintWords(
+            targetRhymeLine: "I hold the light", rhymeType: .near, currentSection: .chorus, firstChorusEndWords: hooks
+        ) {
+            #expect(!near.words.contains("night"))
+            #expect(!near.words.contains("fight"))
+        }
     }
 
     @Test func themeIsSentWithWholeSongContext() {

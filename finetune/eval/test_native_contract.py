@@ -63,15 +63,17 @@ def android_record(case, manifest, source_sha):
                 "chain": [
                     {"algorithm": "topK", "parameters": {"k": 40}},
                     {"algorithm": "topP", "parameters": {"p": 0.95, "minimumKeep": 1}},
+                    {"algorithm": "minP", "parameters": {"p": 0.05, "minimumKeep": 1}},
                     {"algorithm": "temperature", "parameters": {"value": 0.7}},
                     {"algorithm": "distribution", "parameters": {}},
                 ],
-                "seed": {"policy": "engineDefault", "value": -1},
+                "seed": {"policy": "randomPerRequest", "value": None},
             },
             "termination": {
                 "stopOnEog": True,
                 "stopSequences": [],
-                "maximumOutputTokens": None,
+                "maximumOutputTokens": {"suggestions": 384, "rewrite_passage": 256,
+                                        "rewrite_word": 64, "synonyms": 128}[case["requestKind"]],
                 "maximumResponseLength": 4096,
                 "responseLengthUnit": "utf16CodeUnits",
                 "deadlineMs": 120000,
@@ -158,7 +160,7 @@ class NativeContractTests(unittest.TestCase):
 
         drifted = copy.deepcopy(self.records)
         drifted[0]["generation"]["sampler"]["seed"]["value"] = 5
-        with self.assertRaisesRegex(native_contract.ContractError, "seed value differs"):
+        with self.assertRaisesRegex(native_contract.ContractError, "seed value must not be exported"):
             native_contract.validate_manifest_records(drifted, self.manifest)
 
         with self.assertRaisesRegex(native_contract.ContractError, "missing"):

@@ -143,7 +143,7 @@ class LocalSyntheticCaptureInstrumentedTest {
             rhymeType = fixture.rhymeType, rhymeScheme = fixture.scheme,
             currentLetter = fixture.letter, currentSection = fixture.section,
             complexity = RhymeComplexity.MODERATE, useWholeSongContext = false,
-            constraint = constraint
+            constraint = constraint, sectionRef = context.currentSectionRef
         )
         val native = Collections.synchronizedList(mutableListOf<Chunk>())
         val postBoundaryEmitted = Collections.synchronizedList(mutableListOf<Chunk>())
@@ -205,7 +205,7 @@ class LocalSyntheticCaptureInstrumentedTest {
             put("modelFileName", "gemma-4-E2B-it-rhymeai-Q4_K_M.gguf")
             put("modelSha256", modelSha)
             put("seed", seed)
-            put("normalUiSeed", LocalModelService.SEED)
+            put("normalUiSeedPolicy", "randomPerRequest")
             put("theme", fixture.theme)
             put("lyrics", fixture.lyrics)
             put("targetRhymeLine", fixture.targetLine)
@@ -290,6 +290,6 @@ class LocalSyntheticCaptureInstrumentedTest {
     private companion object {
         val EXPECTED_MODEL_SHA = com.rhymeai.app.ui.components.GEMMA_DOWNLOADS.first().sha256
         const val SHARED_MANIFEST_SHA =
-            "649b0a49e5a90626bf26ad6f66eb8b0979cd42992db5ff16ea51bf197e1acb2d"
+            "dd6725d7ee4f0831d6fec297f47ea1da599133c281d6db256c303d16cd59b9bd"
     }
 }

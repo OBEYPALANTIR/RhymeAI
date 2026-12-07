@@ -32,9 +32,9 @@ from . import scoring
 # ---------------------------------------------------------------------------
 
 SUGGESTION_COUNT = 6
-LOCAL_RECENT_CONTEXT_CHARS = 2600
-LOCAL_WHOLE_SONG_HEAD_CHARS = 900
-LOCAL_WHOLE_SONG_TAIL_CHARS = 2200
+LOCAL_RECENT_CONTEXT_CHARS = 1200
+LOCAL_WHOLE_SONG_HEAD_CHARS = 450
+LOCAL_WHOLE_SONG_TAIL_CHARS = 1350
 LOCAL_TRIM_MARKER = "[Lyrics trimmed for on-device speed]"
 LOCAL_SUGGESTION_INTENT = (
     "The writer is stuck on the next line and wants ideas to pick from, not a finished verse."
@@ -134,7 +134,7 @@ class SectionRef:
 
 _BRACKETED_HEADER = re.compile(r"^\s*\[(.+)]\s*$")
 _BARE_HEADER = re.compile(
-    r"^(verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro)(\s+\d+)?$",
+    r"^(verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro|refrain|interlude)(\s+\d+)?$",
     re.IGNORECASE,
 )
 
@@ -146,7 +146,7 @@ def parse_section_map(lyrics: str) -> List[SectionRef]:
     for idx, line in enumerate(lines):
         trimmed = line.strip()
         bracketed = _BRACKETED_HEADER.match(line)
-        if bracketed:
+        if bracketed and bracketed.group(1).strip():
             headers.append((idx, bracketed.group(1).strip()))
             continue
         if trimmed and _BARE_HEADER.fullmatch(trimmed):
@@ -199,13 +199,19 @@ class SuggestionRhymeConstraint:
 def _is_header_line(line: str) -> bool:
     """SectionMap.headerTitle(line) != null: a bracketed or bare section header."""
     trimmed = line.strip()
-    return bool(_BRACKETED_HEADER.match(line) or (trimmed and _BARE_HEADER.fullmatch(trimmed)))
+    bracketed = _BRACKETED_HEADER.fullmatch(trimmed)
+    return bool((bracketed and bracketed.group(1).strip()) or _BARE_HEADER.fullmatch(trimmed))
 
 
-def first_chorus_end_words(lyrics: str) -> List[str]:
+def _chorus_context(lyrics, whole_song, cursor_line):
+    return lyrics if whole_song else ""
+
+
+def first_chorus_end_words(lyrics: str, use_whole_song_context=True, cursor_line=None) -> List[str]:
     """AIService.firstChorusEndWords — normalized end-words of the first CHORUS
     section's lyric lines (its header skipped, as SectionMap.headerTitle does on
     Android), in document order (Kotlin builds a LinkedHashSet)."""
+    lyrics = _chorus_context(lyrics, use_whole_song_context, cursor_line)
     refs = parse_section_map(lyrics)
     first_chorus = next((r for r in refs if r.type == "CHORUS"), None)
     if first_chorus is None:
@@ -315,7 +321,7 @@ def _constraint_instruction(constraint: SuggestionRhymeConstraint) -> str:
     )
 
 
-def _build_section_directive(ref: Optional[SectionRef], lyrics: str) -> str:
+def _build_section_directive(ref: Optional[SectionRef], lyrics: str, whole_song=True, cursor_line=None, include_excerpt=True) -> str:
     """AIService.buildSectionDirective. Exact sentences are part of the
     iOS/Android prompt parity contract."""
     if ref is None:
@@ -330,13 +336,19 @@ def _build_section_directive(ref: Optional[SectionRef], lyrics: str) -> str:
     if ref.type == "CHORUS":
         if ref.ordinal < 2:
             return ""
-        chorus_lines = first_chorus_lines(lyrics)
-        chorus_block = ("\n" + "\n".join(chorus_lines)) if chorus_lines else ""
+        chorus_lines = first_chorus_lines(_chorus_context(lyrics, whole_song, cursor_line))[:6] if include_excerpt else []
+        if not chorus_lines:
+            return ""
+        chorus_block = "\n" + _utf16_slice("\n".join(chorus_lines), 0, 320)
         return (
             "This is the chorus (instance %d). Keep hook language and ending words "
             "consistent with the established chorus:%s\n" % (ref.ordinal, chorus_block)
         )
     return ""
+
+
+def _utf16_slice(text, start, length):
+    return text.encode("utf-16-le")[2 * start:2 * (start + length)].decode("utf-16-le", errors="ignore")
 
 
 def _utf16_len(text: str) -> int:
@@ -369,98 +381,73 @@ def local_end_word_rule(allowed_words: Optional[Sequence[str]]) -> str:
     return "- The allowed list has fewer than six words, so end words may repeat, but the six lines must still be six different ideas."
 
 
+def _stanza_start(lines, cursor):
+    for i in range(cursor, -1, -1):
+        if i < cursor and not lines[i].strip():
+            return i + 1
+        if _is_header_line(lines[i]):
+            return i
+    return 0
+
+
 def local_lyric_window(
     lyrics: str, cursor_line: Optional[int], budget: int, head_budget: int
 ) -> str:
-    """AIService.localLyricWindow (same name and rule in AIService.kt and AIService.swift).
-
-    Lyrics over `budget` characters keep, in order: the cursor's
-    blank-line-delimited stanza plus the lines either side of the cursor; the
-    opening lines up to `head_budget`; then the lines nearest that window,
-    one above then one below, until the budget is spent. Each skipped run
-    that holds a lyric becomes one marker line; room for two markers is
-    reserved, so the result never exceeds `budget`. A stanza too long for the
-    budget keeps only the cursor's neighbours before the nearest-line fill, and
-    if those are still too long, only the cursor line. A cursor line longer
-    than the budget keeps its end (where the next line is inserted) after a
-    marker. Lengths count UTF-16 units, as String.length (Kotlin) and
-    utf16.count (Swift) do, and a cut never splits a surrogate pair."""
-    trimmed = lyrics.strip()
-    if _utf16_len(trimmed) <= budget:
-        return trimmed
     lines = lyrics.split("\n")
-    last = len(lines) - 1
-    c = last if cursor_line is None else min(max(cursor_line, 0), last)
-    line_budget = budget - 2 * (len(LOCAL_TRIM_MARKER) + 1)
+    c = len(lines) - 1 if cursor_line is None else min(max(cursor_line, 0), len(lines) - 1)
+    lines = lines[:c + 1]
+    prefix = "\n".join(lines).strip()
+    if _utf16_len(prefix) <= budget:
+        return prefix
+    line_budget = max(1, budget - 2 * (len(LOCAL_TRIM_MARKER) + 1))
 
-    def cost(i: int) -> int:
+    def cost(i):
         return _utf16_len(lines[i]) + 1
 
-    def blank(i: int) -> bool:
-        return not lines[i].strip()
-
-    block_start = next((i + 1 for i in range(c - 1, -1, -1) if blank(i)), 0)
-    if blank(c):
-        block_end = c
-    else:
-        block_end = next((i - 1 for i in range(c + 1, last + 1) if blank(i)), last)
-    lo = min(block_start, max(c - 1, 0))
-    hi = max(block_end, min(c + 1, last))
-    if sum(cost(i) for i in range(lo, hi + 1)) > line_budget:
-        lo, hi = max(c - 1, 0), min(c + 1, last)
-    if sum(cost(i) for i in range(lo, hi + 1)) > line_budget:
-        lo, hi = c, c
-    cut = None
+    lo = _stanza_start(lines, c)
+    if sum(cost(i) for i in range(lo, c + 1)) > line_budget:
+        lo = max(c - 1, 0)
+    if sum(cost(i) for i in range(lo, c + 1)) > line_budget:
+        lo = c
     if cost(c) > line_budget:
-        cut = _utf16_suffix(lines[c], line_budget - 1)
-        used = line_budget
-    else:
-        used = sum(cost(i) for i in range(lo, hi + 1))
-
-    head_count = 0
-    head_used = 0
+        return (LOCAL_TRIM_MARKER + "\n" + _utf16_suffix(lines[c], line_budget - 1)).strip()
+    used = sum(cost(i) for i in range(lo, c + 1))
+    head_count = head_used = 0
     while head_count < lo and head_used + cost(head_count) <= head_budget and used + cost(head_count) <= line_budget:
         head_used += cost(head_count)
         used += cost(head_count)
         head_count += 1
-
-    while True:
-        grew = False
-        if lo - 1 >= head_count and used + cost(lo - 1) <= line_budget:
-            lo -= 1
-            used += cost(lo)
-            grew = True
-        if hi + 1 <= last and used + cost(hi + 1) <= line_budget:
-            hi += 1
-            used += cost(hi)
-            grew = True
-        if not grew:
-            break
-
-    def has_lyric(a: int, b: int) -> bool:
-        return any(not blank(i) for i in range(a, b))
+    while lo > head_count and used + cost(lo - 1) <= line_budget:
+        lo -= 1
+        used += cost(lo)
 
     out = lines[:head_count]
-    if has_lyric(head_count, lo) or cut is not None:
+    if any(line.strip() for line in lines[head_count:lo]):
         out.append(LOCAL_TRIM_MARKER)
-    out.extend(cut if cut is not None and i == c else lines[i] for i in range(lo, hi + 1))
-    if has_lyric(hi + 1, last + 1):
-        out.append(LOCAL_TRIM_MARKER)
-    return "\n".join(out).strip()
+    return "\n".join(out + lines[lo:]).strip()
 
 
 def local_lyrics_context(
     lyrics: str, use_whole_song_context: bool, cursor_line: Optional[int] = None
 ) -> str:
-    """AIService.localLyricsContext."""
+    lines = lyrics.split("\n")
+    c = len(lines) - 1 if cursor_line is None else min(max(cursor_line, 0), len(lines) - 1)
     if use_whole_song_context:
-        return local_lyric_window(
-            lyrics,
-            cursor_line,
-            LOCAL_WHOLE_SONG_HEAD_CHARS + LOCAL_WHOLE_SONG_TAIL_CHARS,
-            LOCAL_WHOLE_SONG_HEAD_CHARS,
-        )
-    return local_lyric_window(lyrics, cursor_line, LOCAL_RECENT_CONTEXT_CHARS, 0)
+        return local_lyric_window(lyrics, c, LOCAL_WHOLE_SONG_HEAD_CHARS + LOCAL_WHOLE_SONG_TAIL_CHARS,
+                                  LOCAL_WHOLE_SONG_HEAD_CHARS)
+    start = _stanza_start(lines, c)
+    return local_lyric_window("\n".join(lines[start:c + 1]), c - start, LOCAL_RECENT_CONTEXT_CHARS, 0)
+
+
+def _limit_lyric_context(context, limit):
+    if limit is None or _utf16_len(context) <= limit:
+        return context
+    return local_lyric_window(context, None, limit, 0) if limit else ""
+
+
+def local_rewrite_lyrics_context(lyrics, selection_start, selection, use_whole_song_context):
+    end = None if selection_start is None else lyrics[:max(0, selection_start)].count("\n") + selection.count("\n")
+    return local_lyrics_context(lyrics, use_whole_song_context, end)
 
 
 # ---------------------------------------------------------------------------
@@ -557,6 +544,9 @@ def build_suggestions_prompt(
     use_whole_song_context: bool = False,
     constraint: Optional[SuggestionRhymeConstraint] = None,
     cursor_line: Optional[int] = None,
+    section_ref: Optional[SectionRef] = None,
+    lyric_limit: Optional[int] = None,
+    include_excerpt: bool = True,
 ) -> str:
     """AIService.buildLocalPrompt, wrapped in the Gemma turn template."""
     rhyme_type_display = RHYME_TYPES[rhyme_type]
@@ -586,9 +576,9 @@ def build_suggestions_prompt(
     else:
         effective_theme = "Infer from the lyrics."
 
-    lyric_context = local_lyrics_context(lyrics, use_whole_song_context, cursor_line)
+    lyric_context = _limit_lyric_context(local_lyrics_context(lyrics, use_whole_song_context, cursor_line), lyric_limit)
     section_directive = _build_section_directive(
-        constraint.section_ref if constraint else None, lyrics
+        section_ref or (constraint.section_ref if constraint else None), lyrics, use_whole_song_context, cursor_line, include_excerpt
     )
     end_word_rule = local_end_word_rule(constraint.candidate_words if constraint else None)
 
@@ -646,20 +636,15 @@ def build_suggestions_prompt(
 
 
 def _rewrite_reject_keys(selection: str, rejected_candidates: Sequence[str]) -> List[str]:
-    """AIService.rewriteRejectKeys — LinkedHashSet order: rejected first, then
-    the selection's own key."""
-    ordered = []
-    for item in list(rejected_candidates) + [selection]:
-        key = scoring.normalize_suggestion_key(item)
-        if key and key not in ordered:
-            ordered.append(key)
-    return ordered
+    original = scoring.normalize_suggestion_key(selection)
+    rejected = {scoring.normalize_suggestion_key(item) for item in rejected_candidates}
+    return sorted(rejected - {original, ""}) + ([original] if original else [])
 
 
 def _lyric_line_at(lyrics: str, selection_start: int) -> str:
     """AIService.lyricLineAt."""
     start = max(0, min(selection_start, len(lyrics)))
-    line_start = lyrics.rfind("\n", 0, max(start - 1, 0) + 1)
+    line_start = lyrics.rfind("\n", 0, start)
     line_start = 0 if line_start < 0 else line_start + 1
     line_end = lyrics.find("\n", start)
     line_end = len(lyrics) if line_end < 0 else line_end
@@ -673,20 +658,26 @@ def build_rewrite_prompt(
     current_section: str = "UNKNOWN",
     selection_start: Optional[int] = None,
     rejected_candidates: Sequence[str] = (),
+    use_whole_song_context: bool = False,
+    lyric_limit: Optional[int] = None,
 ) -> str:
     """AIService.buildLocalRewritePrompt — passage AND single-word variants."""
     action_label, action_instruction = REWRITE_ACTIONS[action]
     section_display, section_hint = SONG_SECTIONS[current_section]
 
-    lyric_context = local_lyrics_context(lyrics, use_whole_song_context=False)
+    lyric_context = _limit_lyric_context(local_rewrite_lyrics_context(
+        lyrics, selection_start, selection, use_whole_song_context), lyric_limit)
     single_word = scoring.is_single_word(selection)
 
     selected_line = None
-    if selection_start is not None:
+    if single_word and selection_start is not None:
         line = _lyric_line_at(lyrics, selection_start)
         if line.strip():
-            selected_line = line
+            selected_line = line if lyric_limit is None else _centered_line(line, selection)
 
+    if single_word and action == "HARDER_RHYME":
+        action_instruction = ('Replace this line-ending word with a stronger, fresher rhyming word that keeps '
+                              'the rhyme sound of "%s" and fits the line\'s meaning and meter.' % selection)
     if single_word:
         task_line = "Task: replace the selected word with a different word that fits the song."
     else:
@@ -707,13 +698,16 @@ def build_rewrite_prompt(
             "- No quotes, no markdown, no labels, no commentary."
         ) % (selection, rejected_rule)
     else:
+        rejected = sorted({item for item in rejected_candidates if item.strip() and item != selection})[-4:]
+        passages = [_utf16_slice(re.sub(r"\s+", " ", item.strip()), 0, 96) for item in rejected]
+        passage_rule = "- Do not repeat any of these rejected rewrites: %s.\n" % " | ".join(passages) if passages else ""
         line_count = len(re.split(r"\r\n|\r|\n", selection))
         output_rules = (
             "- Output the rewritten passage only.\n"
             "- Return exactly %d %s.\n"
             "- Preserve line breaks if the selection has multiple lines.\n"
-            "- No quotes, no markdown, no labels, no commentary."
-        ) % (line_count, "line" if line_count == 1 else "lines")
+            "%s- No quotes, no markdown, no labels, no commentary."
+        ) % (line_count, "line" if line_count == 1 else "lines", passage_rule)
 
     if selected_line is not None:
         selected_line_block = 'Line containing the selected word:\n"""\n%s\n"""\n' % selected_line
@@ -756,10 +750,21 @@ def build_rewrite_prompt(
     return user_prompt
 
 
+def _centered_line(context_line, word):
+    units = _utf16_len(context_line)
+    if units > 180:
+        match = re.search(r"(?<![^\W_])(?<!['-])" + re.escape(word) + r"(?![^\W_]|['-])",
+                          context_line, re.IGNORECASE)
+        index = _utf16_len(context_line[:match.start()]) if match else 0
+        start = min(units - 180, max(0, index - (180 - _utf16_len(word)) // 2)) if match else 0
+        context_line = _utf16_slice(context_line, start, 180)
+    return context_line
+
+
 def build_synonyms_prompt(word: str, line_context: str, limit: int = SYNONYM_LIMIT_DEFAULT) -> str:
     """AIService.buildLocalSynonymsPrompt. NOTE: the app calls this with
     word.trim() (see getSynonyms)."""
-    context_line = line_context.strip()[:180]
+    context_line = _centered_line(line_context.strip(), word)
     context_block = context_line if context_line else "(no surrounding line)"
     user_prompt = (
         "You are RhymeAI's on-device word helper.\n"
