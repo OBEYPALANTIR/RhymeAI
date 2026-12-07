@@ -1202,8 +1202,14 @@ struct AIService {
         fitLevel: Int = 0
     ) -> String {
         // `selectionStart` counts Characters; "\r\n" is one Character, so count UTF-16 newlines.
+        // Trailing line endings on a full-line selection do not select the following line.
         func newlines<S: StringProtocol>(_ text: S) -> Int { text.utf16.reduce(0) { $1 == 10 ? $0 + 1 : $0 } }
-        let anchorEndLine = selectionStart.map { newlines(lyrics.prefix(max($0, 0))) + newlines(selection) }
+        var selectionUTF16 = selection.utf16[...]
+        while let last = selectionUTF16.last, last == 10 || last == 13 {
+            selectionUTF16 = selectionUTF16.dropLast()
+        }
+        let selectionNewlines = selectionUTF16.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+        let anchorEndLine = selectionStart.map { newlines(lyrics.prefix(max($0, 0))) + selectionNewlines }
         return localLyricsContext(
             lyrics: lyrics,
             useWholeSongContext: useWholeSongContext,

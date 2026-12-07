@@ -610,4 +610,19 @@ class AIServicePromptTest {
         assertContains(prompt, "and keep the art alive tonight")
         assertFalse(prompt.contains("we start the long road"))
     }
+
+    @Test
+    fun rewriteContextTrailingNewlineDoesNotIncludeFollowingLine() {
+        val service = AIService()
+        val lyrics = "[Verse]\nfirst line here\nsecond line here\n\n[Chorus]\nlater line"
+        val start = lyrics.indexOf("first")
+        assertEquals(
+            "[Verse]\nfirst line here",
+            service.localRewriteLyricsContext(lyrics, start, "first line here\n", useWholeSongContext = false)
+        )
+        assertEquals(
+            "[Verse]\nfirst line here",
+            service.localRewriteLyricsContext(lyrics, start, "first line here\r\n", useWholeSongContext = true)
+        )
+    }
 }
