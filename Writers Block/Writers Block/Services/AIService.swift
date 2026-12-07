@@ -1530,7 +1530,9 @@ struct AIService {
                 passage = String(passage.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             return passage
-                .components(separatedBy: .newlines)
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
                 .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "" : $0 }
                 .joined(separator: "\n")
         }
@@ -2600,8 +2602,13 @@ struct AIService {
     func validatedLocalPassage(_ raw: String, selection: String) throws -> String {
         guard !SynonymSanitizer.containsMarkupOrControl(raw) else { throw AIServiceError.decodingError }
         let passage = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = passage.components(separatedBy: .newlines)
-        let expected = selection.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).count
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = passage.components(separatedBy: "\n")
+        let normalizedSelection = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let expected = normalizedSelection.components(separatedBy: "\n").count
         guard lines.count == expected else {
             throw AIServiceError.incompleteResponse(expected: expected, actual: lines.count)
         }

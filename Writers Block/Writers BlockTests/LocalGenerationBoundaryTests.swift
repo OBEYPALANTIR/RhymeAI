@@ -542,6 +542,20 @@ struct LocalGenerationBoundaryTests {
             action: .rephrase, lyrics: stanzaLyrics, selection: stanzaSelection, selectionStart: stanzaStart,
             rejectedCandidates: [stanzaSelection], runner: multiStanza
         ) == "Opening verse line\n\nNext stanza line")
+
+        // CRLF line endings normalize to a single LF break rather than inserting a blank line.
+        let twoLineSelection = "First stanza line\nSecond stanza line"
+        let crlfOutput = ScriptedGGUFRunner(responses: ["Opening verse line\r\nNext stanza line"])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: twoLineSelection, selection: twoLineSelection, selectionStart: 0,
+            rejectedCandidates: [twoLineSelection], runner: crlfOutput
+        ) == "Opening verse line\nNext stanza line")
+        let crlfSelection = "First stanza line\r\nSecond stanza line"
+        let lfOutput = ScriptedGGUFRunner(responses: ["Opening verse line\nNext stanza line"])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: crlfSelection, selection: crlfSelection, selectionStart: 0,
+            rejectedCandidates: [crlfSelection], runner: lfOutput
+        ) == "Opening verse line\nNext stanza line")
     }
 
     @Test func cumulativeLocalSnapshotsPreserveCombiningScalars() throws {
