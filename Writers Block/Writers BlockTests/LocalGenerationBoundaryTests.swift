@@ -532,6 +532,16 @@ struct LocalGenerationBoundaryTests {
             rejectedCandidates: [selection], runner: fresh
         ) == "The neon lamps burn")
         #expect(await fresh.maxTokens == [256])
+
+        // Multi-stanza selections retain internal blank lines through GGUF rewrite cleaning.
+        let stanzaLyrics = "[Verse]\nFirst stanza line\n\nSecond stanza line\n[Chorus]\nLater line"
+        let stanzaSelection = "First stanza line\n\nSecond stanza line"
+        let stanzaStart = (stanzaLyrics as NSString).range(of: stanzaSelection).location
+        let multiStanza = ScriptedGGUFRunner(responses: ["Opening verse line\n\nNext stanza line"])
+        #expect(try await AIService().ggufRewriteForTest(
+            action: .rephrase, lyrics: stanzaLyrics, selection: stanzaSelection, selectionStart: stanzaStart,
+            rejectedCandidates: [stanzaSelection], runner: multiStanza
+        ) == "Opening verse line\n\nNext stanza line")
     }
 
     @Test func cumulativeLocalSnapshotsPreserveCombiningScalars() throws {

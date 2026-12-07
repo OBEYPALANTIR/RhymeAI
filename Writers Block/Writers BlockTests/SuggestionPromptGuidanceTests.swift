@@ -235,6 +235,11 @@ struct SuggestionPromptGuidanceTests {
             selection: "first line here\n", useWholeSongContext: false
         )
         #expect(trailingNewline == "[Verse]\nfirst line here")
+        let trailingCRLF = AIService.localRewriteLyricsContext(
+            lyrics: lyrics, selectionStart: (lyrics as NSString).range(of: "first").location,
+            selection: "first line here\r\n", useWholeSongContext: true
+        )
+        #expect(trailingCRLF == "[Verse]\nfirst line here")
         #expect(AIService.localRewriteLyricsContext(
             lyrics: lyrics, selectionStart: nil, selection: "later", useWholeSongContext: false
         ) == "[Chorus]\nlater private line")

@@ -1520,7 +1520,19 @@ struct AIService {
             try Task.checkCancellation()
             // Leaked control or markup fails the response; cleaning only strips harmless wrapping.
             guard !SynonymSanitizer.containsMarkupOrControl(raw) else { throw AIServiceError.decodingError }
-            return cleanLocalRewrite(raw, selection: selection)
+            if singleWord {
+                return cleanLocalRewrite(raw, selection: selection)
+            }
+            var passage = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (passage.hasPrefix("\"") && passage.hasSuffix("\"")) ||
+                (passage.hasPrefix("'") && passage.hasSuffix("'")),
+                passage.count >= 2 {
+                passage = String(passage.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return passage
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "" : $0 }
+                .joined(separator: "\n")
         }
 
         if !singleWord {
