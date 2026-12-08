@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenuItem
@@ -144,16 +143,13 @@ fun AssistantPanel(
         )
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        val scrollBody: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topPadding ->
+        val scrollBody: @Composable (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit = { topPadding, bottomPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(top = topPadding),
+                    // Inside the scroll, so content scrolls under both frosted bars and its end clears the bottom one.
+                    .padding(top = topPadding, bottom = bottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
@@ -683,24 +679,6 @@ fun AssistantPanel(
             }
         }
 
-        if (topBar != null) {
-            FrostedTopBarContainer(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                topBar = topBar,
-                content = scrollBody
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                scrollBody(0.dp)
-            }
-        }
-
         // The ink burst: the spinner bursts once when a request ends by itself
         // with at least one line. Stop, cancels and errors never move the count.
         val burstElapsed = remember { Animatable(InkBurstMotion.DURATION_MILLIS.toFloat()) }
@@ -728,107 +706,114 @@ fun AssistantPanel(
         val setupModel = !viewModel.isLoading &&
             viewModel.selectedProvider == com.rhymeai.app.service.AIProvider.LOCAL &&
             !viewModel.localSuggestionsReady
-        HorizontalDivider(color = colorScheme.outlineVariant)
-        Button(
-            onClick = {
-                when {
-                    setupModel -> onModelSetup()
-                    viewModel.isLoading -> viewModel.cancelSuggestions()
-                    else -> viewModel.getSuggestions()
-                }
-            },
-            enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
-            modifier = Modifier
-                .widthIn(max = DesignTokens.Drawer.expandedWidth)
-                .fillMaxWidth()
-                .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
-                .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
-                .height(DesignTokens.Touch.minTarget)
-                .onGloballyPositioned { buttonCoordinates.value = it }
-                // Above the button and unclipped, so the dots fly past it onto the panel.
-                .drawWithContent {
-                    drawContent()
-                    val centre = burstOrigin.value
-                    if (!centre.isSpecified) return@drawWithContent
-                    val reach = InkBurstMotion.REACH_DP.dp.toPx()
-                    InkBurstMotion.dots(burstElapsed.value).forEach { dot ->
-                        drawCircle(
-                            color = burstInk,
-                            radius = dot.radiusDp.dp.toPx(),
-                            center = centre + Offset(dot.x * reach, dot.y * reach),
-                            alpha = dot.alpha
-                        )
-                    }
-                }
-                .testTag("assistantPrimaryAction"),
-            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colorScheme.primary,
-                contentColor = colorScheme.onPrimary,
-                disabledContainerColor = colorScheme.surfaceVariant,
-                disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
-        ) {
-            // The label cross-fades in place on the state tier whenever the
-            // button's action changes; with animations off the swap is instant.
-            AnimatedContent(
-                targetState = when {
-                    setupModel -> PrimaryAction.SET_UP_MODEL
-                    viewModel.isLoading -> PrimaryAction.STOP
-                    else -> PrimaryAction.SUGGEST
-                },
-                transitionSpec = {
-                    if (animationsEnabled) {
-                        (fadeIn(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)) togetherWith
-                            fadeOut(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)))
-                            .using(SizeTransform(clip = false) { _, _ -> DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold) })
-                    } else {
-                        (EnterTransition.None togetherWith ExitTransition.None)
-                            .using(SizeTransform(clip = false) { _, _ -> snap() })
-                    }
-                },
-                contentAlignment = Alignment.Center,
-                label = "assistantPrimaryAction"
-            ) { action ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when (action) {
-                        PrimaryAction.STOP -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .size(DesignTokens.Indicator.spinnerMd)
-                                    .onGloballyPositioned { spinner ->
-                                        buttonCoordinates.value?.takeIf { it.isAttached }?.let { button ->
-                                            burstOrigin.value = button.localPositionOf(
-                                                spinner,
-                                                Offset(spinner.size.width / 2f, spinner.size.height / 2f)
-                                            )
-                                        }
-                                    },
-                                color = colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+        FrostedEdgeContainer(
+            modifier = modifier.fillMaxWidth(),
+            topBar = topBar,
+            bottomBar = {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = {
+                        when {
+                            setupModel -> onModelSetup()
+                            viewModel.isLoading -> viewModel.cancelSuggestions()
+                            else -> viewModel.getSuggestions()
                         }
-                        PrimaryAction.SUGGEST -> {
-                            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(DesignTokens.Rhythm.tight))
-                        }
-                        PrimaryAction.SET_UP_MODEL -> Unit
-                    }
-                    Text(
-                        stringResource(
-                            when (action) {
-                                PrimaryAction.SET_UP_MODEL -> R.string.assistant_set_up_model
-                                PrimaryAction.STOP -> R.string.assistant_stop
-                                PrimaryAction.SUGGEST -> R.string.assistant_suggest_next_line
+                    },
+                    enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
+                    modifier = Modifier
+                        .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                        .fillMaxWidth()
+                        .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
+                        .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
+                        .height(DesignTokens.Touch.minTarget)
+                        .onGloballyPositioned { buttonCoordinates.value = it }
+                        // Above the button and unclipped, so the dots fly past it onto the panel.
+                        .drawWithContent {
+                            drawContent()
+                            val centre = burstOrigin.value
+                            if (!centre.isSpecified) return@drawWithContent
+                            val reach = InkBurstMotion.REACH_DP.dp.toPx()
+                            InkBurstMotion.dots(burstElapsed.value).forEach { dot ->
+                                drawCircle(
+                                    color = burstInk,
+                                    radius = dot.radiusDp.dp.toPx(),
+                                    center = centre + Offset(dot.x * reach, dot.y * reach),
+                                    alpha = dot.alpha
+                                )
                             }
-                        ),
-                        fontWeight = FontWeight.Medium
+                        }
+                        .testTag("assistantPrimaryAction"),
+                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                        disabledContainerColor = colorScheme.surfaceVariant,
+                        disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )
+                ) {
+                    // The label cross-fades in place on the state tier whenever the
+                    // button's action changes; with animations off the swap is instant.
+                    AnimatedContent(
+                        targetState = when {
+                            setupModel -> PrimaryAction.SET_UP_MODEL
+                            viewModel.isLoading -> PrimaryAction.STOP
+                            else -> PrimaryAction.SUGGEST
+                        },
+                        transitionSpec = {
+                            if (animationsEnabled) {
+                                (fadeIn(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)) togetherWith
+                                    fadeOut(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)))
+                                    .using(SizeTransform(clip = false) { _, _ -> DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold) })
+                            } else {
+                                (EnterTransition.None togetherWith ExitTransition.None)
+                                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "assistantPrimaryAction"
+                    ) { action ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (action) {
+                                PrimaryAction.STOP -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .size(DesignTokens.Indicator.spinnerMd)
+                                            .onGloballyPositioned { spinner ->
+                                                buttonCoordinates.value?.takeIf { it.isAttached }?.let { button ->
+                                                    burstOrigin.value = button.localPositionOf(
+                                                        spinner,
+                                                        Offset(spinner.size.width / 2f, spinner.size.height / 2f)
+                                                    )
+                                                }
+                                            },
+                                        color = colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+                                }
+                                PrimaryAction.SUGGEST -> {
+                                    Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+                                }
+                                PrimaryAction.SET_UP_MODEL -> Unit
+                            }
+                            Text(
+                                stringResource(
+                                    when (action) {
+                                        PrimaryAction.SET_UP_MODEL -> R.string.assistant_set_up_model
+                                        PrimaryAction.STOP -> R.string.assistant_stop
+                                        PrimaryAction.SUGGEST -> R.string.assistant_suggest_next_line
+                                    }
+                                ),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
+            },
+            content = scrollBody
+        )
 }
 
 /** What the Assistant's primary button does right now; its label cross-fades between them. */
