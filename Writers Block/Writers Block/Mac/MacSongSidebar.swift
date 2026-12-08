@@ -32,8 +32,12 @@ struct MacSongSidebar: View {
             Section("Songs") {
                 let songs = visibleSongs
                 if songs.isEmpty {
-                    Text(searchText.isEmpty ? "No songs yet" : "No matching songs")
-                        .foregroundStyle(appearance.palette.secondaryInk)
+                    // The songs drawer's wording; compact, as a sidebar row.
+                    if searchText.isEmpty {
+                        EmptyStateView(systemImage: "music.note", title: "No saved songs yet.", caption: "New Song starts a blank page.", compact: true)
+                    } else {
+                        EmptyStateView(systemImage: "magnifyingglass", title: "No songs match your search.", compact: true)
+                    }
                 }
                 // Keyed by the stored row: two rows can share a song id.
                 ForEach(songs, id: \.persistentModelID) { project in

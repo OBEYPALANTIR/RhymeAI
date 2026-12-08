@@ -6,7 +6,7 @@ import SwiftUI
 // ON RECORD PRESS — single animatable `progress` (0 → 1) drives everything
 // in one spring so nothing can desync:
 //   • Pill width:    comfortable (56) → recordingPillWidth (~220 pt)
-//   • Glyph:        mic.fill crossfades to pause.fill (kept as stop semantics)
+//   • Glyph:        mic.fill crossfades to stop.fill (the press stops and saves the take)
 //   • Bars / timer: stagger-fade in once progress > 0.6
 //
 // ON STOP PRESS — progress reverses (1 → 0), bars/timer stagger out first,
@@ -15,9 +15,9 @@ import SwiftUI
 // `accessibilityReduceMotion` collapses all transitions to instant swaps.
 //
 // The pill shows only a take recording for the song it sits in. While a take
-// records for another song, the mic stays an idle circle, disabled: the take's
-// Live Activity (Lock Screen, Notification Center, Dynamic Island) names that song
-// and stops it.
+// records for another song, the mic stays a quiet circle with a recording dot;
+// a tap asks the editor to name that song and offer Open and Stop (the take's
+// Live Activity does the same off the editor).
 //
 struct FloatingMicButton: View {
     /// What the mic shows for the open song.
@@ -25,7 +25,7 @@ struct FloatingMicButton: View {
         case idle
         /// A take is recording for this song: the full pill with Stop.
         case recordingHere
-        /// A take is recording for another song: an idle, disabled circle.
+        /// A take is recording for another song: a quiet circle with a recording dot.
         case recordingElsewhere
     }
 
@@ -50,6 +50,8 @@ struct FloatingMicButton: View {
     var growsTowardTrailing = false
     /// Called at record time to obtain (or lazily create) the project for this recording.
     let ensureProjectId: () -> String?
+    /// A tap while another song's take records: the editor names that song and offers Open and Stop.
+    var onRecordingElsewhereTap: () -> Void = {}
 
     // MARK: - Animation state
 
@@ -149,7 +151,7 @@ struct FloatingMicButton: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Allow microphone access in Settings to record melody ideas.")
+            Text("Allow microphone access in Settings to record voice memos.")
         }
     }
 
@@ -167,10 +169,15 @@ struct FloatingMicButton: View {
 
     private var isRecordingElsewhere: Bool { recordingState == .recordingElsewhere }
 
-    /// "A memo is recording in <song>", while another song's take records.
+    /// "Recording in "<song>"", while another song's take records.
     private var elsewhereStatus: String {
         guard isRecordingElsewhere, let recordingProjectId = service.recordingProjectId else { return "" }
-        return "A memo is recording in \(recordingSongTitle(recordingProjectId))"
+        return Self.recordingElsewhereMessage(songTitle: recordingSongTitle(recordingProjectId))
+    }
+
+    /// The toast and VoiceOver wording for a take recording into another song.
+    static func recordingElsewhereMessage(songTitle: String) -> String {
+        "Recording in \u{201C}\(songTitle)\u{201D}"
     }
 
     // MARK: - Pieces
@@ -181,6 +188,8 @@ struct FloatingMicButton: View {
         Button {
             if isRecordingHere {
                 service.stopRecording()
+            } else if isRecordingElsewhere {
+                onRecordingElsewhereTap()
             } else if !service.isRecording {
                 guard let projectId = ensureProjectId() else { return }
                 Task { await service.startRecording(projectId: projectId) }
@@ -190,12 +199,12 @@ struct FloatingMicButton: View {
                 // Idle mic glyph
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.disabledInk : appearance.palette.onAction)
+                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.onAction)
                     .opacity(Double(max(0, 1 - progress * 2.5)))
                     .scaleEffect(max(0.6, 1 - Double(progress) * 0.4))
 
-                // Recording pause glyph (pause per design spec; action stops + saves)
-                Image(systemName: "pause.fill")
+                // Stop glyph: the press stops the take and saves it, like every other stop control.
+                Image(systemName: "stop.fill")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(appearance.palette.onAction)
                     .opacity(Double(max(0, progress * 2.5 - 1.5)))
@@ -213,14 +222,22 @@ struct FloatingMicButton: View {
                 width: RhymeAITokens.Touch.minimum,
                 height: RhymeAITokens.Touch.minimum
             )
+            // Busy, not dead: a small recording dot says a take is running elsewhere.
+            .overlay(alignment: .topTrailing) {
+                if isRecordingElsewhere {
+                    Circle()
+                        .fill(appearance.palette.recording)
+                        .frame(width: RhymeAITokens.Spacing.xs, height: RhymeAITokens.Spacing.xs)
+                        .padding(RhymeAITokens.Spacing.xs)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isRecordingElsewhere)
         .frame(width: idleSize, height: pillHeight)
-        .accessibilityLabel(isRecordingHere ? "Stop recording" : "Record voice memo")
+        .accessibilityLabel(isRecordingHere ? "Stop recording" : isRecordingElsewhere ? "Recording in another song" : "Record voice memo")
         .accessibilityValue(elsewhereStatus)
-        .accessibilityHint(isRecordingElsewhere ? "Stop it from its Live Activity or its own song first." : "")
+        .accessibilityHint(isRecordingElsewhere ? "Shows options to open or stop that recording." : "")
         .accessibilityIdentifier("micButton")
     }
 

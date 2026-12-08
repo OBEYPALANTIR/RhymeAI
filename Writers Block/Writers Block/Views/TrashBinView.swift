@@ -299,36 +299,17 @@ struct TrashBinView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No Songs in Trash")
-            } icon: {
-                // Secondary ink at 100%, not the system grey.
-                Image(systemName: "trash").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted songs stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "trash", title: "No songs in Trash.", caption: "Deleted songs stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     // MARK: - Recordings Tab
 
     private var recordingsEmptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No Recordings in Trash")
-            } icon: {
-                Image(systemName: "mic.slash").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted recordings stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "mic.slash", title: "No recordings in Trash.", caption: "Deleted recordings stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     private var recordingsTrashList: some View {
@@ -398,18 +379,9 @@ struct TrashBinView: View {
     // MARK: - One Liners Tab
 
     private var oneLinersEmptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No One Liners in Trash")
-            } icon: {
-                Image(systemName: "text.quote").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted lines stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "text.quote", title: "No one liners in Trash.", caption: "Deleted lines stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     private var oneLinersTrashList: some View {
@@ -536,7 +508,7 @@ struct TrashBinView: View {
             Button(role: .destructive) {
                 confirmPermanentDelete = true
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete Forever", systemImage: "trash")
                     .font(.subheadline.weight(.semibold))
                     // The prominent style draws white on the action fill,
                     // which is warm white on Graphite.
@@ -548,19 +520,16 @@ struct TrashBinView: View {
             .buttonBorderShape(.capsule)
             .disabled(!enabled)
             #else
+            // The safe action leads: Restore takes the action fill, and the
+            // irreversible Delete Forever sits on the raised surface in error ink.
             Button {
                 restoreSelected()
             } label: {
                 Label("Restore", systemImage: "arrow.uturn.backward")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(enabled ? appearance.palette.primaryInk : appearance.palette.disabledInk)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: RhymeAITokens.Touch.minimum)
-                    // Delete's shape, so the pair still match once the labels outgrow 44pt.
-                    .background(
-                        appearance.palette.raisedSurface,
-                        in: RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous)
-                    )
+                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Touch.minimum / 2, isEnabled: enabled)
             }
             .buttonStyle(.rhymePress)
             .disabled(!enabled)
@@ -568,11 +537,17 @@ struct TrashBinView: View {
             Button(role: .destructive) {
                 confirmPermanentDelete = true
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete Forever", systemImage: "trash")
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(enabled ? appearance.palette.error : appearance.palette.disabledInk)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: RhymeAITokens.Touch.minimum)
-                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Touch.minimum / 2, isEnabled: enabled)
+                    // Restore's shape, so the pair still match once the labels outgrow 44pt.
+                    .background(
+                        appearance.palette.raisedSurface,
+                        in: RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous)
+                    )
+                    .outlineBorder(RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous))
             }
             .buttonStyle(.rhymePress)
             .disabled(!enabled)

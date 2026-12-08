@@ -47,16 +47,23 @@ struct RhymeSchemeDisplayView: View {
                         Spacer()
                     }
                     .padding(.vertical, RhymeAITokens.Spacing.hairline)
+                    // One element per row, so VoiceOver reads the letter with its line.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.accessibilityLabel(letter: row.letter, line: row.line, isCurrent: isCurrent))
                 }
             }
             .padding(RhymeAITokens.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(appearance.palette.raisedSurface)
             .clipShape(RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
-                    .strokeBorder(appearance.palette.outline, lineWidth: RhymeAITokens.Spacing.hairline)
-            )
+            .outlineBorder(cornerRadius: RhymeAITokens.Radius.md, lineWidth: RhymeAITokens.Spacing.hairline)
         }
+    }
+
+    /// "A, <line>, next line": the letter, the line, and whether it is the line being added.
+    static func accessibilityLabel(letter: String?, line: String, isCurrent: Bool) -> String {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = [letter ?? "", trimmed, isCurrent ? "next line" : ""]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

@@ -89,13 +89,17 @@ struct BeatGridTempoControl: View {
 /// Renders the beat-grid preview strip for every lyric line.
 ///
 /// Each row shows: truncated line text, a filled-segment bar visualization
-/// (colored by fit classification), and a "Nsyl · M.m beats" label.
+/// (colored by fit classification), and a "N syl · M.m beats" label.
 ///
 /// Recomputes only when `lyrics` or `bpm` change — same lazy let idiom
 /// used elsewhere in the assistant panel.
 struct BeatGridPreviewView: View {
     let lyrics: String
     let bpm: Int
+
+    static func beatsText(_ beats: Double) -> String {
+        String(format: "%.1f", beats)
+    }
 
     var body: some View {
         let grid = BeatGrid.compute(lyrics: lyrics, bpm: bpm)
@@ -114,13 +118,14 @@ struct BeatGridPreviewView: View {
 
 // MARK: - Row
 
-private struct BeatGridLineRow: View {
+struct BeatGridLineRow: View {
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let line: BeatGrid.LineResult
 
-    var body: some View {
+    @ViewBuilder
+    private var rowContent: some View {
         // At accessibility sizes the line keeps the full width and its bars and
         // count sit below it.
         if dynamicTypeSize.isAccessibilitySize {
@@ -142,6 +147,25 @@ private struct BeatGridLineRow: View {
         }
     }
 
+    var body: some View {
+        rowContent
+            // One element per line, its fit said in words rather than by colour alone.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(line.text)
+            .accessibilityValue(Self.accessibilityValue(syllables: line.syllableCount, beats: line.beats, fit: line.fit))
+    }
+
+    /// "12 syllables, 3.5 beats, tight".
+    static func accessibilityValue(syllables: Int, beats: Double, fit: BeatGrid.Fit) -> String {
+        let fitWord: String
+        switch fit {
+        case .fits: fitWord = "fits"
+        case .tight: fitWord = "tight"
+        case .overflow: fitWord = "overflow"
+        }
+        return "\(syllables) \(syllables == 1 ? "syllable" : "syllables"), \(BeatGridPreviewView.beatsText(beats)) \(beats == 1 ? "beat" : "beats"), \(fitWord)"
+    }
+
     // Truncated line text
     private var lineText: some View {
         Text(line.text)
@@ -156,9 +180,9 @@ private struct BeatGridLineRow: View {
         BeatSegmentsView(beats: line.beats, beatsPerBar: 4, color: barColor)
     }
 
-    // "Nsyl · M.mb"
+    // "N syl · M.m beats"
     private var fitLabel: some View {
-        Text("\(line.syllableCount)syl · \(String(format: "%.1f", line.beats))b")
+        Text("\(line.syllableCount) syl · \(BeatGridPreviewView.beatsText(line.beats)) beats")
             .font(.caption.monospacedDigit())
             .foregroundStyle(labelColor)
             .fixedSize()

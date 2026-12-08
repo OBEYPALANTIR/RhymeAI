@@ -212,7 +212,7 @@ struct OneLinersView: View {
         #else
         // Beside the floating actions, so it hugs the same physical edge.
         let edge = dominantHand.textEdge(in: layoutDirection)
-        Text("Swipe right to send to a song, left to trash. Used lines stay.")
+        Text(Self.swipeHint(layoutDirection: layoutDirection))
             .font(.caption)
             .foregroundStyle(palette.secondaryInk)
             .multilineTextAlignment(edge == .leading ? .leading : .trailing)
@@ -291,9 +291,9 @@ struct OneLinersView: View {
             pageRow(header, top: Self.headerTopInset, bottom: 0)
         }
         if lines.isEmpty {
-            emptyState(title: "No one liners yet.", caption: "\(PlatformWording.tap) Record or Type to catch a line before it slips away.")
+            emptyState(EmptyStateView(systemImage: "text.quote", title: "No one liners yet.", caption: "\(PlatformWording.tap) Record or Type to catch a line before it slips away."))
         } else if filteredLines.isEmpty {
-            emptyState(title: "No one liners match your search.", caption: nil)
+            emptyState(EmptyStateView(systemImage: "magnifyingglass", title: "No one liners match your search.", compact: true))
         } else {
             ForEach(filteredLines, id: \.id) { line in
                 row(line)
@@ -318,7 +318,7 @@ struct OneLinersView: View {
                             searchFocused = false
                             sendingLine = line
                         } label: {
-                            Label("Send to song", systemImage: "arrow.turn.down.right")
+                            Label("Send to Song", systemImage: "arrow.turn.down.right")
                         }
                         .tint(palette.action)
                         // An audio-only line has no words to send yet.
@@ -461,34 +461,34 @@ struct OneLinersView: View {
                 .font(.body.weight(.medium))
                 .foregroundStyle(isPlaying ? palette.recording : palette.secondaryInk)
                 .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                .overlay(Circle().strokeBorder(palette.outline, lineWidth: 1))
+                .outlineBorder(Circle())
         }
         // Borderless: in a List a plain button would take taps for the whole row.
         .buttonStyle(.borderless)
         .accessibilityLabel(isPlaying ? "Stop take" : "Play take")
     }
 
-    private func emptyState(title: String, caption: String?) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.xs) {
-            Image(systemName: "text.quote")
-                .font(.title2)
-                .foregroundStyle(palette.secondaryInk)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(palette.secondaryInk)
-            if let caption {
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .transition(.opacity)
+    private func emptyState(_ view: EmptyStateView) -> some View {
+        view
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .transition(.opacity)
+    }
+
+    /// The swipe directions in words: Send is the leading action and Trash the
+    /// trailing one, so right-to-left layouts swap which way each swipe goes.
+    static func swipeHint(layoutDirection: LayoutDirection) -> String {
+        let rightToLeft = layoutDirection == .rightToLeft
+        return "Swipe \(rightToLeft ? "left" : "right") to send to a song, swipe \(rightToLeft ? "right" : "left") to trash. Used lines stay."
+    }
+
+    /// The Mac picks songs from its sidebar; iOS from the songs drawer.
+    static var noSongsToSendText: String {
+        #if os(macOS)
+        "No songs yet. Create one from the songs sidebar first."
+        #else
+        "No songs yet. Create one from the songs drawer first."
+        #endif
     }
 
     // MARK: - Floating actions
@@ -531,7 +531,7 @@ struct OneLinersView: View {
                 .foregroundStyle(palette.primaryInk)
                 .frame(width: RhymeAITokens.Touch.comfortable, height: RhymeAITokens.Touch.comfortable)
                 .background(palette.surface, in: Circle())
-                .overlay(Circle().strokeBorder(palette.outline, lineWidth: 1))
+                .outlineBorder(Circle())
                 .chromeShadow()
         }
         .buttonStyle(.rhymePress)
@@ -588,7 +588,7 @@ struct OneLinersView: View {
         NavigationStack {
             List {
                 if projects.isEmpty {
-                    Text("No songs yet. Create one from the songs drawer first.")
+                    Text(Self.noSongsToSendText)
                         .font(.subheadline)
                         .foregroundStyle(palette.secondaryInk)
                         .listRowBackground(Color.clear)
@@ -616,7 +616,7 @@ struct OneLinersView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(palette.surface)
-            .navigationTitle("Send to song")
+            .navigationTitle("Send to Song")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -692,7 +692,7 @@ struct OneLinersView: View {
         .frame(minHeight: RhymeAITokens.Touch.minimum)
         .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
-        .shadow(color: palette.primaryInk.opacity(0.3), radius: 14, y: 4)
+        .toastShadow()
         .accessibilityElement(children: .combine)
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)

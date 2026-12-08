@@ -90,7 +90,7 @@ struct ProjectsView: View {
                         Image(systemName: "square.and.arrow.down")
                             .foregroundStyle(appearance.palette.secondaryInk)
                         Text("Import From File")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(appearance.palette.primaryInk)
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, RhymeAITokens.Spacing.sm)
@@ -109,22 +109,15 @@ struct ProjectsView: View {
                         .listRowSeparator(.hidden)
                 }
 
+                // The songs drawer's wording, so both libraries read the same.
                 if projects.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Saved Songs", systemImage: "music.note")
-                    } description: {
-                        Text("Your songs will appear here once you start writing.")
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    EmptyStateView(systemImage: "music.note", title: "No saved songs yet.", caption: "Create New Song starts a blank page.")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 } else if filteredProjects.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Matching Songs", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("Try a title, lyric, or theme.")
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    EmptyStateView(systemImage: "magnifyingglass", title: "No songs match your search.", compact: true)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 } else {
                     ForEach(filteredProjects, id: \.id) { project in
                         Button {
@@ -135,7 +128,7 @@ struct ProjectsView: View {
                                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
                                     Text(project.title.isEmpty ? "Untitled Song" : project.title)
                                         .font(.headline)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(appearance.palette.primaryInk)
 
                                     HStack(spacing: RhymeAITokens.Spacing.xs) {
                                         Text(project.updatedAt, style: .date)
@@ -175,7 +168,7 @@ struct ProjectsView: View {
             .navigationTitle("Songs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -201,7 +194,7 @@ struct ProjectsView: View {
             }
         }
         .alert(
-            "Delete this song?",
+            "Move to Trash?",
             isPresented: Binding(
                 get: { pendingDeleteProject != nil },
                 set: { if !$0 { pendingDeleteProject = nil } }
@@ -220,7 +213,7 @@ struct ProjectsView: View {
                 pendingDeleteProject = nil
             }
         } message: { project in
-            Text("\"\(project.title.isEmpty ? "Untitled Song" : project.title)\" will move to Trash Bin and be fully deleted after 30 days.")
+            Text("\"\(project.title.isEmpty ? "Untitled Song" : project.title)\" will move to Trash and be fully deleted after 30 days.")
         }
     }
 

@@ -215,7 +215,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
             shot(app, "trash-songs")
             if tap(app.buttons["UI Trash Song"], "trash row") {
                 shot(app, "trash-selected")
-                if tap(app.buttons["Delete"], "trash Delete") {
+                if tap(app.buttons["Delete Forever"], "trash Delete Forever") {
                     shot(app, "trash-delete-forever-alert")
                     tap(app.alerts.buttons["Cancel"], "alert Cancel")
                 }
@@ -383,7 +383,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
                 if inspector.buttons["Look up word"].waitForExistence(timeout: 4) {
                     shot(inspector, "rewrite-chip-bar-keyboard")
                     tap(inspector.buttons["Look up word"], "Look up word")
-                    _ = inspector.staticTexts["Word inspector"].waitForExistence(timeout: 5)
+                    _ = inspector.staticTexts["Word Inspector"].waitForExistence(timeout: 5)
                     // The rhyme dictionary loads off the main thread; the
                     // result chips are the point of this capture.
                     if !inspector.buttons["light"].waitForExistence(timeout: 20) {

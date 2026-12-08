@@ -116,7 +116,7 @@ struct MacWorkspaceView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Allow microphone access in System Settings to record melody ideas.")
+            Text("Allow microphone access in System Settings to record voice memos.")
         }
         // Settings is its own window on the Mac; the shared code asks for it
         // through the iOS sheet flag.

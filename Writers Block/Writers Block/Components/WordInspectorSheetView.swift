@@ -94,7 +94,7 @@ struct WordInspectorSheetView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(appearance.palette.action)
-                Text("Word inspector")
+                Text("Word Inspector")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(appearance.palette.secondaryInk)
             }
@@ -257,10 +257,13 @@ private struct ChipButton: View {
                     RoundedRectangle(cornerRadius: RhymeAITokens.Radius.pill, style: .continuous)
                         .fill(appearance.palette.raisedSurface)
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: RhymeAITokens.Radius.pill, style: .continuous)
-                        .stroke(copyFlash ? appearance.palette.success : appearance.palette.outline, lineWidth: 1)
-                )
+                .outlineBorder(cornerRadius: RhymeAITokens.Radius.pill)
+                .overlay {
+                    if copyFlash {
+                        RoundedRectangle(cornerRadius: RhymeAITokens.Radius.pill, style: .continuous)
+                            .strokeBorder(appearance.palette.success, lineWidth: 1)
+                    }
+                }
                 // The chip keeps its drawn height; the tappable area grows to
                 // the touch minimum around it. The press style makes the whole
                 // frame the hit shape. The small outer padding keeps rows

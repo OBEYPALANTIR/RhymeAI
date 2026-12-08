@@ -228,10 +228,10 @@ struct RhymeConstraintTests {
         #expect(RhymeConstraint.rhymeTier(
             line: "Everything burned red", targetWord: "road", dictionary: relationDictionary
         ) == 3)
-        #expect(suggestionRhymeBadgeLabel(rhymeTier: 2, isHookRepeat: false) == "perfect")
-        #expect(suggestionRhymeBadgeLabel(rhymeTier: 1, isHookRepeat: false) == "near")
-        #expect(suggestionRhymeBadgeLabel(rhymeTier: 3, isHookRepeat: false) == "slant")
-        #expect(suggestionRhymeBadgeLabel(rhymeTier: 3, isHookRepeat: true) == "hook")
+        #expect(suggestionRhymeBadgeLabel(rhymeTier: 2, isHookRepeat: false) == "Perfect")
+        #expect(suggestionRhymeBadgeLabel(rhymeTier: 1, isHookRepeat: false) == "Near")
+        #expect(suggestionRhymeBadgeLabel(rhymeTier: 3, isHookRepeat: false) == "Slant")
+        #expect(suggestionRhymeBadgeLabel(rhymeTier: 3, isHookRepeat: true) == "Hook")
         #expect(suggestionRhymeBadgeLabel(rhymeTier: 0, isHookRepeat: false) == nil)
     }
 
