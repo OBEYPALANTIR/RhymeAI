@@ -291,7 +291,7 @@ shadows:
   ios-unblock-action: "0px 4px 12px primary ink at 0.26"
   ios-mic-action: "0px 4px 12px primary ink at 0.18"
   ios-drawer: "10px 0px 26px shadowInk at 0.35 (black on Graphite)"
-  ios-toast: "0px 4px 14px shadowInk at 0.30 (black on Graphite)"
+  ios-toast: "0px 4px 14px shadowInk at 0.18 (0.12 under Increase Contrast; black on Graphite)"
 motion:
   fast: "160ms"
   standard: "260ms"
@@ -576,7 +576,7 @@ Core palette (iOS role name, then the Android Material role that carries the sam
 | Placeholder | `#5E5E58` | `#5D574E` | `#AAA49A` |
 | Switch track, on (iOS `switchTrack`) | `#050505` | `#302E2A` | `#7B766D` |
 | Disabled ink (iOS `disabledInk`) | `#7A7A74` | `#756F64` | `#857F77` |
-| Selection (calibrated lyric fill: `#EDEDE7` Ink, `#E9E1CF` Paper, `#41413D` Graphite) | `#DADAD2` | `#D8CDB4` | `#41413D` |
+| Selection (Android & macOS calibrated lyric fill: `#EDEDE7` Ink, `#E9E1CF` Paper, `#41413D` Graphite; iOS uses UIKit system tint from `caret`, pending rewrite overlay uses `selectionTint` at 45%) | `#DADAD2` | `#D8CDB4` | `#41413D` |
 | Scrim | `#050505` at 42% | `#302E2A` at 42% | black at 55% |
 
 Android also defines the remaining Material container steps and a subtle text tone:
@@ -585,7 +585,7 @@ Android also defines the remaining Material container steps and a subtle text to
 | --- | --- | --- | --- |
 | `surfaceContainerLow` | `#F7F7F2` | `#EFE8D7` | `#20201E` |
 | `surfaceContainer` / `surfaceVariant` | `#EFEFE9` | `#E8E0CE` | `#232321` |
-| `surfaceContainerHighest` / `primaryContainer` | `#DADAD2` | `#D2C8B0` | `#2E2E2B` (`primaryContainer` is `#41413D`) |
+| `surfaceContainerHighest` / `primaryContainer` | `#DADAD2` | `#D2C8B0` (`primaryContainer` is `#D8CDB4`) | `#2E2E2B` (`primaryContainer` is `#41413D`) |
 | Subtle text | `#666660` | `#6E675C` | `#9B968C` |
 
 Status colours are the only non-analysis hues in the palettes. Ink and Paper share the light set; Graphite uses the dark set.
@@ -713,7 +713,7 @@ Shadows on iOS are limited to five places:
 - The welcome app icon: `shadowInk` at 14%, radius 18, y 8.
 - The floating chrome (UnBlock pill, mic button and recording pill, and the One Liners Record pill and Type button): a two-layer ink shadow, a contact layer (primary ink at 12%, radius 1, y 1) and an ambient layer (primary ink at 8%, radius 12, y 6). Graphite uses black instead of its warm ink so the shadow does not glow. Increase Contrast or Reduce Transparency keep only the contact layer.
 - The songs drawer panel: `shadowInk` at 35%, radius 26, x 10. The shadow is attached to the panel background only; it was deliberately removed from the drawer's content because it rendered as grey smudges under every control on the light appearances. On Graphite's canvas the panel also carries a 1pt hairline in the palette outline colour on its trailing edge.
-- Floating toasts (`toastShadow()`): `shadowInk` at 30%, radius 14, y 4 (tightened under Increase Contrast).
+- Floating toasts (`toastShadow()`): `shadowInk` at 18%, radius 14, y 4 (tightened to 12%, radius 2, y 1 under Increase Contrast).
 
 Cards, rows, suggestion cards, chips, settings groups, the assistant panel, and the editor have no shadow.
 

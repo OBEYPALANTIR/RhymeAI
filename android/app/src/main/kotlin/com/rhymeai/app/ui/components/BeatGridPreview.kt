@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -115,14 +116,14 @@ private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boolea
             color = barColor
         )
 
-        Column(modifier = if (stacked) Modifier else Modifier.width(96.dp)) {
+        Column(modifier = if (stacked) Modifier else Modifier.widthIn(min = 108.dp)) {
             Text(
                 text = "$fitLabel · ${secondsLabel}s",
                 fontSize = 12.sp,
                 color = barColor
             )
             Text(
-                text = "${line.syllableCount}syl · ${beatsLabel}b",
+                text = "${line.syllableCount} syl · $beatsLabel beats",
                 fontSize = 11.sp,
                 color = barColor
             )

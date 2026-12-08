@@ -64,12 +64,12 @@ struct MacAppCommands: Commands {
             .keyboardShortcut("0", modifiers: [.command, .option])
             .disabled(!state.songOpen)
             Divider()
-            Toggle("Color Rhymes", isOn: Binding(
+            Toggle("Rhyme Families", isOn: Binding(
                 get: { viewModel.isRhymeHighlightEnabled },
                 set: { viewModel.saveIsRhymeHighlightEnabled($0) }
             ))
             .disabled(!state.songOpen)
-            Toggle("Underline Syllables", isOn: Binding(
+            Toggle("Syllable Guide", isOn: Binding(
                 get: { viewModel.isSyllableColoringEnabled },
                 set: { viewModel.saveIsSyllableColoringEnabled($0) }
             ))
