@@ -53,7 +53,7 @@
     <string name="projects_search">Search songs</string>
     <string name="projects_create_new">Create New Song</string>
     <string name="projects_import_from_file">Import From File</string>
-    <string name="projects_choose_template">Choose a Template</string>
+    <string name="projects_choose_template">Song Templates</string>
     <string name="projects_move_to_trash">Move to Trash</string>
     <string name="projects_delete">Delete</string>
     <string name="projects_delete_forever">Delete Forever</string>
