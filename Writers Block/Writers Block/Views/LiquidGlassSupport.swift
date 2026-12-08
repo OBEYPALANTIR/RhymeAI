@@ -368,11 +368,18 @@ struct EmptyStateView: View {
     }
 }
 
-/// Policy for frosted top-bar surfaces over scrolled content.
+/// Policy for frosted bars over scrolled content.
 enum FrostedBarSurfacePolicy {
     static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
     }
+}
+
+enum FrostedBarEdge: Equatable {
+    case top, bottom
+
+    var dividerAlignment: Alignment { self == .top ? .bottom : .top }
+    var ignoredSafeAreaEdges: Edge.Set { self == .top ? .top : .bottom }
 }
 
 private struct FrostedBarSurfaceModifier: ViewModifier {
@@ -380,6 +387,7 @@ private struct FrostedBarSurfaceModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    let edge: FrostedBarEdge
     let showsDivider: Bool
 
     func body(content: Content) -> some View {
@@ -401,9 +409,9 @@ private struct FrostedBarSurfaceModifier: ViewModifier {
                             )
                     }
                 }
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea(edges: edge.ignoredSafeAreaEdges)
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: edge.dividerAlignment) {
                 if showsDivider {
                     Divider()
                 }
@@ -464,8 +472,8 @@ extension View {
         self
     }
 
-    func frostedBarSurface(showsDivider: Bool = true) -> some View {
-        modifier(FrostedBarSurfaceModifier(showsDivider: showsDivider))
+    func frostedBarSurface(edge: FrostedBarEdge = .top, showsDivider: Bool = true) -> some View {
+        modifier(FrostedBarSurfaceModifier(edge: edge, showsDivider: showsDivider))
     }
 }
 

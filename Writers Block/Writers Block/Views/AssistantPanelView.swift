@@ -145,23 +145,20 @@ struct AssistantPanelView: View {
     ) -> some View {
         let headerView = topHeader()
         return ScrollViewReader { scroll in
-            // The primary action stays reachable below the scrolling controls.
-            // The scroll view ends at the bar rather than running under it, so
-            // the last content is never hidden and nothing sits behind the
-            // button where a tap or VoiceOver focus could land on it.
-            VStack(spacing: 0) {
-                ScrollView {
-                    panelControls(rhymeContext: rhymeContext)
-                        .padding(RhymeAITokens.Rhythm.section)
-                        .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
-                }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    headerView
-                }
-                .accessibilityIdentifier("assistantScrollView")
-
+            // Safe-area insets let scrolled content blur under both pinned bars
+            // and give the final item enough space to clear the bottom bar at rest.
+            ScrollView {
+                panelControls(rhymeContext: rhymeContext)
+                    .padding(RhymeAITokens.Rhythm.section)
+                    .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                headerView
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 suggestBar
             }
+            .accessibilityIdentifier("assistantScrollView")
             // Results arrive below the controls, which can be off-screen now
             // that the button no longer sits directly above them.
             .onChange(of: viewModel.suggestions.isEmpty) { _, isEmpty in
@@ -271,8 +268,8 @@ struct AssistantPanelView: View {
         .padding(.horizontal, RhymeAITokens.Rhythm.section)
         .padding(.top, RhymeAITokens.Rhythm.tight)
         .padding(.bottom, RhymeAITokens.Rhythm.tight + bottomInset)
-        .background(appearance.palette.canvas)
-        .overlay(Divider(), alignment: .top)
+        .contentShape(Rectangle())
+        .frostedBarSurface(edge: .bottom)
         .rhymeAnimation(RhymeAITokens.Motion.state, value: bottomInset)
     }
 
