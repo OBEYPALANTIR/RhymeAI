@@ -1,13 +1,25 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 #if canImport(UIKit)
 import SwiftData
-import SwiftUI
 import UIKit
 #endif
 @testable import Writers_Block
 
 struct EditorLayoutClearanceTests {
+    @Test
+    func frostedTopBarExtendsIntoTopSafeAreaAndDividesBelow() {
+        #expect(FrostedBarEdge.top.dividerAlignment == .bottom)
+        #expect(FrostedBarEdge.top.ignoredSafeAreaEdges == .top)
+    }
+
+    @Test
+    func frostedBottomBarExtendsIntoBottomSafeAreaAndDividesAbove() {
+        #expect(FrostedBarEdge.bottom.dividerAlignment == .top)
+        #expect(FrostedBarEdge.bottom.ignoredSafeAreaEdges == .bottom)
+    }
+
     @Test
     func frostedBarSurfacePolicyFallsBackToSolidOnlyWhenAccessibilityRequiresIt() {
         #expect(!FrostedBarSurfacePolicy.usesSolidFallback(reduceTransparency: false, increasedContrast: false))
