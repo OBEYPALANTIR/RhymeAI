@@ -521,7 +521,7 @@ struct TrashBinView: View {
             .disabled(!enabled)
             #else
             // The safe action leads: Restore takes the action fill, and the
-            // irreversible Delete Forever sits on the raised surface in error ink.
+            // irreversible Delete Forever sits on the surface with an outline in error ink.
             Button {
                 restoreSelected()
             } label: {

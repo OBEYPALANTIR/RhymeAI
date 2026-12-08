@@ -381,18 +381,18 @@ private struct MacSaveFailedButton: View {
     }
 }
 
-/// Rhyme colours, syllable underlines and Focus, for the toolbar's Display
+/// Rhyme Families, Syllable Guide, and Focus, for the toolbar's Display
 /// menu and the View menu.
 struct MacDisplayToggles: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @EnvironmentObject private var workspace: MacWorkspaceModel
 
     var body: some View {
-        Toggle("Color Rhymes", isOn: Binding(
+        Toggle("Rhyme Families", isOn: Binding(
             get: { viewModel.isRhymeHighlightEnabled },
             set: { viewModel.saveIsRhymeHighlightEnabled($0) }
         ))
-        Toggle("Underline Syllables", isOn: Binding(
+        Toggle("Syllable Guide", isOn: Binding(
             get: { viewModel.isSyllableColoringEnabled },
             set: { viewModel.saveIsSyllableColoringEnabled($0) }
         ))

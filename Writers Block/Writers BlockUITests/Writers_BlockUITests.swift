@@ -410,7 +410,7 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(templates.isHittable)
             attachScreenshot(app, name: "welcome-accessibility-templates-\(orientation.rawValue)")
             templates.tap()
-            XCTAssertTrue(app.navigationBars["Choose a Template"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["Song Templates"].waitForExistence(timeout: 5))
             app.buttons["Done"].tap()
 
             let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
@@ -1512,7 +1512,7 @@ final class Writers_BlockUITests: XCTestCase {
         let templatesButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch
         XCTAssertTrue(templatesButton.waitForExistence(timeout: 5))
         templatesButton.tap()
-        XCTAssertTrue(app.staticTexts["Choose a Template"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Song Templates"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
 
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
