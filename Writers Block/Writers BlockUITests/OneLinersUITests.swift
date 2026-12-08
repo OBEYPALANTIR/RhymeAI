@@ -54,9 +54,9 @@ final class OneLinersUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Line updated"].waitForExistence(timeout: 5))
 
         line.swipeRight()
-        let send = app.buttons["Send to song"]
+        let send = app.buttons["Send to Song"]
         if send.waitForExistence(timeout: 3) { send.tap() }
-        XCTAssertTrue(app.navigationBars["Send to song"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Send to Song"].waitForExistence(timeout: 5))
         attach(app, "5-send-picker")
         app.buttons["Cancel"].tap()
 
@@ -129,9 +129,9 @@ final class OneLinersUITests: XCTestCase {
         app.typeText("Found")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
         line.swipeRight()
-        let send = app.buttons["Send to song"]
+        let send = app.buttons["Send to Song"]
         if send.waitForExistence(timeout: 3) { send.tap() }
-        XCTAssertTrue(app.navigationBars["Send to song"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Send to Song"].waitForExistence(timeout: 5))
         app.staticTexts["Open now · goes in at the cursor"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent to")).firstMatch.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)

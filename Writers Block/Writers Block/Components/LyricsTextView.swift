@@ -54,7 +54,7 @@ struct LyricsTextView: UIViewRepresentable {
     var rhymeHighlightEnabled: Bool = false
     var syllableColoringEnabled: Bool = false
     var isEditable: Bool = true
-    var placeholder: String = "Start writing your lyrics here..."
+    var placeholder: String = "Start writing your lyrics here\u{2026}"
     /// The writing column is re-created for each song open (its cross-fade);
     /// a focused editor stays focused across it, as the one text view did before.
     var resumesEditingOnCreate: Bool = false

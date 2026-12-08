@@ -368,14 +368,10 @@ struct SettingsView: View {
         if hasUnsavedKeys { saveAll() }
     }
 
-    /// iOS keeps system indigo on the consent switches for Graphite contrast; the
-    /// Mac's checkboxes take the action colour, as its other Settings checkboxes do.
+    /// The palette's toggle tint, like every other switch: the switch track on
+    /// iOS (4.5:1 to the thumb on Graphite), the action colour on the Mac's checkboxes.
     private var consentTint: Color {
-        #if os(macOS)
-        appearance.palette.action
-        #else
-        .indigo
-        #endif
+        appearance.palette.toggleTint
     }
 
     /// The keys to write, in provider order: only keys the writer changed. An

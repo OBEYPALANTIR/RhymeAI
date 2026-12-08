@@ -28,12 +28,9 @@ struct WelcomeView: View {
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: RhymeAITokens.Touch.prominent, height: RhymeAITokens.Touch.prominent)
-                                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .strokeBorder(appearance.palette.outline, lineWidth: 1)
-                                )
-                                .shadow(color: appearance.palette.primaryInk.opacity(0.14), radius: 18, y: 8)
+                                .clipShape(RoundedRectangle(cornerRadius: RhymeAITokens.Radius.xl, style: .continuous))
+                                .outlineBorder(cornerRadius: RhymeAITokens.Radius.xl)
+                                .shadow(color: appearance.palette.shadowInk.opacity(0.14), radius: 18, y: 8)
                                 .padding(10)
                                 .liquidGlassSurface(cornerRadius: 30)
                                 .padding(.bottom, RhymeAITokens.Spacing.xl)
@@ -52,7 +49,7 @@ struct WelcomeView: View {
                             // Subtitle. The non-breaking spaces keep "pick a
                             // template." together, so a narrow screen cannot
                             // strand its last word or two on a line.
-                            Text("Your intelligent songwriting companion.\nStart fresh, load a song, or pick\u{00A0}a\u{00A0}template.")
+                            Text("A space for your next song.\nStart fresh, load a song, or pick\u{00A0}a\u{00A0}template.")
                                 .font(.body)
                                 .foregroundStyle(appearance.palette.secondaryInk)
                                 .multilineTextAlignment(.center)
@@ -87,7 +84,7 @@ struct WelcomeView: View {
                                 }
                             }
                         }
-                        .frame(maxWidth: RhymeAITokens.Layout.drawerMaxWidth + RhymeAITokens.Layout.drawerMinWidth)
+                        .frame(maxWidth: RhymeAITokens.Layout.welcomeMaxWidth)
                         .padding(.horizontal, RhymeAITokens.Spacing.xl)
                         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.lg)
                     }
@@ -130,7 +127,7 @@ struct WelcomeView: View {
         WelcomeCard(
             icon: "folder",
             title: "Load Song",
-            subtitle: "Continue where you left off",
+            subtitle: "Open a saved song",
             compact: usesHorizontalCards
         ) {
             Self.loadSong(viewModel)
@@ -217,7 +214,7 @@ private struct OneLinerQuickActions: View {
                 .padding(.horizontal, RhymeAITokens.Spacing.md)
                 .frame(minHeight: RhymeAITokens.Touch.minimum)
                 .background(appearance.palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(appearance.palette.outline, lineWidth: 1))
+                .outlineBorder(Capsule())
         }
         .buttonStyle(.rhymePress)
         .accessibilityLabel("Type a one liner")

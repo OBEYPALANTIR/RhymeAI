@@ -33,8 +33,14 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         self == .graphite
     }
 
-    var analysisRhymeHexValues: [UInt32] {
-        if usesDarkAnalysisPalette {
+    // The one source of the editor's rhyme-family and syllable colours: the lyric
+    // highlighter, the help legend and the suggestion highlight all read these.
+    var analysisRhymeHexValues: [UInt32] { Self.analysisRhymeHexValues(dark: usesDarkAnalysisPalette) }
+
+    var analysisSyllableHexValues: [UInt32] { Self.analysisSyllableHexValues(dark: usesDarkAnalysisPalette) }
+
+    nonisolated static func analysisRhymeHexValues(dark: Bool) -> [UInt32] {
+        if dark {
             return [
                 0xFCA5A5, 0xFCD34D, 0x86EFAC, 0x7DD3FC,
                 0xC4B5FD, 0xF9A8D4, 0xFDBA74, 0x67E8F9,
@@ -48,15 +54,30 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         ]
     }
 
-    var analysisSyllableHexValues: [UInt32] {
-        if usesDarkAnalysisPalette {
+    /// 1, 2, 3 and 4+ syllables.
+    nonisolated static func analysisSyllableHexValues(dark: Bool) -> [UInt32] {
+        if dark {
             return [0x6EE7B7, 0x93C5FD, 0xD8B4FE, 0xFDA4AF]
         }
         return [0x047857, 0x0369A1, 0x7E22CE, 0xB91C1C]
     }
 
-    var editorWordCountHexValue: UInt32 { analysisSyllableHexValues[0] }
-    var editorSyllableCountHexValue: UInt32 { analysisSyllableHexValues[3] }
+    nonisolated static func analysisSyllableHexValue(for count: Int, dark: Bool) -> UInt32 {
+        let values = analysisSyllableHexValues(dark: dark)
+        return values[min(max(count, 1), values.count) - 1]
+    }
+
+    /// A rhyme family's colour, stable across launches: Swift's `hashValue` is
+    /// per-process seeded, so FNV-1a over the key's UTF-8 bytes picks the slot.
+    nonisolated static func analysisRhymeHexValue(forFamilyKey key: String, dark: Bool) -> UInt32 {
+        let values = analysisRhymeHexValues(dark: dark)
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return values[Int(hash % UInt64(values.count))]
+    }
 
     var statusSuccessHexValue: UInt32 { usesDarkAnalysisPalette ? 0x6EE7B7 : 0x047857 }
     var statusWarningHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFFB95B : 0x92400E }
@@ -459,7 +480,7 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
 }
 
 extension Color {
-    init(hex: UInt32) {
+    nonisolated init(hex: UInt32) {
         self.init(
             .sRGB,
             red: Double((hex >> 16) & 0xFF) / 255,

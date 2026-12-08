@@ -99,7 +99,7 @@ struct LyricsTextView: NSViewRepresentable {
     var rhymeHighlightEnabled: Bool = false
     var syllableColoringEnabled: Bool = false
     var isEditable: Bool = true
-    var placeholder: String = "Start writing your lyrics here..."
+    var placeholder: String = "Start writing your lyrics here\u{2026}"
     var resumesEditingOnCreate: Bool = false
 
     static let lyricsFont = NSFont.systemFont(ofSize: 16, weight: .regular)

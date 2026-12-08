@@ -21,15 +21,17 @@ struct ExportSheet: View {
                         Button {
                             onPick(format)
                         } label: {
-                            HStack(spacing: 12) {
+                            // The Templates card: the same icon tile, padding and radius.
+                            HStack(spacing: RhymeAITokens.Spacing.lg) {
                                 Image(systemName: format.iconSystemName)
+                                    .font(.title2)
                                     .foregroundStyle(appearance.palette.action)
-                                    .frame(width: 36, height: 36)
-                                    .liquidGlassSurface(cornerRadius: 8)
-                                VStack(alignment: .leading, spacing: 2) {
+                                    .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+                                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
+                                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                                     Text(format.label)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .font(.headline)
+                                        .foregroundStyle(appearance.palette.primaryInk)
                                     Text(format.description)
                                         .font(.caption)
                                         .foregroundStyle(appearance.palette.secondaryInk)
@@ -38,11 +40,12 @@ struct ExportSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Image(systemName: "chevron.right")
+                                    .font(.caption)
                                     .foregroundStyle(appearance.palette.secondaryInk)
                             }
-                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                            .padding(.vertical, RhymeAITokens.Spacing.sm)
-                            .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.md)
+                            .padding(RhymeAITokens.Spacing.lg)
+                            .frame(minHeight: RhymeAITokens.Touch.minimum)
+                            .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.lg)
                         }
                         .buttonStyle(.rhymePress)
                     }

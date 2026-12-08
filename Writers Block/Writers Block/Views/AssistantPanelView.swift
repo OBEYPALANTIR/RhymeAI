@@ -280,12 +280,7 @@ struct AssistantPanelView: View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.section) {
             // MARK: - Context & Theme
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
-                HStack(spacing: RhymeAITokens.Rhythm.tight) {
-                    Label("Context & Theme", systemImage: "pencil")
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    helpButton(.contextTheme)
-                }
+                featureHelpLabel("Context & Theme", help: .contextTheme)
 
                 TextField("What is this song about?", text: $viewModel.theme, axis: .vertical)
                     .lineLimit(3...6)
@@ -302,23 +297,19 @@ struct AssistantPanelView: View {
             // MARK: - Target Line
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                 labelRowLayout {
-                    HStack {
-                        Label("Target Line", systemImage: "text.alignleft")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(appearance.palette.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                        helpButton(.targetLine)
-                    }
+                    featureHelpLabel("Target Line", help: .targetLine)
 
                     if !stacksLabelRows { Spacer() }
 
                     if let targetLine = rhymeContext.targetLine {
-                        Text("\(SyllableCounter.countText(targetLine)) syl")
+                        let syllables = SyllableCounter.countText(targetLine)
+                        Text(syllableCountBadgeText(syllables))
                             .font(.caption.monospaced())
                             .foregroundStyle(appearance.palette.secondaryInk)
                             .padding(.horizontal, RhymeAITokens.Rhythm.tight)
                             .padding(.vertical, RhymeAITokens.Rhythm.tight)
                             .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xs, fallbackOpacity: 0.08)
+                            .accessibilityLabel(syllableCountAccessibilityLabel(syllables))
                     }
                 }
 
@@ -336,7 +327,7 @@ struct AssistantPanelView: View {
                                 : AttributedString("\"\(targetLine)\""))
                                 .font(.system(.body, design: .serif))
                                 .italic()
-                                .foregroundStyle(.primary.opacity(0.9))
+                                .foregroundStyle(appearance.palette.primaryInk)
 
                             if viewModel.isStressPreviewEnabled {
                                 stressDisclosure(for: targetLine)
@@ -371,7 +362,7 @@ struct AssistantPanelView: View {
                 } label: {
                     HStack(spacing: RhymeAITokens.Rhythm.related) {
                         let title = Text("Rhyme Options")
-                            .font(.subheadline.weight(.medium))
+                            .font(Self.sectionHeadingFont)
                             .foregroundStyle(appearance.palette.secondaryInk)
                         // Non-breaking spaces keep each middot with the word
                         // before it, so a wrapped summary never starts with one.
@@ -497,21 +488,28 @@ struct AssistantPanelView: View {
             // user can adjust tempo while editing without leaving the assistant.
             // Visible only when Beat Grid is enabled (controlled in Settings).
             if viewModel.isBeatGridEnabled {
-                BeatGridTempoControl(bpm: $viewModel.beatGridBpm)
+                VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
+                    featureHelpLabel("Beat Grid", help: .beatGrid)
+                        .accessibilityAddTraits(.isHeader)
 
-                if !viewModel.lyrics.isEmpty {
-                    BeatGridPreviewView(lyrics: viewModel.lyrics, bpm: viewModel.beatGridBpm)
+                    BeatGridTempoControl(bpm: $viewModel.beatGridBpm)
+
+                    if !viewModel.lyrics.isEmpty {
+                        BeatGridPreviewView(lyrics: viewModel.lyrics, bpm: viewModel.beatGridBpm)
+                    }
                 }
             }
 
             if viewModel.selectedProvider == .local {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
-                    Label(localStatusTitle, systemImage: "desktopcomputer")
-                        .font(.subheadline.weight(.semibold))
+                    // Settings' on-device glyph: an iPhone on iOS, the desktop on the Mac.
+                    Label(localStatusTitle, systemImage: SettingsLocalModelSection.onDeviceGlyph)
+                        .font(Self.sectionHeadingFont)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                     Text(readiness.detail).font(.caption).foregroundStyle(appearance.palette.secondaryInk)
-                    // Bordered like the panel's other secondary actions: as plain
-                    // text in the ink-coloured tint it read as a caption.
-                    Button("Local model setup") {
+                    // A secondary action surface: as plain text in the ink-coloured
+                    // tint it read as a caption.
+                    Button {
                         #if os(macOS)
                         // The Mac shows Settings in its own window, on the tab for the model.
                         UserDefaults.standard.set("ai", forKey: "macSettingsTab")
@@ -519,10 +517,10 @@ struct AssistantPanelView: View {
                         #else
                         showModelSetup = true
                         #endif
+                    } label: {
+                        secondaryActionLabel("Local model setup", ink: appearance.palette.primaryInk)
                     }
-                        .buttonStyle(.bordered)
-                        .tint(appearance.palette.action)
-                        .frame(minHeight: RhymeAITokens.Touch.minimum)
+                    .secondaryActionButtonStyle(tint: appearance.palette.action)
                 }
                 .accessibilityIdentifier("localAIReadiness")
             }
@@ -537,7 +535,7 @@ struct AssistantPanelView: View {
                         .font(.caption)
                         .foregroundStyle(appearance.palette.error)
 
-                    Button(recoveryAction == .openSettings ? "Open Settings" : recoveryAction == .setUpModel ? "Set up model" : "Retry") {
+                    Button {
                         switch recoveryAction {
                         case .openSettings:
                             #if os(macOS)
@@ -561,10 +559,13 @@ struct AssistantPanelView: View {
                         case .retry:
                             viewModel.getSuggestions()
                         }
+                    } label: {
+                        secondaryActionLabel(
+                            recoveryAction == .openSettings ? "Open Settings" : recoveryAction == .setUpModel ? "Set up model" : "Retry",
+                            ink: recoveryAction == .retry ? appearance.palette.error : appearance.palette.primaryInk
+                        )
                     }
-                    .buttonStyle(.bordered)
-                    .tint(recoveryAction == .retry ? appearance.palette.error : appearance.palette.action)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
+                    .secondaryActionButtonStyle(tint: recoveryAction == .retry ? appearance.palette.error : appearance.palette.action)
                 }
                 .padding(RhymeAITokens.Rhythm.standard)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -590,8 +591,9 @@ struct AssistantPanelView: View {
                     VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                         HStack(alignment: .firstTextBaseline, spacing: RhymeAITokens.Rhythm.related) {
                             Text("Suggestions")
-                                .font(.subheadline.weight(.medium))
+                                .font(Self.sectionHeadingFont)
                                 .foregroundStyle(appearance.palette.secondaryInk)
+                                .accessibilityAddTraits(.isHeader)
 
                             if viewModel.isLoading {
                                 Text("Writing…")
@@ -689,10 +691,31 @@ struct AssistantPanelView: View {
         }
     }
 
+    /// The one heading style for every assistant section: no decorative icon,
+    /// secondary ink, so the controls below carry the weight.
+    static let sectionHeadingFont: Font = .subheadline.weight(.medium)
+
+    /// iOS draws secondary actions as an outlined capsule on the panel's
+    /// surfaces; the Mac keeps its system bordered button.
+    @ViewBuilder
+    private func secondaryActionLabel(_ title: String, ink: Color) -> some View {
+        #if os(iOS)
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+            .frame(minHeight: RhymeAITokens.Touch.minimum)
+            .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.pill, interactive: true)
+        #else
+        Text(title)
+            .frame(minHeight: RhymeAITokens.Touch.minimum)
+        #endif
+    }
+
     private func featureHelpLabel(
         _ text: String,
         help: FeatureHelp,
-        font: Font = .subheadline.weight(.medium),
+        font: Font = AssistantPanelView.sectionHeadingFont,
         color: Color? = nil
     ) -> some View {
         HStack(spacing: RhymeAITokens.Rhythm.tight) {
@@ -813,4 +836,15 @@ private struct InkBurstView: View {
 #Preview {
     AssistantPanelView()
         .environmentObject(EditorViewModel())
+}
+
+private extension View {
+    @ViewBuilder
+    func secondaryActionButtonStyle(tint: Color) -> some View {
+        #if os(iOS)
+        buttonStyle(.rhymePress)
+        #else
+        buttonStyle(.bordered).tint(tint)
+        #endif
+    }
 }

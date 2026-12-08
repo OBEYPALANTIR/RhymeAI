@@ -31,8 +31,9 @@ struct RewriteChipBar: View {
             }
         }
         .padding(RhymeAITokens.Spacing.xs)
-        .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.pill)
+        .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
+        // Always one line (the last fallback scrolls), so always the pill.
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Layout.accessoryBarRadius(wraps: false))
         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
         .accessibilityIdentifier("rewriteChipBar")
     }

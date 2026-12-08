@@ -264,7 +264,7 @@ final class Writers_BlockUITests: XCTestCase {
             "The songs drawer did not settle open"
         )
         app.buttons["Open Trash Bin"].tap()
-        let emptyTrash = app.staticTexts["No Songs in Trash"]
+        let emptyTrash = app.staticTexts["No songs in Trash."]
         XCTAssertTrue(emptyTrash.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         // Blank Trash space over the spot where Create New Song sits beneath.
@@ -1102,7 +1102,7 @@ final class Writers_BlockUITests: XCTestCase {
         let lookUp = app.buttons["Look up word"]
         XCTAssertTrue(lookUp.waitForExistence(timeout: 5), "look-up button missing from the chip bar")
         lookUp.tap()
-        XCTAssertTrue(app.staticTexts["Word inspector"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.staticTexts["Word Inspector"].waitForExistence(timeout: 5),
                       "look-up did not open the Word Inspector")
     }
 
@@ -1285,13 +1285,13 @@ final class Writers_BlockUITests: XCTestCase {
 
         app.buttons["UI Trash Song"].tap()
         XCTAssertTrue(app.buttons["Restore"].isEnabled)
-        XCTAssertTrue(app.buttons["Delete"].isEnabled)
+        XCTAssertTrue(app.buttons["Delete Forever"].isEnabled)
 
         // Restore says so: the row leaves, the Trash empties with its next-step
         // caption, and the drawer's toast names the song with an Open action.
         app.buttons["Restore"].tap()
         XCTAssertTrue(app.staticTexts["Restored \u{201c}UI Trash Song\u{201d}"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["No Songs in Trash"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No songs in Trash."].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Deleted songs stay here for 30 days."].exists)
         XCTAssertFalse(app.buttons["UI Trash Song"].exists)
         attachScreenshot(app, name: "trash-restored-toast")
@@ -1457,7 +1457,7 @@ final class Writers_BlockUITests: XCTestCase {
 
             app.buttons["UI Trash Song"].tap()
             XCTAssertTrue(app.buttons["Restore"].isEnabled)
-            XCTAssertTrue(app.buttons["Delete"].isEnabled)
+            XCTAssertTrue(app.buttons["Delete Forever"].isEnabled)
 
             app.terminate()
         }

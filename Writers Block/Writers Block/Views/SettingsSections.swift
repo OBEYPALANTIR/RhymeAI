@@ -93,10 +93,7 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
                 appearance.palette.raisedSurface,
                 in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
-                    .strokeBorder(appearance.palette.outline, lineWidth: 1)
-            }
+            .outlineBorder(cornerRadius: RhymeAITokens.Radius.md)
             // Inner modifier runs after the outer `.rhymeAnimation` in SwiftUI's
             // top-down transaction flow, so any light/dark polarity change
             // (including sync from another iPad window) cancels animation here.
@@ -194,10 +191,11 @@ struct SettingsSaveBar: View {
 }
 
 struct SettingsLocalModelSection: View {
+    /// Shared with the assistant's on-device section so both screens show one glyph.
     #if os(macOS)
-    private static let onDeviceGlyph = "desktopcomputer"
+    static let onDeviceGlyph = "desktopcomputer"
     #else
-    private static let onDeviceGlyph = "iphone.gen3.radiowaves.left.and.right"
+    static let onDeviceGlyph = "iphone.gen3.radiowaves.left.and.right"
     #endif
 
     @EnvironmentObject private var viewModel: EditorViewModel
@@ -404,7 +402,7 @@ struct SettingsLocalModelSection: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(option.title)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(appearance.palette.primaryInk)
 
                             if option.isRecommended {
                                 Text("Recommended")
@@ -498,11 +496,24 @@ struct SettingsEditorSection: View {
             SettingsSectionTitle("Editor", systemImage: "textformat")
 
             settingsToggleRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext))
-            settingsToggleRow("Highlight Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled))
-            settingsToggleRow("Underline Syllables", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled))
+            settingsToggleRow("Highlight Suggestion Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled))
+            settingsToggleRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled))
             settingsToggleRow("Stress + IPA", help: .stressIPA, isOn: binding(viewModel.isStressPreviewEnabled, setter: viewModel.saveIsStressPreviewEnabled))
-            settingsToggleRow("Color Rhymes", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled))
+            settingsToggleRow("Rhyme Families", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled))
             settingsToggleRow("Beat Grid", help: .beatGrid, isOn: binding(viewModel.isBeatGridEnabled, setter: viewModel.saveIsBeatGridEnabled))
+
+            // The colour key, reachable without hunting for the right "?" beside a toggle.
+            Button {
+                activeHelp = .colorKey
+            } label: {
+                Label(FeatureHelp.colorKey.title, systemImage: "paintpalette")
+                    .font(SettingsMetrics.rowFont)
+                    .foregroundStyle(appearance.palette.primaryInk)
+                    .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
+            }
+            .buttonStyle(.rhymePress)
+            .accessibilityHint("Shows what the syllable and rhyme colors mean")
+            .accessibilityIdentifier("syllableRhymeGuideButton")
 
             #if !os(macOS)
             // Puts UnBlock + mic and the One Liners Record + Type on this side.
@@ -825,7 +836,8 @@ struct SettingsCloudBackupSection: View {
         }
         .buttonStyle(.rhymePress)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
+        // Disabled ink, not a fade: a faded label fell near 2:1.
+        .foregroundStyle(enabled ? AnyShapeStyle(HierarchicalShapeStyle.primary) : AnyShapeStyle(appearance.palette.disabledInk))
         .accessibilityIdentifier(id)
     }
 
@@ -1053,8 +1065,15 @@ struct FirstRunRestoreSheet: View {
                     Text("Restore")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum)
+                        #if os(iOS)
+                        .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill)
+                        #endif
                 }
+                #if os(iOS)
+                .buttonStyle(.rhymePress)
+                #else
                 .buttonStyle(.borderedProminent)
+                #endif
                 .accessibilityIdentifier("firstRunRestore")
                 Button {
                     viewModel.declineFirstRunRestore()

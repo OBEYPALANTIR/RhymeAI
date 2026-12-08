@@ -68,7 +68,7 @@ struct SongRecordingsView: View {
         HStack(spacing: RhymeAITokens.Spacing.sm) {
             Text(toast.message)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(2)
             Spacer(minLength: RhymeAITokens.Spacing.sm)
             Button("Undo") {
@@ -84,8 +84,10 @@ struct SongRecordingsView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.lg)
         .padding(.vertical, RhymeAITokens.Spacing.sm)
         .frame(minHeight: RhymeAITokens.Touch.minimum)
+        // A toast, not a banner: on iPad it otherwise spans the whole sheet.
+        .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
+        .toastShadow()
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -190,12 +192,12 @@ struct SongRecordingsView: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filteredRecordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "magnifyingglass", title: "No recordings match your search.")
+                    EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else if recordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
+                    EmptyStateView(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else {
@@ -325,7 +327,7 @@ struct SongRecordingsView: View {
             }
             Button("Cancel", role: .cancel) { pendingBulkDelete = false }
         } message: {
-            Text("\(selectedRecordingIDs.count) recordings will move to Trash Bin and be fully deleted after 30 days.")
+            Text("\(selectedRecordingIDs.count) recordings will move to Trash and be fully deleted after 30 days.")
         }
     }
 
@@ -540,31 +542,6 @@ struct SongRecordingsView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .frame(height: RhymeAITokens.Touch.minimum)
         .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.lg)
-    }
-
-    /// Glyph and text in the appearance's secondary ink (not the system grey),
-    /// with a caption naming the next step; it fades in on the state tier when
-    /// the list empties under the writer.
-    private func emptyState(systemImage: String, title: String, caption: String? = nil) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(appearance.palette.secondaryInk)
-            VStack(spacing: RhymeAITokens.Spacing.xxs) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                if let caption {
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .multilineTextAlignment(.center)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .transition(.opacity)
     }
 
 }

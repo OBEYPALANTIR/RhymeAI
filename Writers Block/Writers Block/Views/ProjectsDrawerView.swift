@@ -120,7 +120,7 @@ struct ProjectsDrawerView: View {
             }
             Text(toast.message)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
             Spacer(minLength: RhymeAITokens.Spacing.sm)
             if let action = toast.action {
@@ -144,7 +144,7 @@ struct ProjectsDrawerView: View {
         // A toast, not a banner: on iPad it otherwise spans the whole screen.
         .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
+        .toastShadow()
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -229,8 +229,8 @@ struct ProjectsDrawerView: View {
                         // The panel floats on the high surface over the scrim.
                         .background {
                             appearance.palette.surfaceHigh
-                                .shadow(color: .black.opacity(0.35), radius: 26, x: 10, y: 0)
-                                // A black shadow vanishes on Graphite's canvas; the
+                                .shadow(color: appearance.palette.shadowInk.opacity(0.35), radius: 26, x: 10, y: 0)
+                                // A dark shadow vanishes on Graphite's canvas; the
                                 // hairline keeps the panel edge in every appearance.
                                 .overlay(alignment: .trailing) {
                                     Rectangle()
@@ -427,9 +427,11 @@ struct ProjectsDrawerView: View {
                     // Rows are slabs separated by tone, 2pt apart, not by strokes.
                     LazyVStack(spacing: 2) {
                         if projects.isEmpty {
-                            emptyState(systemImage: "music.note", title: "No saved songs yet.", caption: "Create New Song starts a blank page.")
+                            EmptyStateView(systemImage: "music.note", title: "No saved songs yet.", caption: "Create New Song starts a blank page.")
+                                .transition(.opacity)
                         } else if filteredProjects.isEmpty {
-                            emptyState(systemImage: "magnifyingglass", title: "No songs match your search.")
+                            EmptyStateView(systemImage: "magnifyingglass", title: "No songs match your search.", compact: true)
+                                .transition(.opacity)
                         } else {
                             ForEach(filteredProjects, id: \.id) { project in
                                 projectRow(project)
@@ -550,12 +552,12 @@ struct ProjectsDrawerView: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filteredRecordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "magnifyingglass", title: "No recordings match your search.")
+                    EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else if recordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
+                    EmptyStateView(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else {
@@ -677,7 +679,7 @@ struct ProjectsDrawerView: View {
             }
             Button("Cancel", role: .cancel) { pendingBulkDelete = false }
         } message: {
-            Text("\(selectedRecordingIDs.count) recordings will move to Trash Bin and be fully deleted after 30 days.")
+            Text("\(selectedRecordingIDs.count) recordings will move to Trash and be fully deleted after 30 days.")
         }
     }
 
@@ -967,31 +969,6 @@ struct ProjectsDrawerView: View {
         .padding(.leading, RhymeAITokens.Spacing.md)
         .padding(.trailing, RhymeAITokens.Spacing.xs)
         .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.md)
-    }
-
-    /// Glyph and text in the appearance's secondary ink (not the system grey),
-    /// with a caption naming the next step; it fades in on the state tier when
-    /// a list empties under the writer.
-    private func emptyState(systemImage: String, title: String, caption: String? = nil) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(appearance.palette.secondaryInk)
-            VStack(spacing: RhymeAITokens.Spacing.xxs) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                if let caption {
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .multilineTextAlignment(.center)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .transition(.opacity)
     }
 
     private func closeDrawer() {

@@ -273,9 +273,8 @@ struct OneLinerCaptureView: View {
                     .font(.body.weight(.semibold))
                     .padding(.horizontal, RhymeAITokens.Rhythm.section)
                     .frame(minHeight: RhymeAITokens.Rhythm.primary)
-                    .foregroundStyle(palette.onAction)
-                    .background(palette.action, in: Capsule())
-                    .opacity(canSave ? 1 : 0.4)
+                    // Disabled drops to the raised surface in disabled ink, not a 40% fade.
+                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: canSave)
             }
             .buttonStyle(.rhymePress)
             .disabled(!canSave)

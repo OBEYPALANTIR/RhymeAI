@@ -48,13 +48,12 @@ enum RhymeAITokens {
         static let md: CGFloat = 12
         static let lg: CGFloat = 16
         static let xl: CGFloat = 22
-        static let xxl: CGFloat = 32
         static let pill: CGFloat = 52
     }
 
     enum Layout {
-        static let drawerMinWidth: CGFloat = 300
-        static let drawerMaxWidth: CGFloat = 360
+        /// The Welcome cards' column on wide windows.
+        static let welcomeMaxWidth: CGFloat = 660
         static let assistantColumnWidth: CGFloat = 380
         static let assistantReadableWidth: CGFloat = 420
         static let assistantSheetHandleArea: CGFloat = Touch.minimum
@@ -62,6 +61,15 @@ enum RhymeAITokens {
         static let assistantSheetHandleHeight: CGFloat = 4
         static let editorMaxWidth: CGFloat = 740
         static let editorBottomRest: CGFloat = 200
+
+        /// The bars that share the slot under the writing column (rewrite chips,
+        /// rewrite review, "Line added") swap in place, so they share one width
+        /// and one shape: a pill on one line, the 22pt card radius once they wrap.
+        static let accessoryBarMaxWidth: CGFloat = assistantReadableWidth
+
+        static func accessoryBarRadius(wraps: Bool) -> CGFloat {
+            wraps ? Radius.xl : Radius.pill
+        }
 
         /// Regular-width side columns (the inline assistant, the songs drawer)
         /// take the minor golden share (38.2%) of the window, never under 380pt.
@@ -283,6 +291,83 @@ private struct ChromeShadowModifier: ViewModifier {
     }
 }
 
+/// Toasts (undo, recording-elsewhere) float over content: one soft shadow in
+/// the palette's shadow ink, so Graphite never casts a cream glow. Increase
+/// Contrast keeps it tight, since the toast's outline already carries the edge.
+private struct ToastShadowModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let ink = appearance.palette.shadowInk
+        content.shadow(
+            color: ink.opacity(colorSchemeContrast == .increased ? 0.12 : 0.18),
+            radius: colorSchemeContrast == .increased ? 2 : 14,
+            y: colorSchemeContrast == .increased ? 1 : 4
+        )
+    }
+}
+
+/// The outline of a custom interactive control: the light outline normally,
+/// the strong one under Increase Contrast.
+enum OutlineBorderPolicy {
+    static func usesStrongOutline(colorSchemeContrast: ColorSchemeContrast) -> Bool {
+        colorSchemeContrast == .increased
+    }
+}
+
+private struct OutlineBorderModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let shape: S
+    let lineWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        let palette = appearance.palette
+        content.overlay {
+            shape.strokeBorder(
+                OutlineBorderPolicy.usesStrongOutline(colorSchemeContrast: colorSchemeContrast) ? palette.outlineStrong : palette.outline,
+                lineWidth: lineWidth
+            )
+        }
+    }
+}
+
+/// One empty state for every list: glyph and text in secondary ink at 100%
+/// (not the system grey), a sentence-case title, and a caption naming the next
+/// step. `compact` is the quieter no-matches variant under an active search.
+struct EmptyStateView: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+
+    let systemImage: String
+    let title: String
+    var caption: String? = nil
+    var compact = false
+
+    var body: some View {
+        VStack(spacing: compact ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.sm) {
+            Image(systemName: systemImage)
+                .font(compact ? .body : .title2)
+                .accessibilityHidden(true)
+            VStack(spacing: RhymeAITokens.Spacing.xxs) {
+                Text(title)
+                    .font(.subheadline)
+                if let caption {
+                    Text(caption)
+                        .font(.caption)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(appearance.palette.secondaryInk)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, compact ? RhymeAITokens.Spacing.md : RhymeAITokens.Touch.minimum)
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+    }
+}
+
 /// Policy for frosted top-bar surfaces over scrolled content.
 enum FrostedBarSurfacePolicy {
     static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
@@ -337,6 +422,19 @@ extension View {
 
     func chromeShadow() -> some View {
         modifier(ChromeShadowModifier())
+    }
+
+    func toastShadow() -> some View {
+        modifier(ToastShadowModifier())
+    }
+
+    /// A custom control's outline that turns strong under Increase Contrast.
+    func outlineBorder<S: InsettableShape>(_ shape: S, lineWidth: CGFloat = 1) -> some View {
+        modifier(OutlineBorderModifier(shape: shape, lineWidth: lineWidth))
+    }
+
+    func outlineBorder(cornerRadius: CGFloat, lineWidth: CGFloat = 1) -> some View {
+        outlineBorder(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), lineWidth: lineWidth)
     }
 
     func liquidGlassSurface(

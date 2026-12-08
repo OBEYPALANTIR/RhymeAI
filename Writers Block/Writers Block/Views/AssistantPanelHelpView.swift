@@ -3,6 +3,8 @@ import SwiftUI
 enum FeatureLegend {
     case syllables
     case rhymes
+    /// Both keys, for the Syllable & Rhyme Guide opened from Settings.
+    case all
 }
 
 enum FeatureHelp: String, Identifiable {
@@ -17,6 +19,7 @@ enum FeatureHelp: String, Identifiable {
     case stressIPA
     case colorRhymes
     case beatGrid
+    case colorKey
 
     var id: String { rawValue }
 
@@ -28,11 +31,12 @@ enum FeatureHelp: String, Identifiable {
         case .rhymeDensity: return "Rhyme Density"
         case .complexity: return "Complexity"
         case .wholeSongContext: return "Whole Song Context"
-        case .highlightRhymes: return "Highlight Rhymes"
+        case .highlightRhymes: return "Highlight Suggestion Rhymes"
         case .underlineSyllables: return "Syllable Guide"
         case .stressIPA: return "Stress + IPA"
         case .colorRhymes: return "Rhyme Families"
         case .beatGrid: return "Beat Grid"
+        case .colorKey: return "Syllable & Rhyme Guide"
         }
     }
 
@@ -53,13 +57,15 @@ enum FeatureHelp: String, Identifiable {
         case .highlightRhymes:
             return "Highlights rhyme words in suggestions so matching sounds are easier to spot before you insert a line."
         case .underlineSyllables:
-            return "Marks words by syllable count with semantic colors. When Rhyme Families is on, the syllable colors move to underlines so both guides remain readable."
+            return "Marks words by syllable count. Words carry their syllable color when Rhyme Families is off; when both guides are on, the count moves to an underline."
         case .stressIPA:
             return "Shows dictionary-backed syllable stress and IPA previews for the target line and suggestions. Primary stress is ˈDA, secondary stress is ˌDA, and unstressed syllables are da."
         case .colorRhymes:
             return "Colors identify words that share a rhyme sound. Matching colors belong to the same rhyme family."
         case .beatGrid:
             return "Shows how many beats each line fills at the current BPM. Lines that fit within one bar are normal, tight lines use one extra beat of grace, and overflow lines exceed the bar in red."
+        case .colorKey:
+            return "Rhyme Families colors words that share a rhyme sound. Syllable Guide marks each word by its syllable count: the word takes the color when Rhyme Families is off, and an underline carries it when both are on."
         }
     }
 
@@ -67,12 +73,14 @@ enum FeatureHelp: String, Identifiable {
         switch self {
         case .underlineSyllables: return .syllables
         case .colorRhymes: return .rhymes
+        case .colorKey: return .all
         default: return nil
         }
     }
 }
 
 struct AssistantProsodyPreviewView: View {
+    @Environment(\.appAppearanceStyle) private var appearance
     let text: String
     private var prosody: LineProsody { ProsodyAnalyzer.analyzeLine(text) }
 
@@ -87,7 +95,7 @@ struct AssistantProsodyPreviewView: View {
                 }
             }
             .font(.caption.monospaced())
-            .foregroundStyle(.secondary.opacity(0.72))
+            .foregroundStyle(appearance.palette.secondaryInk)
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -97,6 +105,7 @@ struct AssistantProsodyPreviewView: View {
 struct FeatureHelpSheet: View {
     let help: FeatureHelp
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appAppearanceStyle) private var appearance
 
     var body: some View {
         NavigationStack {
@@ -104,7 +113,7 @@ struct FeatureHelpSheet: View {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
                     Text(help.message)
                         .font(.body)
-                        .foregroundStyle(.primary.opacity(0.9))
+                        .foregroundStyle(appearance.palette.primaryInk)
                         .fixedSize(horizontal: false, vertical: true)
 
                     switch help.legend {
@@ -112,6 +121,9 @@ struct FeatureHelpSheet: View {
                         SyllableLegendView()
                     case .rhymes:
                         RhymeLegendView()
+                    case .all:
+                        RhymeLegendView()
+                        SyllableLegendView()
                     case nil:
                         EmptyView()
                     }
@@ -119,11 +131,12 @@ struct FeatureHelpSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(RhymeAITokens.Spacing.md)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .background(AppWritingBackground())
             .navigationTitle(help.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         dismiss()
                     }
@@ -153,14 +166,12 @@ private struct SyllableLegendView: View {
     }
 
     private func syllableColor(_ count: Int) -> Color {
-        SyllableColoredText.syllableColor(
-            for: count,
-            usesDarkPalette: appearance.usesDarkAnalysisPalette
-        )
+        Color(hex: AppAppearanceStyle.analysisSyllableHexValue(for: count, dark: appearance.usesDarkAnalysisPalette))
     }
 }
 
 private struct SyllableLegendRow: View {
+    @Environment(\.appAppearanceStyle) private var appearance
     let color: Color
     let label: String
 
@@ -171,7 +182,7 @@ private struct SyllableLegendRow: View {
                 .frame(width: 28, height: 4)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
         }
     }
 }
@@ -179,26 +190,9 @@ private struct SyllableLegendRow: View {
 private struct RhymeLegendView: View {
     @Environment(\.appAppearanceStyle) private var appearance
 
-    private let palettePastel: [Color] = [
-        Color(red: 252/255, green: 165/255, blue: 165/255),
-        Color(red: 252/255, green: 211/255, blue:  77/255),
-        Color(red: 134/255, green: 239/255, blue: 172/255),
-        Color(red: 125/255, green: 211/255, blue: 252/255),
-        Color(red: 196/255, green: 181/255, blue: 253/255),
-        Color(red: 249/255, green: 168/255, blue: 212/255)
-    ]
-
-    private let paletteDark: [Color] = [
-        Color(red: 185/255, green:  28/255, blue:  28/255),
-        Color(red: 180/255, green:  83/255, blue:   9/255),
-        Color(red:  21/255, green: 128/255, blue:  61/255),
-        Color(red:   3/255, green: 105/255, blue: 161/255),
-        Color(red: 109/255, green:  40/255, blue: 217/255),
-        Color(red: 190/255, green:  24/255, blue:  93/255)
-    ]
-
+    /// All twelve family colors, in the order the highlighter assigns them.
     private var palette: [Color] {
-        appearance.usesDarkAnalysisPalette ? palettePastel : paletteDark
+        appearance.analysisRhymeHexValues.map { Color(hex: $0) }
     }
 
     var body: some View {
@@ -206,21 +200,28 @@ private struct RhymeLegendView: View {
             Text("Rhyme family colors")
                 .font(.subheadline.weight(.semibold))
 
-            Text("Matching colors belong to the same rhyme family.")
+            Text("Matching colors belong to the same rhyme family. Families take these twelve colors in turn.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: RhymeAITokens.Spacing.xs) {
+            // Wraps at large type sizes instead of running off the sheet.
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: RhymeAITokens.Spacing.md), spacing: RhymeAITokens.Spacing.xs)],
+                alignment: .leading,
+                spacing: RhymeAITokens.Spacing.xs
+            ) {
                 ForEach(Array(palette.enumerated()), id: \.offset) { _, color in
                     Circle()
                         .fill(color)
                         .frame(width: RhymeAITokens.Spacing.md, height: RhymeAITokens.Spacing.md)
                         .overlay(
                             Circle()
-                                .strokeBorder(.white.opacity(0.18), lineWidth: RhymeAITokens.Spacing.hairline)
+                                .strokeBorder(appearance.palette.outline, lineWidth: RhymeAITokens.Spacing.hairline)
                         )
                 }
             }
+            .accessibilityHidden(true)
         }
         .padding(RhymeAITokens.Spacing.md)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)

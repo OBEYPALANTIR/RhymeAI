@@ -1500,7 +1500,7 @@ extension OneLinerRouterSuites {
             case .title:
                 // Its accessibility identifier, songTitleEditor, is not on the AppKit field, so
                 // the title is found by its own prompt, which the theme field does not share.
-                let title = try #require(Self.views(NSTextField.self, in: view).first { $0.placeholderString == "Song Title..." })
+                let title = try #require(Self.views(NSTextField.self, in: view).first { $0.placeholderString == "Song Title\u{2026}" })
                 #expect(window.makeFirstResponder(title))
                 #expect((window.firstResponder as? NSTextView)?.delegate === title, "the title's field editor has the keyboard")
             case .windowAfterTrash, .backFromTrashToTheOpenSong:

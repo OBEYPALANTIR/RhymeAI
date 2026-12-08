@@ -129,7 +129,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         let lookUp = app.buttons["Look up word"]
         XCTAssertTrue(lookUp.waitForExistence(timeout: 5))
         lookUp.tap()
-        XCTAssertTrue(app.staticTexts["Word inspector"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Word Inspector"].waitForExistence(timeout: 5))
         // The rhyme chips load off the main thread; audit the finished sheet.
         XCTAssertTrue(app.buttons["wolfe"].waitForExistence(timeout: 20))
         audit(app, "word-inspector", unattributableText: [834: 2...2, 1192: 22...23])

@@ -27,7 +27,7 @@
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record melody ideas for your songs.</string>
+	<string>Record voice memos for your songs.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Turn a spoken one liner into text on this device as you say it.</string>
 	<!-- audio: a voice memo keeps recording with the app in the background or the phone
