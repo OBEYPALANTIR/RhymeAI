@@ -100,8 +100,8 @@ internal fun FrostedEdgeContainer(
 
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-    val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
-    val bottomBarHeightDp = with(density) { bottomBarHeightPx.toDp() }
+    val topBarHeightDp = if (topBar != null) with(density) { topBarHeightPx.toDp() } else 0.dp
+    val bottomBarHeightDp = if (bottomBar != null) with(density) { bottomBarHeightPx.toDp() } else 0.dp
     val backdropLayer = rememberGraphicsLayer()
     val recordBackdrop = mode == FrostedEdgeMode.TRUE_BLUR && (topBar != null || bottomBar != null)
 

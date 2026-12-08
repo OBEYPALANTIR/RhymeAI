@@ -107,19 +107,22 @@ struct EditorLayoutClearanceTests {
         var bytes = [UInt8](repeating: 0, count: bpr * heightPx)
         // Render into an explicit 8-bit sRGB RGBA bitmap so wide-gamut simulators (16-bit half-float)
         // never scramble channel byte offsets.
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapContext = try #require(
-            CGContext(
-                data: &bytes,
-                width: widthPx,
-                height: heightPx,
-                bitsPerComponent: 8,
-                bytesPerRow: bpr,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        try bytes.withUnsafeMutableBytes { rawBuffer in
+            let baseAddress = try #require(rawBuffer.baseAddress)
+            let bitmapContext = try #require(
+                CGContext(
+                    data: baseAddress,
+                    width: widthPx,
+                    height: heightPx,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bpr,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
             )
-        )
-        bitmapContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+            bitmapContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+        }
         let scale = Int(format.scale)
 
         func luma(xPx: Int, yPx: Int) -> Int {
