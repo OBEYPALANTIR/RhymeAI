@@ -92,6 +92,26 @@ struct UIConsistencyTests {
     @Test
     func recordingElsewhereNamesTheSong() {
         #expect(FloatingMicButton.recordingElsewhereMessage(songTitle: "Night Drive") == "Recording in \u{201C}Night Drive\u{201D}")
+        #expect(RecordingElsewhereToastPolicy.matchesActiveRecording(
+            toastProjectId: "song-a",
+            isRecording: true,
+            activeProjectId: "song-a",
+            currentProjectId: "song-b"
+        ))
+        #expect(!RecordingElsewhereToastPolicy.matchesActiveRecording(
+            toastProjectId: "song-a",
+            isRecording: false,
+            activeProjectId: "song-a",
+            currentProjectId: "song-b"
+        ))
+        #expect(!RecordingElsewhereToastPolicy.matchesActiveRecording(
+            toastProjectId: "song-a",
+            isRecording: true,
+            activeProjectId: "song-a",
+            currentProjectId: "song-a"
+        ))
+        #expect(!RecordingElsewhereToastPolicy.shouldAutoDismiss(isVoiceOverRunning: true))
+        #expect(RecordingElsewhereToastPolicy.shouldAutoDismiss(isVoiceOverRunning: false))
     }
 
     @Test

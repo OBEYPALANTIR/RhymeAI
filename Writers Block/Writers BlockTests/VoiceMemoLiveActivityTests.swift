@@ -97,9 +97,10 @@ struct VoiceMemoLiveActivityTests {
             }
         )
         let vm = EditorViewModel(voiceMemoService: service)
+        let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self])
         let container = try ModelContainer(
-            for: SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
         )
         let context = ModelContext(container)
         let song = SongProject(id: "song-a", title: "Midnight Rain", lyrics: "City lights on glass")

@@ -318,6 +318,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     var micBusy by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var recordingSnackbarJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(
+        viewModel.voiceMemoOtherSongTitle,
+        viewModel.voiceMemoService.isRecording,
+        viewModel.voiceMemoService.recordingProjectId
+    ) {
+        if (
+            viewModel.voiceMemoOtherSongTitle == null ||
+            !viewModel.voiceMemoService.isRecording ||
+            viewModel.voiceMemoService.recordingProjectId == null
+        ) {
+            recordingSnackbarJob?.cancel()
+            recordingSnackbarJob = null
+        }
+    }
     val insertionSnackbarHostState = remember { SnackbarHostState() }
 
     // Song-open settle: while the view model fetches another song (openingSong) the writing column
@@ -1555,15 +1569,19 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         return@clickable
                                     }
                                     recordingSnackbarJob = scope.launch {
-                                        val result = snackbarHostState.showSnackbar(
-                                            message = "Recording in \"$recordingOtherSong\"",
-                                            actionLabel = "Open",
-                                            duration = SnackbarDuration.Long
-                                        )
-                                        if (result == SnackbarResult.ActionPerformed &&
-                                            memoService.isRecording && memoService.recordingProjectId == recordingId
-                                        ) {
-                                            viewModel.openRecordingEditor(onReady = {})
+                                        try {
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = "Recording in \"$recordingOtherSong\"",
+                                                actionLabel = "Open",
+                                                duration = SnackbarDuration.Long
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed &&
+                                                memoService.isRecording && memoService.recordingProjectId == recordingId
+                                            ) {
+                                                viewModel.openRecordingEditor(onReady = {})
+                                            }
+                                        } finally {
+                                            recordingSnackbarJob = null
                                         }
                                     }
                                     return@clickable
@@ -2022,7 +2040,10 @@ private fun SaveFailedRetryButton(onRetry: () -> Unit) {
     val description = stringResource(R.string.editor_save_failed_retry)
     val error = MaterialTheme.colorScheme.error
     val textStyle = MaterialTheme.typography.labelLarge
-    val textWidth = rememberTextMeasurer().measure(label, style = textStyle, maxLines = 1, softWrap = false).size.width
+    val textMeasurer = rememberTextMeasurer()
+    val textWidth = remember(label, textStyle) {
+        textMeasurer.measure(label, style = textStyle, maxLines = 1, softWrap = false).size.width
+    }
     val labelWidth = with(LocalDensity.current) { textWidth.toDp() }
     val horizontalPadding = DesignTokens.Spacing.md
     val modifier = Modifier.testTag("retrySave").semantics { contentDescription = description }

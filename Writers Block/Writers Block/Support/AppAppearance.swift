@@ -50,7 +50,7 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         return [
             0xB91C1C, 0x92400E, 0x166534, 0x0369A1,
             0x6D28D9, 0xBE185D, 0x9A3412, 0x155E75,
-            0x047857, 0x7E22CE, 0x854D0E, 0x3F6212,
+            0x056D4E, 0x7E22CE, 0x854D0E, 0x3F6212,
         ]
     }
 
@@ -59,7 +59,7 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         if dark {
             return [0x6EE7B7, 0x93C5FD, 0xD8B4FE, 0xFDA4AF]
         }
-        return [0x047857, 0x0369A1, 0x7E22CE, 0xB91C1C]
+        return [0x056D4E, 0x0369A1, 0x7E22CE, 0xB91C1C]
     }
 
     nonisolated static func analysisSyllableHexValue(for count: Int, dark: Bool) -> UInt32 {
@@ -122,6 +122,19 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
+    /// Calibrated lyric selection fill so primary ink and all rhyme/syllable
+    /// colors retain >= 4.5:1 contrast on selected text (matches Android).
+    var lyricSelectionHexValue: UInt32 {
+        switch self {
+        case .ink:
+            0xEDEDE7
+        case .paper:
+            0xE9E1CF
+        case .graphite:
+            0x41413D
+        }
+    }
+
     var palette: AppAppearancePalette {
         switch self {
         case .ink:
@@ -158,6 +171,7 @@ struct AppAppearancePalette {
     let caret: Color
     let placeholder: Color
     let selectionTint: Color
+    let lyricSelectionTint: Color
     let scrim: Color
     let success: Color
     let warning: Color
@@ -192,6 +206,7 @@ struct AppAppearancePalette {
         caret: Color(hex: 0x050505),
         placeholder: Color(hex: AppAppearanceStyle.ink.placeholderHexValue),
         selectionTint: Color(hex: 0xDADAD2),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.ink.lyricSelectionHexValue),
         scrim: Color(hex: 0x050505).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.ink.statusSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.ink.statusWarningHexValue),
@@ -217,6 +232,7 @@ struct AppAppearancePalette {
         caret: Color(hex: 0x302E2A),
         placeholder: Color(hex: AppAppearanceStyle.paper.placeholderHexValue),
         selectionTint: Color(hex: 0xD8CDB4),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.paper.lyricSelectionHexValue),
         scrim: Color(hex: 0x302E2A).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.paper.statusSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.paper.statusWarningHexValue),
@@ -242,6 +258,7 @@ struct AppAppearancePalette {
         caret: Color(hex: 0xF6F2E8),
         placeholder: Color(hex: AppAppearanceStyle.graphite.placeholderHexValue),
         selectionTint: Color(hex: 0x41413D),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.graphite.lyricSelectionHexValue),
         scrim: Color.black.opacity(0.55),
         success: Color(hex: AppAppearanceStyle.graphite.statusSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.graphite.statusWarningHexValue),

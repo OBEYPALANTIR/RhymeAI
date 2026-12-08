@@ -94,7 +94,7 @@ struct AppAppearanceTests {
             0xBE185D,
             0x9A3412,
             0x155E75,
-            0x047857,
+            0x056D4E,
             0x7E22CE,
             0x854D0E,
             0x3F6212,
@@ -142,6 +142,32 @@ struct AppAppearanceTests {
         // Ink and Paper keep their action-coloured tracks.
         #expect(AppAppearanceStyle.ink.switchTrackHexValue == 0x050505)
         #expect(AppAppearanceStyle.paper.switchTrackHexValue == 0x302E2A)
+    }
+
+    @Test
+    func lightEmeraldAndSelectedLyricsMeetAAContrastAcrossAppearances() {
+        #expect(AppAppearanceStyle.analysisRhymeHexValues(dark: false)[8] == 0x056D4E)
+        #expect(AppAppearanceStyle.analysisSyllableHexValue(for: 1, dark: false) == 0x056D4E)
+        #expect(AppAppearanceStyle.ink.statusSuccessHexValue == 0x047857)
+
+        for style in AppAppearanceStyle.allCases {
+            let canvas = Self.hex(style.palette.canvas)
+            let selection = style.lyricSelectionHexValue
+            let primary = Self.hex(style.palette.primaryInk)
+            let surface = Self.hex(style.palette.surface)
+            let rhymes = style.analysisRhymeHexValues
+            let syllables = style.analysisSyllableHexValues
+            for background in [canvas, selection] {
+                for foreground in [primary] + rhymes + syllables {
+                    let ratio = Self.contrast(foreground, background)
+                    #expect(ratio >= 4.5, "\(style): \(String(foreground, radix: 16)) on \(String(background, radix: 16)) is \(ratio):1")
+                }
+            }
+            let trashErrorRatio = Self.contrast(style.statusErrorHexValue, surface)
+            #expect(trashErrorRatio >= 4.5, "\(style) Delete Forever error on surface is \(trashErrorRatio):1")
+            let trashDisabledRatio = Self.contrast(style.disabledInkHexValue, surface)
+            #expect(trashDisabledRatio >= 3.3, "\(style) Delete Forever disabled on surface is \(trashDisabledRatio):1")
+        }
     }
 
     /// A palette colour back as its sRGB hex value.

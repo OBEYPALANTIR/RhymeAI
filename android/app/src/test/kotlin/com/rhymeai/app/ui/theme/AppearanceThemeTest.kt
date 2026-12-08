@@ -182,4 +182,15 @@ class AppearanceThemeTest {
         assertEquals(RoundedCornerShape(DesignTokens.Radius.md), RhymeShapes.medium)
         assertEquals(RoundedCornerShape(DesignTokens.Radius.lg), RhymeShapes.large)
     }
+
+    @Test
+    fun `trash delete forever and neutral suggestion badges clear AA contrast`() {
+        for (appearance in AppAppearance.entries) {
+            val scheme = colorSchemeFor(appearance)
+            val trashErrorRatio = contrastRatio(scheme.error, scheme.surface)
+            assertTrue(trashErrorRatio >= 4.5f, "$appearance Delete Forever error on surface is $trashErrorRatio:1")
+            val badgeRatio = contrastRatio(scheme.onSurfaceVariant, scheme.surfaceContainerHigh)
+            assertTrue(badgeRatio >= 4.5f, "$appearance suggestion badge text on high container is $badgeRatio:1")
+        }
+    }
 }

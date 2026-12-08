@@ -140,6 +140,7 @@ struct SettingsView: View {
                 FirstRunRestoreSheet(offer: offer)
             }
         }
+        .preferredColorScheme(appearance.preferredColorScheme)
         #endif
     }
 

@@ -543,8 +543,9 @@ struct TrashBinView: View {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: RhymeAITokens.Touch.minimum)
                     // Restore's shape, so the pair still match once the labels outgrow 44pt.
+                    // Secondary surface keeps Delete Forever >= 4.5:1 on Paper too.
                     .background(
-                        appearance.palette.raisedSurface,
+                        appearance.palette.surface,
                         in: RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous)
                     )
                     .outlineBorder(RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous))

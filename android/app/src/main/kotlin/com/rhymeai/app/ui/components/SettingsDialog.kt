@@ -126,6 +126,27 @@ import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.subtleColorFor
 import java.io.File
 
+internal data class AISettingsDraft(
+    val provider: AIProvider? = null,
+    val model: AIModel? = null,
+    val geminiKey: String = "",
+    val openaiKey: String = "",
+    val claudeKey: String = "",
+    val keysToRemove: Set<AIProvider> = emptySet()
+) {
+    fun clearSelectionOnLocalInstall(): AISettingsDraft = copy(provider = null, model = null)
+
+    fun hasPendingChanges(currentProvider: AIProvider, currentModel: AIModel): Boolean =
+        hasPendingAISettings(
+            currentProvider = currentProvider,
+            currentModel = currentModel,
+            draftProvider = provider ?: currentProvider,
+            draftModel = model ?: currentModel,
+            keyDrafts = listOf(geminiKey, openaiKey, claudeKey),
+            keysToRemove = keysToRemove
+        )
+}
+
 internal fun hasPendingAISettings(
     currentProvider: AIProvider,
     currentModel: AIModel,
@@ -226,25 +247,15 @@ internal fun SettingsDialog(
         FeatureHelpDialog(help = help, onDismiss = { activeHelp = null })
     }
 
-    var draftProvider by remember { mutableStateOf<AIProvider?>(null) }
-    var draftModel by remember { mutableStateOf<AIModel?>(null) }
-    val selectedProvider = draftProvider ?: currentProvider
-    val selectedModel = draftModel ?: currentModel
-    // Saved key values never enter Compose state: fields are write-only and start
-    // empty; an empty field on save leaves the stored key untouched.
-    var geminiKey by remember { mutableStateOf("") }
-    var openaiKey by remember { mutableStateOf("") }
-    var claudeKey by remember { mutableStateOf("") }
-    var keysToRemove by remember { mutableStateOf(emptySet<AIProvider>()) }
+    var draft by remember { mutableStateOf(AISettingsDraft()) }
+    val selectedProvider = draft.provider ?: currentProvider
+    val selectedModel = draft.model ?: currentModel
     var showKey by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var applyingAISettings by remember { mutableStateOf(false) }
     var applyAIError by remember { mutableStateOf<String?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
-    val pendingAISettings = hasPendingAISettings(
-        currentProvider, currentModel, selectedProvider, selectedModel,
-        listOf(geminiKey, openaiKey, claudeKey), keysToRemove
-    )
+    val pendingAISettings = draft.hasPendingChanges(currentProvider, currentModel)
     var aiSetupExpanded by remember { mutableStateOf(initialAiSetupExpanded) }
     var aboutExpanded by remember { mutableStateOf(false) }
     var modelExpanded by remember { mutableStateOf(false) }
@@ -258,12 +269,14 @@ internal fun SettingsDialog(
     val copyError = localModelImportError
     val coroutineScope = rememberCoroutineScope()
 
-    // An import or "Use" that selects its model while Settings is open shows here as applied;
-    // one that finished while Settings was closed is already in currentProvider.
+    // An import or "Use" that selects its model while Settings is open switches the
+    // active provider to Local, so clear any stale provider/model draft while keeping typed keys.
     val installCompletionsAtOpen = remember { localModelInstallCompletions }
     LaunchedEffect(localModelInstallCompletions) {
         if (localModelInstallCompletions != installCompletionsAtOpen) {
+            draft = draft.clearSelectionOnLocalInstall()
             saved = true
+            applyAIError = null
         }
     }
 
@@ -323,40 +336,26 @@ internal fun SettingsDialog(
         applyingAISettings = true
         applyAIError = null
         saved = false
+        val submittedDraft = draft
         val submittedProvider = selectedProvider
-        val submittedDraftProvider = draftProvider
-        val submittedDraftModel = draftModel
         val submittedModel = if (submittedProvider == AIProvider.LOCAL) {
             AIModel.LOCAL_MODEL
         } else {
             selectedModel.takeIf { it.provider == submittedProvider }
                 ?: AIModel.modelsForProvider(submittedProvider).first()
         }
-        val submittedGeminiKey = geminiKey
-        val submittedOpenAIKey = openaiKey
-        val submittedClaudeKey = claudeKey
-        val submittedRemovals = keysToRemove
         val keyUpdates = buildMap {
-            if (submittedGeminiKey.isNotBlank()) put(AIProvider.GEMINI, submittedGeminiKey.trim())
-            if (submittedOpenAIKey.isNotBlank()) put(AIProvider.OPENAI, submittedOpenAIKey.trim())
-            if (submittedClaudeKey.isNotBlank()) put(AIProvider.CLAUDE, submittedClaudeKey.trim())
-            submittedRemovals.forEach { put(it, "") }
+            if (submittedDraft.geminiKey.isNotBlank()) put(AIProvider.GEMINI, submittedDraft.geminiKey.trim())
+            if (submittedDraft.openaiKey.isNotBlank()) put(AIProvider.OPENAI, submittedDraft.openaiKey.trim())
+            if (submittedDraft.claudeKey.isNotBlank()) put(AIProvider.CLAUDE, submittedDraft.claudeKey.trim())
+            submittedDraft.keysToRemove.forEach { put(it, "") }
         }
         coroutineScope.launch {
             try {
                 onApplyAISettings(submittedProvider, submittedModel, keyUpdates)
                     .onSuccess {
-                        val inputUnchanged = draftProvider == submittedDraftProvider &&
-                            draftModel == submittedDraftModel && geminiKey == submittedGeminiKey &&
-                            openaiKey == submittedOpenAIKey && claudeKey == submittedClaudeKey &&
-                            keysToRemove == submittedRemovals
-                        if (inputUnchanged) {
-                            draftProvider = null
-                            draftModel = null
-                            geminiKey = ""
-                            openaiKey = ""
-                            claudeKey = ""
-                            keysToRemove = emptySet()
+                        if (draft == submittedDraft) {
+                            draft = AISettingsDraft()
                             saved = true
                             if (closeAfterApply) closePage()
                         }
@@ -554,12 +553,22 @@ internal fun SettingsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { aiSetupExpanded = !aiSetupExpanded }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (aiSetupExpanded) "Collapse AI & Models" else "Expand AI & Models"
+                        ) { aiSetupExpanded = !aiSetupExpanded }
+                        .semantics { stateDescription = if (aiSetupExpanded) "Expanded" else "Collapsed" }
                         .heightIn(min = DesignTokens.Touch.minTarget),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("AI & Models", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
+                        Text(
+                            "AI & Models",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { heading() }
+                        )
                         Text(
                             "${selectedProvider.displayName} · ${if (selectedProvider == AIProvider.LOCAL) "On-device model" else selectedModel.displayName}",
                             fontSize = 12.sp,
@@ -570,7 +579,7 @@ internal fun SettingsDialog(
                     }
                     DisclosureChevron(
                         aiSetupExpanded,
-                        description = if (aiSetupExpanded) "Collapse AI & Models" else "Expand AI & Models",
+                        description = null,
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
@@ -605,12 +614,17 @@ internal fun SettingsDialog(
                     selectedIndex = AIProvider.entries.indexOf(selectedProvider),
                     onSelect = { index ->
                         val provider = AIProvider.entries[index]
-                        draftProvider = provider.takeUnless { it == currentProvider }
-                        saved = false
                         val models = AIModel.modelsForProvider(provider)
-                        if (selectedModel.provider != provider && models.isNotEmpty()) {
-                            draftModel = if (currentModel.provider == provider) null else models.first()
+                        val nextModel = if (selectedModel.provider != provider && models.isNotEmpty()) {
+                            if (currentModel.provider == provider) null else models.first()
+                        } else {
+                            draft.model
                         }
+                        draft = draft.copy(
+                            provider = provider.takeUnless { it == currentProvider },
+                            model = nextModel
+                        )
+                        saved = false
                     },
                     modifier = Modifier.fillMaxWidth(),
                     fontSize = 12.sp
@@ -1001,12 +1015,12 @@ internal fun SettingsDialog(
                             }
                         } else {
                             val keyForContent = when (providerForContent) {
-                                AIProvider.GEMINI -> geminiKey
-                                AIProvider.OPENAI -> openaiKey
-                                AIProvider.CLAUDE -> claudeKey
+                                AIProvider.GEMINI -> draft.geminiKey
+                                AIProvider.OPENAI -> draft.openaiKey
+                                AIProvider.CLAUDE -> draft.claudeKey
                                 AIProvider.LOCAL -> ""
                             }
-                            val providerHasSavedKey = apiKeyPresence[providerForContent.name] == true && providerForContent !in keysToRemove
+                            val providerHasSavedKey = apiKeyPresence[providerForContent.name] == true && providerForContent !in draft.keysToRemove
 
                             // Cloud API key section
                             Text(
@@ -1032,12 +1046,12 @@ internal fun SettingsDialog(
                             OutlinedTextField(
                                 value = keyForContent,
                                 onValueChange = { newKey ->
-                                    when (providerForContent) {
-                                        AIProvider.GEMINI -> geminiKey = newKey
-                                        AIProvider.OPENAI -> openaiKey = newKey
-                                        AIProvider.CLAUDE -> claudeKey = newKey
+                                    draft = when (providerForContent) {
+                                        AIProvider.GEMINI -> draft.copy(geminiKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.OPENAI -> draft.copy(openaiKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.CLAUDE -> draft.copy(claudeKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.LOCAL -> draft.copy(keysToRemove = draft.keysToRemove - providerForContent)
                                     }
-                                    keysToRemove = keysToRemove - providerForContent
                                     saved = false
                                 },
                                 placeholder = {
@@ -1069,12 +1083,12 @@ internal fun SettingsDialog(
 
                             if (providerHasSavedKey && keyForContent.isEmpty()) {
                                 TextButton(onClick = {
-                                    keysToRemove = keysToRemove + providerForContent
+                                    draft = draft.copy(keysToRemove = draft.keysToRemove + providerForContent)
                                     saved = false
                                 }) {
                                     Text("Remove saved key", fontSize = 12.sp)
                                 }
-                            } else if (providerForContent in keysToRemove) {
+                            } else if (providerForContent in draft.keysToRemove) {
                                 Text("Saved key will be removed when applied", fontSize = 12.sp, color = colorScheme.error)
                             }
 
@@ -1122,8 +1136,11 @@ internal fun SettingsDialog(
                                                 }
                                             },
                                             onClick = {
-                                                draftModel = model.takeUnless { it == currentModel }
-                                                draftProvider = selectedProvider.takeUnless { it == currentProvider && draftModel == null }
+                                                val nextModel = model.takeUnless { it == currentModel }
+                                                draft = draft.copy(
+                                                    model = nextModel,
+                                                    provider = selectedProvider.takeUnless { it == currentProvider && nextModel == null }
+                                                )
                                                 saved = false
                                                 modelExpanded = false
                                             }
