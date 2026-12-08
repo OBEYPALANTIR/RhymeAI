@@ -152,13 +152,13 @@ struct AssistantPanelView: View {
                     .padding(RhymeAITokens.Rhythm.section)
                     .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
             }
+            .accessibilityIdentifier("assistantScrollView")
             .safeAreaInset(edge: .top, spacing: 0) {
                 headerView
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 suggestBar
             }
-            .accessibilityIdentifier("assistantScrollView")
             // Results arrive below the controls, which can be off-screen now
             // that the button no longer sits directly above them.
             .onChange(of: viewModel.suggestions.isEmpty) { _, isEmpty in
