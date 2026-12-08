@@ -143,21 +143,21 @@ fun AssistantPanel(
         )
     }
 
-        val scrollBody: @Composable (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit = { topPadding, bottomPadding ->
+    val scrollBody: @Composable (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit = { topPadding, bottomPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                // Inside the scroll, so content scrolls under both frosted bars and its end clears the bottom one.
+                .padding(top = topPadding, bottom = bottomPadding),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Column(
+                // widthIn first: after fillMaxWidth the exact width would override the cap.
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    // Inside the scroll, so content scrolls under both frosted bars and its end clears the bottom one.
-                    .padding(top = topPadding, bottom = bottomPadding),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                    .fillMaxWidth()
             ) {
-                Column(
-                    // widthIn first: after fillMaxWidth the exact width would override the cap.
-                    modifier = Modifier
-                        .widthIn(max = DesignTokens.Drawer.expandedWidth)
-                        .fillMaxWidth()
-                ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -675,41 +675,41 @@ fun AssistantPanel(
                 }
             }
         }
-                }
             }
         }
+    }
 
-        // The ink burst: the spinner bursts once when a request ends by itself
-        // with at least one line. Stop, cancels and errors never move the count.
-        val burstElapsed = remember { Animatable(InkBurstMotion.DURATION_MILLIS.toFloat()) }
-        // The spinner's centre in the button's own space, so a sheet drag mid-burst carries the dots with it.
-        val burstOrigin = remember { mutableStateOf(Offset.Unspecified) }
-        val buttonCoordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
-        // Runs that finished before the panel opened do not burst.
-        var runsSeen by remember { mutableIntStateOf(viewModel.suggestionRunsCompleted) }
-        LaunchedEffect(viewModel.isLoading) {
-            // A new request clears a burst still in flight.
-            if (viewModel.isLoading) burstElapsed.snapTo(InkBurstMotion.DURATION_MILLIS.toFloat())
-        }
-        LaunchedEffect(viewModel.suggestionRunsCompleted) {
-            if (viewModel.suggestionRunsCompleted == runsSeen) return@LaunchedEffect
-            runsSeen = viewModel.suggestionRunsCompleted
-            if (!animationsEnabled) return@LaunchedEffect
-            burstElapsed.snapTo(0f)
-            burstElapsed.animateTo(
-                InkBurstMotion.DURATION_MILLIS.toFloat(),
-                tween(InkBurstMotion.DURATION_MILLIS, easing = LinearEasing)
-            )
-        }
-        val burstInk = colorScheme.onSurface
+    // The ink burst: the spinner bursts once when a request ends by itself
+    // with at least one line. Stop, cancels and errors never move the count.
+    val burstElapsed = remember { Animatable(InkBurstMotion.DURATION_MILLIS.toFloat()) }
+    // The spinner's centre in the button's own space, so a sheet drag mid-burst carries the dots with it.
+    val burstOrigin = remember { mutableStateOf(Offset.Unspecified) }
+    val buttonCoordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Runs that finished before the panel opened do not burst.
+    var runsSeen by remember { mutableIntStateOf(viewModel.suggestionRunsCompleted) }
+    LaunchedEffect(viewModel.isLoading) {
+        // A new request clears a burst still in flight.
+        if (viewModel.isLoading) burstElapsed.snapTo(InkBurstMotion.DURATION_MILLIS.toFloat())
+    }
+    LaunchedEffect(viewModel.suggestionRunsCompleted) {
+        if (viewModel.suggestionRunsCompleted == runsSeen) return@LaunchedEffect
+        runsSeen = viewModel.suggestionRunsCompleted
+        if (!animationsEnabled) return@LaunchedEffect
+        burstElapsed.snapTo(0f)
+        burstElapsed.animateTo(
+            InkBurstMotion.DURATION_MILLIS.toFloat(),
+            tween(InkBurstMotion.DURATION_MILLIS, easing = LinearEasing)
+        )
+    }
+    val burstInk = colorScheme.onSurface
 
-        val setupModel = !viewModel.isLoading &&
-            viewModel.selectedProvider == com.rhymeai.app.service.AIProvider.LOCAL &&
-            !viewModel.localSuggestionsReady
-        FrostedEdgeContainer(
-            modifier = modifier.fillMaxWidth(),
-            topBar = topBar,
-            bottomBar = {
+    val setupModel = !viewModel.isLoading &&
+        viewModel.selectedProvider == com.rhymeai.app.service.AIProvider.LOCAL &&
+        !viewModel.localSuggestionsReady
+    FrostedEdgeContainer(
+        modifier = modifier.fillMaxWidth(),
+        topBar = topBar,
+        bottomBar = {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Button(
                     onClick = {
@@ -811,9 +811,9 @@ fun AssistantPanel(
                     }
                 }
             }
-            },
-            content = scrollBody
-        )
+        },
+        content = scrollBody
+    )
 }
 
 /** What the Assistant's primary button does right now; its label cross-fades between them. */
