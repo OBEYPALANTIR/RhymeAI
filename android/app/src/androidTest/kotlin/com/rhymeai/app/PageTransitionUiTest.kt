@@ -4,6 +4,8 @@ import android.graphics.Rect
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -54,7 +56,7 @@ class PageTransitionUiTest {
     private fun sheetSample(): SheetSample {
         val surface = composeRule.onNodeWithTag("templatesSheetSurface").fetchSemanticsNode()
         val root = generateSequence(surface) { it.parent }.last()
-        val heading = composeRule.onNodeWithText("Choose a Template").fetchSemanticsNode()
+        val heading = composeRule.onNode(hasText("Song Templates") and isHeading()).fetchSemanticsNode()
         val offset = surface.config[TemplateSheetOffsetPx]
         assertTrue("Sheet offset must be laid out", offset.isFinite())
         return SheetSample(
@@ -179,11 +181,11 @@ class PageTransitionUiTest {
         assertTrue("Sheet did not finish hiding within the test timeout: $exitSamples", removed)
         assertTrue("Sheet did not move toward the bottom: $exitSamples", exitSamples.any { it.offsetPx > settled.offsetPx + tolerancePx })
         assertTrue("Sheet exit reversed its native travel: $exitSamples", exitSamples.zipWithNext().all { (a, b) -> b.offsetPx >= a.offsetPx - tolerancePx })
-        composeRule.onNodeWithText("Choose a Template").assertDoesNotExist()
+        composeRule.onNode(hasText("Song Templates") and isHeading()).assertDoesNotExist()
         composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = true
         composeRule.onNodeWithText("Song Templates").performClick()
-        composeRule.onNodeWithText("Choose a Template").assertIsDisplayed()
+        composeRule.onNode(hasText("Song Templates") and isHeading()).assertIsDisplayed()
     }
 
     @Test
