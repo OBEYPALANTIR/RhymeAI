@@ -85,8 +85,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -122,6 +125,16 @@ import com.rhymeai.app.ui.theme.outlineStrongColorFor
 import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.subtleColorFor
 import java.io.File
+
+internal fun hasPendingAISettings(
+    currentProvider: AIProvider,
+    currentModel: AIModel,
+    draftProvider: AIProvider,
+    draftModel: AIModel,
+    keyDrafts: List<String>,
+    keysToRemove: Set<AIProvider>
+): Boolean = draftProvider != currentProvider || draftModel != currentModel ||
+    keyDrafts.any(String::isNotBlank) || keysToRemove.isNotEmpty()
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -213,8 +226,10 @@ internal fun SettingsDialog(
         FeatureHelpDialog(help = help, onDismiss = { activeHelp = null })
     }
 
-    var selectedProvider by remember { mutableStateOf(currentProvider) }
-    var selectedModel by remember { mutableStateOf(currentModel) }
+    var draftProvider by remember { mutableStateOf<AIProvider?>(null) }
+    var draftModel by remember { mutableStateOf<AIModel?>(null) }
+    val selectedProvider = draftProvider ?: currentProvider
+    val selectedModel = draftModel ?: currentModel
     // Saved key values never enter Compose state: fields are write-only and start
     // empty; an empty field on save leaves the stored key untouched.
     var geminiKey by remember { mutableStateOf("") }
@@ -225,6 +240,11 @@ internal fun SettingsDialog(
     var saved by remember { mutableStateOf(false) }
     var applyingAISettings by remember { mutableStateOf(false) }
     var applyAIError by remember { mutableStateOf<String?>(null) }
+    var confirmClose by remember { mutableStateOf(false) }
+    val pendingAISettings = hasPendingAISettings(
+        currentProvider, currentModel, selectedProvider, selectedModel,
+        listOf(geminiKey, openaiKey, claudeKey), keysToRemove
+    )
     var aiSetupExpanded by remember { mutableStateOf(initialAiSetupExpanded) }
     var aboutExpanded by remember { mutableStateOf(false) }
     var modelExpanded by remember { mutableStateOf(false) }
@@ -243,8 +263,6 @@ internal fun SettingsDialog(
     val installCompletionsAtOpen = remember { localModelInstallCompletions }
     LaunchedEffect(localModelInstallCompletions) {
         if (localModelInstallCompletions != installCompletionsAtOpen) {
-            selectedProvider = AIProvider.LOCAL
-            selectedModel = AIModel.LOCAL_MODEL
             saved = true
         }
     }
@@ -296,13 +314,97 @@ internal fun SettingsDialog(
         isClosing = true
         pageTransition.targetState = false
     }
+    fun requestClose() {
+        if (applyingAISettings || isClosing) return
+        if (pendingAISettings) confirmClose = true else closePage()
+    }
+    fun applyAISettings(closeAfterApply: Boolean = false) {
+        if (applyingAISettings || isClosing) return
+        applyingAISettings = true
+        applyAIError = null
+        saved = false
+        val submittedProvider = selectedProvider
+        val submittedDraftProvider = draftProvider
+        val submittedDraftModel = draftModel
+        val submittedModel = if (submittedProvider == AIProvider.LOCAL) {
+            AIModel.LOCAL_MODEL
+        } else {
+            selectedModel.takeIf { it.provider == submittedProvider }
+                ?: AIModel.modelsForProvider(submittedProvider).first()
+        }
+        val submittedGeminiKey = geminiKey
+        val submittedOpenAIKey = openaiKey
+        val submittedClaudeKey = claudeKey
+        val submittedRemovals = keysToRemove
+        val keyUpdates = buildMap {
+            if (submittedGeminiKey.isNotBlank()) put(AIProvider.GEMINI, submittedGeminiKey.trim())
+            if (submittedOpenAIKey.isNotBlank()) put(AIProvider.OPENAI, submittedOpenAIKey.trim())
+            if (submittedClaudeKey.isNotBlank()) put(AIProvider.CLAUDE, submittedClaudeKey.trim())
+            submittedRemovals.forEach { put(it, "") }
+        }
+        coroutineScope.launch {
+            try {
+                onApplyAISettings(submittedProvider, submittedModel, keyUpdates)
+                    .onSuccess {
+                        val inputUnchanged = draftProvider == submittedDraftProvider &&
+                            draftModel == submittedDraftModel && geminiKey == submittedGeminiKey &&
+                            openaiKey == submittedOpenAIKey && claudeKey == submittedClaudeKey &&
+                            keysToRemove == submittedRemovals
+                        if (inputUnchanged) {
+                            draftProvider = null
+                            draftModel = null
+                            geminiKey = ""
+                            openaiKey = ""
+                            claudeKey = ""
+                            keysToRemove = emptySet()
+                            saved = true
+                            if (closeAfterApply) closePage()
+                        }
+                    }.onFailure {
+                        applyAIError = "AI settings could not be applied. Your changes are still here."
+                    }
+            } finally {
+                applyingAISettings = false
+            }
+        }
+    }
     LaunchedEffect(pageTransition.isIdle, pageTransition.currentState, isClosing) {
         if (isClosing && pageTransition.isIdle && !pageTransition.currentState) {
             onDismiss()
         }
     }
 
-    BackHandler(onBack = ::closePage)
+    BackHandler(onBack = ::requestClose)
+
+    if (confirmClose) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Text("Unsaved AI settings") },
+            text = { Text("Apply your changes before closing Settings?") },
+            confirmButton = {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { confirmClose = false }) { Text("Keep editing") }
+                    TextButton(onClick = {
+                        confirmClose = false
+                        closePage()
+                    }) { Text("Discard", color = colorScheme.error) }
+                    TextButton(onClick = {
+                        confirmClose = false
+                        applyAISettings(closeAfterApply = true)
+                    }) { Text("Apply") }
+                }
+            }
+        )
+    }
+
+    val aiSettingsStatus = applyAIError ?: when {
+        applyingAISettings -> "Applying AI settings…"
+        pendingAISettings -> "Unsaved AI changes"
+        else -> null
+    }
 
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -361,11 +463,19 @@ internal fun SettingsDialog(
                                             color = colorScheme.onSurface
                                         )
                                     }
-                                    IconButton(onClick = { closePage() }) {
+                                    IconButton(onClick = ::requestClose, enabled = !applyingAISettings) {
                                         Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
                                     }
                                 }
 
+                                aiSettingsStatus?.let {
+                                    Text(
+                                        it,
+                                        color = if (applyAIError != null) colorScheme.error else colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                    )
+                                }
                                 Spacer(Modifier.height(DesignTokens.Rhythm.standard))
 
                                 // General | Editor tab switcher
@@ -449,7 +559,7 @@ internal fun SettingsDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("AI setup", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
+                        Text("AI & Models", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
                         Text(
                             "${selectedProvider.displayName} · ${if (selectedProvider == AIProvider.LOCAL) "On-device model" else selectedModel.displayName}",
                             fontSize = 12.sp,
@@ -460,7 +570,7 @@ internal fun SettingsDialog(
                     }
                     DisclosureChevron(
                         aiSetupExpanded,
-                        description = if (aiSetupExpanded) "Collapse AI setup" else "Expand AI setup",
+                        description = if (aiSetupExpanded) "Collapse AI & Models" else "Expand AI & Models",
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
@@ -495,11 +605,11 @@ internal fun SettingsDialog(
                     selectedIndex = AIProvider.entries.indexOf(selectedProvider),
                     onSelect = { index ->
                         val provider = AIProvider.entries[index]
-                        selectedProvider = provider
+                        draftProvider = provider.takeUnless { it == currentProvider }
                         saved = false
                         val models = AIModel.modelsForProvider(provider)
                         if (selectedModel.provider != provider && models.isNotEmpty()) {
-                            selectedModel = models.first()
+                            draftModel = if (currentModel.provider == provider) null else models.first()
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -566,7 +676,7 @@ internal fun SettingsDialog(
                                             label = "savedModelSelectionFill"
                                         )
                                         val selectionBorder by animateColorAsState(
-                                            targetValue = if (isSelected) colorScheme.primary else colorScheme.outlineVariant,
+                                            targetValue = if (isSelected) colorScheme.primary else colorScheme.outline,
                                             animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0),
                                             label = "savedModelSelectionBorder"
                                         )
@@ -1012,7 +1122,8 @@ internal fun SettingsDialog(
                                                 }
                                             },
                                             onClick = {
-                                                selectedModel = model
+                                                draftModel = model.takeUnless { it == currentModel }
+                                                draftProvider = selectedProvider.takeUnless { it == currentProvider && draftModel == null }
                                                 saved = false
                                                 modelExpanded = false
                                             }
@@ -1026,53 +1137,11 @@ internal fun SettingsDialog(
 
                 Spacer(Modifier.height(DesignTokens.Spacing.lg))
                 Button(
-                    onClick = {
-                        applyingAISettings = true
-                        applyAIError = null
-                        saved = false
-                        val keyUpdates = buildMap {
-                            if (geminiKey.isNotBlank()) put(AIProvider.GEMINI, geminiKey.trim())
-                            if (openaiKey.isNotBlank()) put(AIProvider.OPENAI, openaiKey.trim())
-                            if (claudeKey.isNotBlank()) put(AIProvider.CLAUDE, claudeKey.trim())
-                            keysToRemove.forEach { put(it, "") }
-                        }
-                        val submittedProvider = selectedProvider
-                        val submittedModel = if (submittedProvider == AIProvider.LOCAL) {
-                            AIModel.LOCAL_MODEL
-                        } else {
-                            selectedModel.takeIf { it.provider == submittedProvider }
-                                ?: AIModel.modelsForProvider(submittedProvider).first()
-                        }
-                        val submittedGeminiKey = geminiKey
-                        val submittedOpenAIKey = openaiKey
-                        val submittedClaudeKey = claudeKey
-                        val submittedRemovals = keysToRemove
-                        coroutineScope.launch {
-                            onApplyAISettings(submittedProvider, submittedModel, keyUpdates)
-                                .onSuccess {
-                                    val inputUnchanged = selectedProvider == submittedProvider &&
-                                        selectedModel == submittedModel &&
-                                        geminiKey == submittedGeminiKey &&
-                                        openaiKey == submittedOpenAIKey &&
-                                        claudeKey == submittedClaudeKey &&
-                                        keysToRemove == submittedRemovals
-                                    if (inputUnchanged) {
-                                        geminiKey = ""
-                                        openaiKey = ""
-                                        claudeKey = ""
-                                        keysToRemove = emptySet()
-                                        saved = true
-                                    }
-                                }.onFailure {
-                                    applyAIError = "AI settings could not be applied. Your changes are still here."
-                                }
-                            applyingAISettings = false
-                        }
-                    },
+                    onClick = { applyAISettings() },
                     enabled = !applyingAISettings,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(DesignTokens.Rhythm.primary)
+                        .heightIn(min = DesignTokens.Rhythm.primary)
                         .testTag("applyAISettings"),
                     shape = RoundedCornerShape(DesignTokens.Radius.lg)
                 ) {
@@ -1084,11 +1153,7 @@ internal fun SettingsDialog(
                         )
                         Spacer(Modifier.width(DesignTokens.Spacing.sm))
                     }
-                    Text(if (saved) "AI settings applied" else "Apply AI settings", fontWeight = FontWeight.Medium)
-                }
-                applyAIError?.let { error ->
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                    Text(error, color = colorScheme.error, fontSize = 12.sp)
+                    Text(if (saved && !pendingAISettings) "AI settings applied" else "Apply AI settings", fontWeight = FontWeight.Medium)
                 }
                 }
                 }
@@ -1116,7 +1181,11 @@ internal fun SettingsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { syncSectionExpanded = !syncSectionExpanded }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup"
+                        ) { syncSectionExpanded = !syncSectionExpanded }
+                        .semantics { stateDescription = if (syncSectionExpanded) "Expanded" else "Collapsed" }
                         .heightIn(min = DesignTokens.Touch.minTarget),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1135,7 +1204,7 @@ internal fun SettingsDialog(
                     }
                     DisclosureChevron(
                         syncSectionExpanded,
-                        description = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup",
+                        description = null,
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
@@ -1244,6 +1313,9 @@ private fun EditorTogglesSection(
             switchColors = switchColors,
             colorScheme = colorScheme
         )
+        TextButton(onClick = { onHelp(FeatureHelp.SYLLABLE_RHYME_GUIDE) }) {
+            Text("Syllable & Rhyme Guide")
+        }
 
         Spacer(Modifier.height(DesignTokens.Spacing.sm))
         Text(
@@ -1303,29 +1375,28 @@ private fun EditorToggleRow(
     colorScheme: androidx.compose.material3.ColorScheme
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = DesignTokens.Touch.minTarget)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            )
-            .semantics(mergeDescendants = true) { },
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FeatureHelpLabel(
-            text = label,
-            help = help,
-            onHelp = onHelp,
-            color = colorScheme.onSurfaceVariant
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            modifier = Modifier.clearAndSetSemantics { },
-            colors = switchColors
+        Row(
+            modifier = Modifier.weight(1f)
+                .heightIn(min = DesignTokens.Touch.minTarget)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, modifier = Modifier.weight(1f), fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                modifier = Modifier.clearAndSetSemantics { },
+                colors = switchColors
+            )
+        }
+        HelpButton(
+            onClick = { onHelp(help) },
+            tint = colorScheme.onSurfaceVariant,
+            contentDescription = "$label help"
         )
     }
 }

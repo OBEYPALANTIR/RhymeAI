@@ -15,6 +15,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import com.rhymeai.app.data.model.AppAppearance
 
@@ -46,7 +47,7 @@ val InkColorScheme = lightColorScheme(
     errorContainer = ErrorContainerLight,
     onErrorContainer = OnErrorContainerLight,
     outline = InkOutlineStrong,
-    outlineVariant = InkOutlineStrong,
+    outlineVariant = InkOutline,
     scrim = InkScrim,
     surfaceBright = PaperWhite,
     surfaceDim = InkSurfaceHigh,
@@ -60,7 +61,7 @@ val InkColorScheme = lightColorScheme(
 val PaperColorScheme = lightColorScheme(
     primary = Pencil,
     onPrimary = PaperActionForeground,
-    primaryContainer = PaperSurfaceHighest,
+    primaryContainer = PaperSelection,
     onPrimaryContainer = Pencil,
     inversePrimary = GraphiteWarmWhite,
     secondary = PaperMuted,
@@ -85,7 +86,7 @@ val PaperColorScheme = lightColorScheme(
     errorContainer = ErrorContainerLight,
     onErrorContainer = OnErrorContainerLight,
     outline = PaperOutlineStrong,
-    outlineVariant = PaperOutlineStrong,
+    outlineVariant = PaperOutline,
     scrim = PaperScrim,
     surfaceBright = PaperSurface,
     surfaceDim = PaperSurfaceHigh,
@@ -124,7 +125,7 @@ val GraphiteColorScheme = darkColorScheme(
     errorContainer = OnErrorDark,
     onErrorContainer = ErrorDark,
     outline = GraphiteOutlineStrong,
-    outlineVariant = GraphiteOutlineStrong,
+    outlineVariant = GraphiteOutline,
     scrim = GraphiteScrim,
     surfaceBright = GraphiteSurfaceHighest,
     surfaceDim = Graphite,
@@ -137,6 +138,13 @@ val GraphiteColorScheme = darkColorScheme(
 
 val LocalAppAppearance = staticCompositionLocalOf { AppAppearance.INK }
 internal val LocalAppearancePlaceholder = compositionLocalOf { InkOutlineStrong }
+internal val LocalLyricSelectionBackground = compositionLocalOf { lyricSelectionBackground(AppAppearance.INK) }
+
+internal fun lyricSelectionBackground(appearance: AppAppearance): Color = when (appearance) {
+    AppAppearance.INK -> InkSurfaceHighest.copy(alpha = 0.45f).compositeOver(PaperWhite)
+    AppAppearance.PAPER -> PaperSelection.copy(alpha = 0.38f).compositeOver(PaperIvory)
+    AppAppearance.GRAPHITE -> GraphiteSelection
+}
 
 val RhymeShapes = Shapes(
     small = RoundedCornerShape(DesignTokens.Radius.sm),
@@ -234,7 +242,12 @@ fun RhymeAITheme(
         val paperFraction = animatedPaperFraction(appearance)
         CompositionLocalProvider(
             LocalAppAppearance provides appearance,
-            LocalAppearancePlaceholder provides placeholderColorFor(appearance, paperFraction)
+            LocalAppearancePlaceholder provides placeholderColorFor(appearance, paperFraction),
+            LocalLyricSelectionBackground provides (
+                paperFraction?.let {
+                    lerp(lyricSelectionBackground(AppAppearance.INK), lyricSelectionBackground(AppAppearance.PAPER), it)
+                } ?: lyricSelectionBackground(appearance)
+            )
         ) {
             MaterialTheme(
                 colorScheme = paperFraction?.let(::lightAppearanceBlend) ?: colorSchemeFor(appearance),

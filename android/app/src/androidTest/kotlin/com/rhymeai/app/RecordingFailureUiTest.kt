@@ -17,7 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -139,7 +139,7 @@ class RecordingFailureUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("1 recording waiting to be saved").fetchSemanticsNodes().isEmpty() }
     }
 
-    @Test fun notificationReturnsToTheRenamedRecordingSongFromOneLinersOverAnotherSong() {
+    @Test fun busyMicAndNotificationReturnToTheRenamedRecordingSong() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
@@ -162,11 +162,21 @@ class RecordingFailureUiTest {
 
         compose.runOnIdle { viewModel.newProject {} }
         compose.waitUntil(10_000) { viewModel.currentProjectId != projectId }
-        compose.onNodeWithTag("micButton").assertIsNotEnabled()
+        compose.onNodeWithTag("micButton").assertIsEnabled()
             .assertContentDescriptionEquals("Record voice memo")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording in Midnight Drive"))
+            .performClick()
         assertEquals(projectId, service.recordingProjectId)
+        waitForText("Recording in \"Midnight Drive\"")
+        compose.onNodeWithText("Open").performClick()
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(10_000) {
+            viewModel.currentProjectId == projectId &&
+                compose.onAllNodesWithContentDescription("Stop recording").fetchSemanticsNodes().isNotEmpty()
+        }
 
+        compose.runOnIdle { viewModel.newProject {} }
+        compose.waitUntil(10_000) { viewModel.currentProjectId != projectId }
         compose.onNodeWithTag("oneLinersButton").performClick()
         compose.onNodeWithContentDescription("Stop recording").assertDoesNotExist()
         notification("Midnight Drive")!!.contentIntent.send()

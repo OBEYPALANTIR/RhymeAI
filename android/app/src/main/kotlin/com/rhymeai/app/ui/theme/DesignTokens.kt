@@ -118,7 +118,7 @@ object DesignTokens {
     /** Surface scale: page (flat), raised (tonal slab), floating (hairline + soft ink shadow). */
     object Elevation {
         val hairline = 1.dp
-        // outlineVariant is the strong outline in every appearance; at full ink it reads as a box.
+        // Keep the resting border subdued on floating surfaces.
         const val hairlineAlpha = 0.35f
         val floatingShadow = 3.dp
         // Visible shadow strength; Surfaces.kt compensates for the platform's shadow alpha.

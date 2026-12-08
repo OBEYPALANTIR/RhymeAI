@@ -25,7 +25,7 @@ import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 private val motion = DesignTokens.Motion
 
 @Composable
-internal fun DisclosureChevron(expanded: Boolean, description: String, tint: Color) {
+internal fun DisclosureChevron(expanded: Boolean, description: String?, tint: Color) {
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = if (LocalAnimationsEnabled.current) {

@@ -5,11 +5,14 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -40,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -71,6 +75,36 @@ fun SlidingSegmentedControl(
     val shape = RoundedCornerShape(DesignTokens.Radius.pill)
     val animationsEnabled = LocalAnimationsEnabled.current
     val density = LocalDensity.current
+    if (density.fontScale >= 1.5f && labels.size >= 3) {
+        val stackedShape = RoundedCornerShape(DesignTokens.Radius.lg)
+        Column(
+            modifier.fillMaxWidth()
+                .clip(stackedShape)
+                .background(colorScheme.surfaceContainerLow)
+                .border(1.dp, colorScheme.outline, stackedShape)
+                .selectableGroup()
+        ) {
+            labels.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = DesignTokens.Touch.minTarget)
+                        .then(if (selected) Modifier.background(colorScheme.primary) else Modifier)
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(index) })
+                        .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.sm),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = fontSize,
+                        textAlign = TextAlign.Center,
+                        color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        return
+    }
     var trackWidthPx by remember { mutableIntStateOf(0) }
     val segmentWidth = if (trackWidthPx > 0) {
         with(density) { (trackWidthPx.toFloat() / labels.size).toDp() }
@@ -114,7 +148,7 @@ fun SlidingSegmentedControl(
                 .height(VisibleTrackHeight)
                 .clip(shape)
                 .background(colorScheme.surfaceContainerLow)
-                .border(1.dp, colorScheme.outlineVariant, shape)
+                .border(1.dp, colorScheme.outline, shape)
         ) {
             if (segmentWidth > 0.dp) {
                 Box(
@@ -143,7 +177,7 @@ fun SlidingSegmentedControl(
                             .offset(x = segmentWidth * i - 0.5.dp)
                             .width(1.dp)
                             .fillMaxHeight()
-                            .background(colorScheme.outlineVariant)
+                            .background(colorScheme.outline)
                     )
                 }
             }

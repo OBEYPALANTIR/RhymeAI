@@ -27,9 +27,58 @@ class AppearanceThemeTest {
     @Test
     fun `selection colors use the authored appearance tokens`() {
         assertEquals(InkSurfaceHighest, colorSchemeFor(AppAppearance.INK).primaryContainer)
-        assertEquals(PaperSurfaceHighest, colorSchemeFor(AppAppearance.PAPER).primaryContainer)
+        assertEquals(Color(0xFFD8CDB4), colorSchemeFor(AppAppearance.PAPER).primaryContainer)
         assertEquals(GraphiteSelection, colorSchemeFor(AppAppearance.GRAPHITE).primaryContainer)
-        assertEquals(lerp(InkSurfaceHighest, PaperSurfaceHighest, 0.5f), lightAppearanceBlend(0.5f).primaryContainer)
+        assertEquals(lerp(InkSurfaceHighest, PaperSelection, 0.5f), lightAppearanceBlend(0.5f).primaryContainer)
+    }
+
+    @Test
+    fun `lyric ink and all analysis colors clear AA on bare and selected lyrics`() {
+        for (appearance in AppAppearance.entries) {
+            val scheme = colorSchemeFor(appearance)
+            val selection = lyricSelectionBackground(appearance)
+            val rhymeColors = rhymePalette(appearance.isDark)
+            val syllableColors = (1..4).map { syllableColor(it, appearance.isDark) }
+            assertEquals(12, rhymeColors.distinct().size)
+            assertEquals(4, syllableColors.distinct().size)
+            assertEquals(1f, selection.alpha)
+            assertTrue(contrastRatio(selection, scheme.background) >= 1.1f, "$appearance selection visibility")
+
+            for (background in listOf(scheme.background, selection)) {
+                for (foreground in listOf(scheme.onBackground) + rhymeColors + syllableColors) {
+                    val ratio = contrastRatio(foreground, background)
+                    assertTrue(ratio >= 4.5f, "$appearance: $foreground on $background is $ratio:1")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `strong outlines clear nontext contrast across appearance canvases and surfaces`() {
+        for (appearance in AppAppearance.entries) {
+            val scheme = colorSchemeFor(appearance)
+            val (strong, resting) = when (appearance) {
+                AppAppearance.INK -> Color(0xFF5E5E58) to Color(0xFFB5B5AD)
+                AppAppearance.PAPER -> Color(0xFF696257) to Color(0xFFB7AC94)
+                AppAppearance.GRAPHITE -> Color(0xFF7B766D) to Color(0xFF484843)
+            }
+            assertEquals(strong, scheme.outline)
+            assertEquals(resting, scheme.outlineVariant)
+            val surfaces = listOf(
+                scheme.background, scheme.surface, scheme.surfaceVariant, scheme.surfaceBright, scheme.surfaceDim,
+                scheme.surfaceContainerLowest, scheme.surfaceContainerLow, scheme.surfaceContainer,
+                scheme.surfaceContainerHigh, scheme.surfaceContainerHighest
+            )
+            for (surface in surfaces.distinct()) {
+                val ratio = contrastRatio(scheme.outline, surface)
+                assertTrue(ratio >= 3f, "$appearance outline against $surface is $ratio:1")
+            }
+        }
+    }
+
+    private fun contrastRatio(first: Color, second: Color): Float {
+        val (light, dark) = listOf(first.luminance(), second.luminance()).sortedDescending()
+        return (light + 0.05f) / (dark + 0.05f)
     }
 
     @Test
@@ -118,7 +167,7 @@ class AppearanceThemeTest {
                 Color(0xFFBE185D),
                 Color(0xFF9A3412),
                 Color(0xFF155E75),
-                Color(0xFF047857),
+                Color(0xFF056D4E),
                 Color(0xFF7E22CE),
                 Color(0xFF854D0E),
                 Color(0xFF3F6212)

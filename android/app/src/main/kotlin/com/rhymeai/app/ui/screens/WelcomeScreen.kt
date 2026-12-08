@@ -162,7 +162,7 @@ fun WelcomeScreen(
                     WelcomeCard(
                         icon = Icons.Default.FolderOpen,
                         title = "Load Song",
-                        subtitle = "Continue where you left off",
+                        subtitle = "Open a saved song",
                         onClick = onLoadSong
                     )
                     WelcomeCard(

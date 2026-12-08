@@ -170,7 +170,7 @@ class SettingsModelMotionUiTest {
                 }
             }
         }
-        compose.onNodeWithText("AI setup").performScrollTo().performClick()
+        compose.onNodeWithText("AI & Models").performScrollTo().performClick()
         savedModelButton().performScrollTo()
     }
 

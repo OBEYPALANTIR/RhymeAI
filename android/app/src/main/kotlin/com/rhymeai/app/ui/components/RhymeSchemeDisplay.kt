@@ -88,7 +88,6 @@ fun RhymeSchemeDisplay(
         Column(modifier = Modifier.padding(12.dp)) {
             rows.forEach { row ->
                 val isCurrent = row.isCurrent
-                val alpha = if (isCurrent) 1f else 0.65f
 
                 Row(
                     modifier = Modifier
@@ -113,7 +112,7 @@ fun RhymeSchemeDisplay(
                             text = row.line,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = colorScheme.onSurface.copy(alpha = alpha),
+                            color = if (isCurrent) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                             maxLines = if (wrapsLines) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis
                         )

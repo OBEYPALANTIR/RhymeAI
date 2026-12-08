@@ -140,7 +140,7 @@ class SettingsModelDeleteUiTest {
                 )
             }
         }
-        compose.onNodeWithText("AI setup").performScrollTo().performClick()
+        compose.onNodeWithText("AI & Models").performScrollTo().performClick()
     }
 
     private fun deleteButton() = compose.onNodeWithContentDescription("Delete ${model.label}")

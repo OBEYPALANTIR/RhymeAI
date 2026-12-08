@@ -55,7 +55,7 @@ class ModelDeleteUiTest {
         composeRule.runOnIdle { vm.selectedProvider = AIProvider.LOCAL }
         composeRule.onNodeWithContentDescription("Song actions").performClick()
         composeRule.onNodeWithText("Settings", substring = false).performClick()
-        composeRule.onNodeWithText("AI setup").performScrollTo().performClick()
+        composeRule.onNodeWithText("AI & Models").performScrollTo().performClick()
     }
 
     @After fun cleanUp() {

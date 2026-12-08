@@ -337,7 +337,7 @@ class NewFeatureUiTest {
         }
         listOf(
             "Start with a blank canvas",
-            "Continue where you left off",
+            "Open a saved song",
             "Start with a structured layout",
             "Catch a line before it goes"
         ).forEach { subtitle ->
@@ -900,7 +900,7 @@ class NewFeatureUiTest {
             composeRule.onNodeWithTag("lyricsEditor").performTextInputSelection(selection)
 
             listOf("Rephrase", "Harder Rhyme", "Punch Up").forEach { action ->
-                composeRule.onNodeWithText(action).assertIsDisplayed().performClick()
+                composeRule.onNodeWithText(action).performScrollTo().assertIsDisplayed().performClick()
                 composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
                 if (action == "Punch Up") {
                     captureRootScreenshot("rewrite-review-punch-up.png")
@@ -1096,7 +1096,7 @@ class NewFeatureUiTest {
         captureRootScreenshot("live-gemini-${model.screenshotSlug()}-rewrite-chip.png")
 
         listOf(RewriteAction.REPHRASE, RewriteAction.HARDER_RHYME, RewriteAction.PUNCH_UP).forEach { action ->
-            composeRule.onNodeWithText(action.label).assertIsDisplayed().performClick()
+            composeRule.onNodeWithText(action.label).performScrollTo().assertIsDisplayed().performClick()
             composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 120_000) {
                 composeRule.onAllNodesWithText("Previewing ${action.label}", substring = true)
