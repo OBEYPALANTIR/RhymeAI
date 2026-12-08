@@ -95,16 +95,32 @@ struct EditorLayoutClearanceTests {
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
+        format.preferredRange = .standard
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
         let cgImage = try #require(image.cgImage)
-        let data = try #require(cgImage.dataProvider?.data)
-        let bytes = try #require(CFDataGetBytePtr(data))
-        let bpp = cgImage.bitsPerPixel / 8
-        let bpr = cgImage.bytesPerRow
-        let scale = Int(format.scale)
         let widthPx = cgImage.width
+        let heightPx = cgImage.height
+        let bpp = 4
+        let bpr = widthPx * bpp
+        var bytes = [UInt8](repeating: 0, count: bpr * heightPx)
+        // Render into an explicit 8-bit sRGB RGBA bitmap so wide-gamut simulators (16-bit half-float)
+        // never scramble channel byte offsets.
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapContext = try #require(
+            CGContext(
+                data: &bytes,
+                width: widthPx,
+                height: heightPx,
+                bitsPerComponent: 8,
+                bytesPerRow: bpr,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        bitmapContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+        let scale = Int(format.scale)
 
         func luma(xPx: Int, yPx: Int) -> Int {
             let off = yPx * bpr + xPx * bpp
@@ -132,7 +148,7 @@ struct EditorLayoutClearanceTests {
         #expect(bestMinDelta >= 8, "Expected continuous vertical divider in body, got delta=\(bestMinDelta)")
 
         // Compare against the editor canvas on the left so frosted material variation on the
-        // assistant header does not make the top safe-area check simulator-dependent.
+        // assistant bars does not make the top or bottom safe-area check simulator-dependent.
         let topYPx = 6 * scale
         let topCenter = luma(xPx: xPx, yPx: topYPx)
         let topLeft = luma(xPx: xPx - 6, yPx: topYPx)
@@ -141,8 +157,7 @@ struct EditorLayoutClearanceTests {
         let bottomYPx = (Int(size.height) - 6) * scale
         let bottomCenter = luma(xPx: xPx, yPx: bottomYPx)
         let bottomLeft = luma(xPx: xPx - 6, yPx: bottomYPx)
-        let bottomRight = luma(xPx: xPx + 6, yPx: bottomYPx)
-        #expect(bottomCenter - bottomLeft >= 8 && bottomCenter - bottomRight >= 8, "Expected vertical divider to continue into bottom safe area (y=762pt), got left=\(bottomLeft) center=\(bottomCenter) right=\(bottomRight)")
+        #expect(bottomCenter - bottomLeft >= 8, "Expected vertical divider to continue into bottom safe area (y=762pt), got left=\(bottomLeft) center=\(bottomCenter)")
     }
     #endif
 }
