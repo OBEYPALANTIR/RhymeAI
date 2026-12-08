@@ -72,4 +72,24 @@ class FrostedTopEdgeTest {
             )
         )
     }
+
+    @Test
+    fun bottomBackdropShiftsUpByTheSpaceAboveTheBar() {
+        assertEquals(-1800f, computeBottomBackdropOffsetY(containerHeightPx = 2000f, barHeightPx = 200f), 0f)
+    }
+
+    @Test
+    fun bottomBackdropIsUnshiftedWhenBarFillsContainer() {
+        assertEquals(0f, computeBottomBackdropOffsetY(containerHeightPx = 200f, barHeightPx = 200f), 0f)
+    }
+
+    @Test
+    fun bottomBackdropOffsetClampsToZeroWhenBarIsTallerThanContainer() {
+        assertEquals(0f, computeBottomBackdropOffsetY(containerHeightPx = 150f, barHeightPx = 200f), 0f)
+    }
+
+    @Test
+    fun bottomBackdropWithZeroHeightBarShiftsByWholeContainer() {
+        assertEquals(-2000f, computeBottomBackdropOffsetY(containerHeightPx = 2000f, barHeightPx = 0f), 0f)
+    }
 }
