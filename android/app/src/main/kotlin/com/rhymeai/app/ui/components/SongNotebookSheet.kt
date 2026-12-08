@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -70,7 +73,13 @@ fun SongNotebookSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (versionsSelected) {
-                    if (viewModel.songWorkspace.versions.isEmpty()) item { Text("Save a version to keep a draft you can return to. Earlier drafts are also kept as you write and leave a song.") }
+                    if (viewModel.songWorkspace.versions.isEmpty()) item {
+                        EmptyDrawerState(
+                            icon = { Icon(Icons.Default.History, contentDescription = null) },
+                            text = "No drafts yet.",
+                            caption = "Tap Save version to keep a draft you can return to."
+                        )
+                    }
                     items(viewModel.songWorkspace.versions, key = { it.id }) { version ->
                         Card(onClick = { preview = version }, modifier = Modifier.fillMaxWidth().raisedSurface(SurfaceLevel.Raised, cardShape), shape = cardShape, colors = cardColors) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -82,7 +91,13 @@ fun SongNotebookSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                         }
                     }
                 } else {
-                    if (viewModel.songWorkspace.alternates.isEmpty()) item { Text("Keep suggestions or selected lyrics here without changing your draft.") }
+                    if (viewModel.songWorkspace.alternates.isEmpty()) item {
+                        EmptyDrawerState(
+                            icon = { Icon(Icons.Default.Notes, contentDescription = null) },
+                            text = "No alternates yet.",
+                            caption = "Keep a suggestion or selected lyrics to revisit them later."
+                        )
+                    }
                     items(viewModel.songWorkspace.alternates, key = { it.id }) { alternate ->
                         Card(Modifier.fillMaxWidth().raisedSurface(SurfaceLevel.Raised, cardShape), shape = cardShape, colors = cardColors) {
                             Column(Modifier.padding(16.dp)) {

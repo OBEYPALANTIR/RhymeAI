@@ -77,7 +77,6 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -158,6 +157,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -216,8 +216,7 @@ import com.rhymeai.app.ui.theme.TabularDigits
 import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
-import com.rhymeai.app.ui.theme.editorSyllableCountColor
-import com.rhymeai.app.ui.theme.editorWordCountColor
+import com.rhymeai.app.ui.theme.LocalLyricSelectionBackground
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
@@ -318,6 +317,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var micBusy by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    var recordingSnackbarJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val insertionSnackbarHostState = remember { SnackbarHostState() }
 
     // Song-open settle: while the view model fetches another song (openingSong) the writing column
@@ -752,16 +752,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 )
                             }
                             // Stays until a save of the open words commits; the dialog explains it once.
-                            SaveStatus.FAILED -> IconButton(
-                                onClick = viewModel::retrySave,
-                                modifier = Modifier.size(DesignTokens.Touch.minTarget).testTag("retrySave")
-                            ) {
-                                Icon(
-                                    Icons.Default.Warning,
-                                    contentDescription = stringResource(R.string.editor_save_failed_retry),
-                                    tint = colorScheme.error
-                                )
-                            }
+                            SaveStatus.FAILED -> SaveFailedRetryButton(onRetry = viewModel::retrySave)
                             else -> {}
                         }
                     }
@@ -1131,7 +1122,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     )
 
                     Spacer(Modifier.height(DesignTokens.Spacing.xs))
-                    val statsUseDarkPalette = LocalAppAppearance.current.isDark
                     val measuredLyricStats = remember(viewModel.lyrics) { lyricStatsFor(viewModel.lyrics) }
                     val secondaryContentAlpha by animateFloatAsState(
                         targetValue = if (focusMode) 0f else 1f,
@@ -1142,7 +1132,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         text = buildAnnotatedString {
                             withStyle(
                                 SpanStyle(
-                                    color = editorWordCountColor(statsUseDarkPalette),
+                                    color = colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             ) {
@@ -1153,7 +1143,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             }
                             withStyle(
                                 SpanStyle(
-                                    color = editorSyllableCountColor(statsUseDarkPalette),
+                                    color = colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             ) {
@@ -1250,9 +1240,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             .fillMaxWidth()
                             .then(if (analysisTextActive) Modifier.testTag("lyricAnalysisOverlay") else Modifier)
                     ) {
+                        val lyricSelectionBackground = LocalLyricSelectionBackground.current
                         val selectionColors = TextSelectionColors(
                             handleColor = colorScheme.primary,
-                            backgroundColor = colorScheme.primaryContainer
+                            backgroundColor = lyricSelectionBackground
                         )
                         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
                         BasicTextField(
@@ -1297,8 +1288,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         )
                                     } else {
                                         RewriteHighlightColors(
-                                            fill = colorScheme.primaryContainer,
-                                            stroke = colorScheme.outlineVariant
+                                            fill = lyricSelectionBackground,
+                                            stroke = colorScheme.outline
                                         )
                                     }
                                 )
@@ -1546,16 +1537,37 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             )
                             .border(
                                 1.dp,
-                                colorScheme.outlineVariant,
+                                colorScheme.outline,
                                 RoundedCornerShape(DesignTokens.Radius.pill)
                             )
                             .clip(RoundedCornerShape(DesignTokens.Radius.pill))
                             .clickable(
-                                enabled = floatingChromeVisible && recordingOtherSong == null,
+                                enabled = floatingChromeVisible,
                                 interactionSource = micPillInteractionSource,
-                                indication = ripple()
+                                indication = ripple(),
+                                role = Role.Button,
+                                onClickLabel = if (recordingOtherSong != null) "Find recording" else null
                             ) {
-                                if (micBusy || viewModel.voiceMemoOtherSongTitle != null) return@clickable
+                                if (micBusy) return@clickable
+                                if (recordingOtherSong != null) {
+                                    val recordingId = memoService.recordingProjectId
+                                    if (recordingId == null || !memoService.isRecording || recordingSnackbarJob?.isActive == true) {
+                                        return@clickable
+                                    }
+                                    recordingSnackbarJob = scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Recording in \"$recordingOtherSong\"",
+                                            actionLabel = "Open",
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed &&
+                                            memoService.isRecording && memoService.recordingProjectId == recordingId
+                                        ) {
+                                            viewModel.openRecordingEditor(onReady = {})
+                                        }
+                                    }
+                                    return@clickable
+                                }
                                 if (isRecordingHere) {
                                     micBusy = true
                                     scope.launch {
@@ -1648,8 +1660,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
-                                tint = if (recordingOtherSong == null) colorScheme.onSurfaceVariant
-                                    else colorScheme.onSurface.copy(alpha = 0.38f),
+                                tint = if (recordingOtherSong != null) recordingAccent else colorScheme.onSurfaceVariant,
                                 modifier = Modifier
                                     .size(DesignTokens.EditorChrome.recordingIconSize)
                                     .testTag("micGlyph")
@@ -1816,7 +1827,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             modifier = Modifier
                                 .width(DesignTokens.Sheet.handleWidth)
                                 .height(DesignTokens.Sheet.handleHeight)
-                                .background(colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
+                                .background(colorScheme.outline, RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2))
                         )
                         IconButton(
                             onClick = { dismissAssistantSheet() },
@@ -1960,12 +1971,15 @@ private fun InlineRewriteReviewBar(
                 color = if (error == null) colorScheme.onSurface else colorScheme.error,
                 fontSize = DesignTokens.Typography.caption,
                 fontWeight = FontWeight.Medium,
-                // An error wraps in full: its actions sit on their own line below it.
-                maxLines = if (error == null) 1 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+        }
 
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+        ) {
             if (error == null && preview != null && !loading) {
                 Button(
                     onClick = onApply,
@@ -1977,27 +1991,11 @@ private fun InlineRewriteReviewBar(
                 ) {
                     Text("Apply", fontSize = 12.sp)
                 }
-                IconButton(
-                    onClick = onRetry,
-                    modifier = Modifier.semantics { contentDescription = "Regenerate rewrite" }
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                TextButton(onClick = onRetry) {
+                    Text("Regenerate", fontSize = 12.sp)
                 }
             }
-
-            if (error == null) InlineRewriteCancelButton(onCancel)
-        }
-        if (error != null) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
-            ) {
+            if (error != null) {
                 Button(
                     // No local model: Retry cannot succeed, so open the same AI setup as the Assistant.
                     onClick = if (needsModelSetup) onModelSetup else onRetry,
@@ -2012,7 +2010,35 @@ private fun InlineRewriteReviewBar(
                         fontSize = 12.sp
                     )
                 }
-                InlineRewriteCancelButton(onCancel)
+            }
+            InlineRewriteCancelButton(onCancel)
+        }
+    }
+}
+
+@Composable
+private fun SaveFailedRetryButton(onRetry: () -> Unit) {
+    val label = stringResource(R.string.editor_save_failed)
+    val description = stringResource(R.string.editor_save_failed_retry)
+    val error = MaterialTheme.colorScheme.error
+    val textStyle = MaterialTheme.typography.labelLarge
+    val textWidth = rememberTextMeasurer().measure(label, style = textStyle, maxLines = 1, softWrap = false).size.width
+    val labelWidth = with(LocalDensity.current) { textWidth.toDp() }
+    val horizontalPadding = DesignTokens.Spacing.md
+    val modifier = Modifier.testTag("retrySave").semantics { contentDescription = description }
+    BoxWithConstraints {
+        if (maxWidth >= labelWidth + horizontalPadding * 2) {
+            TextButton(
+                onClick = onRetry,
+                modifier = modifier,
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                colors = ButtonDefaults.textButtonColors(contentColor = error)
+            ) {
+                Text(label, style = textStyle, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { })
+            }
+        } else {
+            IconButton(onClick = onRetry, modifier = modifier.size(DesignTokens.Touch.minTarget)) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = error)
             }
         }
     }

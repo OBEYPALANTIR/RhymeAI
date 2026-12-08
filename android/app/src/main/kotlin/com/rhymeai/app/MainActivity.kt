@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -61,6 +63,7 @@ import com.rhymeai.app.ui.components.TemplatesDialog
 import com.rhymeai.app.ui.navigation.RhymeNavGraph
 import com.rhymeai.app.ui.navigation.Routes
 import com.rhymeai.app.ui.theme.DesignTokens
+import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.RhymeAITheme
 import com.rhymeai.app.util.PronunciationDictionary
 import com.rhymeai.app.util.ProsodyAnalyzer
@@ -200,6 +203,7 @@ class MainActivity : ComponentActivity() {
                     val startDest = if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR
                     // Rises over the editor like the iOS full-screen cover; a bare `if` popped it in with no motion.
                     // While it slides away it is inert and silent, and nothing beneath comes back until it is gone.
+                    val animationsEnabled = LocalAnimationsEnabled.current
                     val oneLinersVisibility = remember { MutableTransitionState(viewModel.showOneLiners) }
                     oneLinersVisibility.targetState = viewModel.showOneLiners
                     val oneLinersShown = oneLinersVisibility.currentState || oneLinersVisibility.targetState
@@ -332,10 +336,14 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visibleState = oneLinersVisibility,
-                        enter = fadeIn(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) +
-                            slideInVertically(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) { it },
-                        exit = fadeOut(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) +
-                            slideOutVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) { it }
+                        enter = if (animationsEnabled) {
+                            fadeIn(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) +
+                                slideInVertically(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) { it }
+                        } else EnterTransition.None,
+                        exit = if (animationsEnabled) {
+                            fadeOut(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) +
+                                slideOutVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) { it }
+                        } else ExitTransition.None
                     ) {
                         val leaving = !oneLinersVisibility.targetState
                         // Keys are judged on the live flag, so a hardware keyboard is shut out from the

@@ -263,7 +263,7 @@ fun ProjectsDrawer(
     val filteredProjects = remember(sortedProjects, searchQuery) { searchProjects(sortedProjects, searchQuery) }
     val isSearching = searchQuery.isNotBlank()
     val textFieldColors = OutlinedTextFieldDefaults.colors(
-        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outlineVariant else Color.Transparent,
+        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outline else Color.Transparent,
         focusedBorderColor = colorScheme.primary,
         unfocusedContainerColor = colorScheme.surfaceContainerLow,
         focusedContainerColor = colorScheme.surfaceContainerLow,
@@ -889,8 +889,8 @@ internal fun RecordingMemoRow(
  * state fades in on the state tier (a list emptied under the writer); otherwise it is simply there.
  */
 @Composable
-private fun EmptyDrawerState(
-    icon: @Composable () -> Unit,
+internal fun EmptyDrawerState(
+    icon: (@Composable () -> Unit)?,
     text: String,
     caption: String? = null,
     animateIn: Boolean = false
@@ -910,22 +910,30 @@ private fun EmptyDrawerState(
                 .padding(vertical = DesignTokens.Spacing.golden),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier.size(DesignTokens.Touch.minTarget),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.material3.LocalContentColor provides colorScheme.onSurfaceVariant
+            if (icon != null) {
+                Box(
+                    modifier = Modifier.size(DesignTokens.Touch.minTarget),
+                    contentAlignment = Alignment.Center
                 ) {
-                    icon()
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides colorScheme.onSurfaceVariant
+                    ) {
+                        icon()
+                    }
                 }
+                Spacer(Modifier.height(DesignTokens.Spacing.md))
             }
-            Spacer(Modifier.height(DesignTokens.Spacing.md))
             // titleMedium shares bodyLarge's 16sp/24sp metrics; only the weight changes.
-            Text(text, style = MaterialTheme.typography.titleMedium, color = colorScheme.onSurfaceVariant)
+            Text(
+                text, style = MaterialTheme.typography.titleMedium, color = colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
             if (caption != null) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs))
-                Text(caption, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                Text(
+                    caption, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
     }

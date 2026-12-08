@@ -4,12 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,7 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,11 +37,8 @@ import com.rhymeai.app.util.BeatGrid
 /**
  * Renders the beat-grid preview strip for every lyric line.
  *
- * Each line shows: truncated text, a filled-segment bar visualization
- * (colored by fit classification), and a "Nsyl · M.m beats" label.
- *
- * Recomputes only when [lyrics] or [bpm] change — same caching idiom
- * as ProsodyPreview.
+ * Shows the lyric, beat segments, fit and timing for each line. Large text
+ * gives the lyric its own line and keeps the bar and metrics underneath.
  */
 @Composable
 fun BeatGridPreview(
@@ -47,14 +46,18 @@ fun BeatGridPreview(
     bpm: Int,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val grid = remember(lyrics) {
         BeatGrid.compute(lyrics = lyrics, bpm = 60)
     }
 
     if (grid.lines.isEmpty()) return
 
-    val previewHeight = (grid.lines.size.coerceAtMost(8) * 42).dp
+    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val previewHeight = if (stacked) {
+        (grid.lines.size.coerceAtMost(4) * 96).dp
+    } else {
+        (grid.lines.size.coerceAtMost(8) * 42).dp
+    }
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
@@ -65,13 +68,14 @@ fun BeatGridPreview(
             items = grid.lines,
             key = { index, line -> "$index-${line.text}" }
         ) { _, line ->
-            BeatGridLineRow(line = line, bpm = bpm)
+            BeatGridLineRow(line = line, bpm = bpm, stacked = stacked)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int) {
+private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalAppAppearance.current.isDark
 
@@ -80,38 +84,28 @@ private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int) {
         BeatGrid.Fit.TIGHT -> statusWarningColor(isDark)
         BeatGrid.Fit.OVERFLOW -> statusErrorColor(isDark)
     }
-    val labelColor = barColor
     val fitLabel = line.fit.displayLabel()
     val secondsPerLine = line.beats * 60.0 / bpm.coerceIn(40, 220)
+    val beatsLabel = "%.1f".format(line.beats)
+    val secondsLabel = "%.1f".format(secondsPerLine)
 
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = buildString {
-                    append(line.text)
-                    append(", ")
-                    append(line.syllableCount)
-                    append(" syllables, ")
-                    append("%.1f".format(line.beats))
-                    append(" beats, ")
-                    append(fitLabel)
-                    append(", ")
-                    append("%.1f".format(secondsPerLine))
-                    append(" seconds")
-                }
+            .clearAndSetSemantics {
+                contentDescription = "${line.text}, ${line.syllableCount} syllables, $beatsLabel beats, $fitLabel, $secondsLabel seconds"
             },
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        // Truncated line text (fixed width so bars align).
         Text(
             text = line.text,
             fontSize = 12.sp,
-            maxLines = 1,
+            maxLines = if (stacked) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
             color = colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
+            modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f)
         )
 
         // Bar visualization: one filled segment per whole beat.
@@ -121,18 +115,16 @@ private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int) {
             color = barColor
         )
 
-        Column(modifier = Modifier.width(96.dp)) {
+        Column(modifier = if (stacked) Modifier else Modifier.width(96.dp)) {
             Text(
-                text = "$fitLabel · ${"%.1f".format(secondsPerLine)}s",
+                text = "$fitLabel · ${secondsLabel}s",
                 fontSize = 12.sp,
-                color = labelColor,
-                maxLines = 1
+                color = barColor
             )
             Text(
-                text = "${line.syllableCount}syl · ${"%.1f".format(line.beats)}b",
+                text = "${line.syllableCount}syl · ${beatsLabel}b",
                 fontSize = 11.sp,
-                color = labelColor,
-                maxLines = 1
+                color = barColor
             )
         }
     }

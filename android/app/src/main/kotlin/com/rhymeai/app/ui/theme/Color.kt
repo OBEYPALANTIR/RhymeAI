@@ -25,6 +25,7 @@ val PaperSurfaceLow = Color(0xFFEFE8D7)
 val PaperSurfaceContainer = Color(0xFFE8E0CE)
 val PaperSurfaceHigh = Color(0xFFDDD4BF)
 val PaperSurfaceHighest = Color(0xFFD2C8B0)
+val PaperSelection = Color(0xFFD8CDB4)
 val PaperMuted = Color(0xFF5D574E)
 val PaperSubtle = Color(0xFF6E675C)
 val PaperOutline = Color(0xFFB7AC94)
@@ -35,7 +36,7 @@ val PaperScrim = Color(0x6B302E2A)
 val GraphiteSurfaceBase = Color(0xFF1C1C1B)
 val GraphiteSurfaceLow = Color(0xFF20201E)
 val GraphiteSurfaceHigh = Color(0xFF2B2B28)
-val GraphiteSurfaceHighest = Color(0xFF343430)
+val GraphiteSurfaceHighest = Color(0xFF2E2E2B)
 val GraphiteMuted = Color(0xFFC4BEB3)
 val GraphiteSubtle = Color(0xFF9B968C)
 val GraphitePlaceholder = Color(0xFFAAA49A)
@@ -71,7 +72,7 @@ val SyllableBlue = Color(0xFF93C5FD)
 val SyllablePurple = Color(0xFFD8B4FE)
 val SyllableRose = Color(0xFFFDA4AF)
 
-val SyllableEmeraldOnLight = Color(0xFF047857) // emerald-700
+val SyllableEmeraldOnLight = Color(0xFF056D4E)
 val SyllableBlueOnLight = Color(0xFF0369A1) // sky-700
 val SyllablePurpleOnLight = Color(0xFF7E22CE) // purple-700
 val SyllableRoseOnLight = Color(0xFFB91C1C) // rose-700
@@ -92,7 +93,7 @@ val RhymePaletteDark = listOf(
     Color(0xFFBEF264)  // lime
 )
 
-// Tailwind *-700: WCAG-passing on light surface.
+// Deep hues with enough contrast on the light canvas and selection fills.
 val RhymePaletteLight = listOf(
     Color(0xFFB91C1C), // rose
     Color(0xFF92400E), // amber
@@ -102,7 +103,7 @@ val RhymePaletteLight = listOf(
     Color(0xFFBE185D), // pink
     Color(0xFF9A3412), // orange
     Color(0xFF155E75), // cyan
-    Color(0xFF047857), // emerald
+    SyllableEmeraldOnLight, // emerald
     Color(0xFF7E22CE), // purple
     Color(0xFF854D0E), // yellow
     Color(0xFF3F6212)  // lime
@@ -125,10 +126,6 @@ fun statusErrorColor(isDark: Boolean): Color = if (isDark) ErrorDark else ErrorL
 
 /** The recording accent: the mic while a take records (One Liners). */
 fun recordingAccentColor(isDark: Boolean): Color = if (isDark) Color(0xFFFF8A80) else Color(0xFFB3261E)
-
-fun editorWordCountColor(isDark: Boolean): Color = syllableColor(1, isDark)
-
-fun editorSyllableCountColor(isDark: Boolean): Color = syllableColor(4, isDark)
 
 fun syllableColor(count: Int, isDark: Boolean): Color =
     if (isDark) {

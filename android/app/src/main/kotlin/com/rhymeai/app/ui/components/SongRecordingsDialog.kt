@@ -8,11 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -149,7 +146,7 @@ fun SongRecordingsDialog(
                         revision++
                         if (results.any { it == null }) snackbar.showSnackbar("Some recordings could not be moved to Trash. Check free storage, then try again.")
                     }
-                }) { Text("Move to Trash") }
+                }) { Text("Move to Trash", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmBulkTrash = false }) { Text("Cancel") } }
         )
@@ -175,7 +172,7 @@ fun SongRecordingsDialog(
                 shape = RoundedCornerShape(DesignTokens.Radius.lg),
                 // A raised search field, as in the songs drawer: borderless at rest, outlined when focused.
                 colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outlineVariant else Color.Transparent,
+                    unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outline else Color.Transparent,
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -240,13 +237,11 @@ fun SongRecordingsDialog(
                 enabled = !importing && !isClosing,
                 modifier = Modifier.fillMaxWidth().testTag("importRecording")
             ) { Text(if (importing) "Importing…" else "Import Recording") }
-            if (!memos.isNullOrEmpty()) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (selecting) {
-                    TextButton(onClick = { confirmBulkTrash = true }, enabled = selected.isNotEmpty()) {
-                        Text("Delete (${selected.size})")
-                    }
-                }
-                TextButton(onClick = { selecting = !selecting; selected = emptySet() }, enabled = !memos.isNullOrEmpty()) {
+            if (!memos.isNullOrEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = {
+                    selecting = !selecting
+                    selected = emptySet()
+                }) {
                     Text(if (selecting) "Cancel selection" else "Select")
                 }
             }
@@ -254,32 +249,15 @@ fun SongRecordingsDialog(
                 val visible = memos.orEmpty().filter { VoiceMemoService.displayLabel(it.displayName).contains(search.trim(), ignoreCase = true) }
                 if (memos == null) item { CircularProgressIndicator() }
                 else if (visible.isEmpty()) item {
-                    // Fades in only when the list emptied under the writer; a sheet that opens empty shows it at once.
-                    val appearance = remember { MutableTransitionState(!sawRecordings).apply { targetState = true } }
-                    AnimatedVisibility(
-                        visibleState = appearance,
-                        enter = fadeIn(tween(if (animationsEnabled) DesignTokens.Motion.standardMillis else 0, easing = DesignTokens.Motion.standardEasing)),
-                        exit = ExitTransition.None
-                    ) {
-                        Column {
-                            Text(
-                                when {
-                                    listFailed -> "Recordings could not be read. Close and reopen this sheet to try again."
-                                    search.isBlank() -> "No recordings yet."
-                                    else -> "No recordings match your search."
-                                },
-                                // titleMedium shares bodyLarge's 16sp/24sp metrics; only the weight changes.
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (!listFailed && search.isBlank()) {
-                                Spacer(Modifier.height(DesignTokens.Spacing.xs))
-                                Text(
-                                    "Tap the mic in the editor to record a voice memo.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    when {
+                        listFailed -> Text("Recordings could not be read. Close and reopen this sheet to try again.")
+                        search.isNotBlank() -> EmptyDrawerState(icon = null, text = "No recordings match your search.")
+                        else -> EmptyDrawerState(
+                            icon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                            text = "No recordings yet.",
+                            caption = "Tap the mic in the editor to record a voice memo.",
+                            animateIn = sawRecordings
+                        )
                     }
                 }
                 if (visible.isNotEmpty()) item {
@@ -315,6 +293,14 @@ fun SongRecordingsDialog(
                         }
                     )
                 }
+            }
+            if (selecting && !memos.isNullOrEmpty()) {
+                TextButton(
+                    onClick = { confirmBulkTrash = true },
+                    enabled = selected.isNotEmpty(),
+                    modifier = Modifier.align(Alignment.End),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete (${selected.size})") }
             }
             SnackbarHost(snackbar)
         }

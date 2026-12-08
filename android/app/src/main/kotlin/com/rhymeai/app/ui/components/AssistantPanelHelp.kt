@@ -5,12 +5,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material3.AlertDialog
@@ -35,7 +39,8 @@ import com.rhymeai.app.ui.theme.syllableColor
 
 internal enum class FeatureLegend {
     SYLLABLES,
-    RHYMES
+    RHYMES,
+    BOTH
 }
 
 internal enum class FeatureHelp(
@@ -84,6 +89,11 @@ internal enum class FeatureHelp(
         "Rhyme Families",
         "Colors matching rhyme sounds throughout the current lyric. Each color represents one rhyme family; this does not change generated suggestions.",
         legend = FeatureLegend.RHYMES
+    ),
+    SYLLABLE_RHYME_GUIDE(
+        "Syllable & Rhyme Guide",
+        "Syllable Guide marks words by syllable count. Rhyme Families colors matching sounds. When both are on, the syllable count is shown as an underline.",
+        legend = FeatureLegend.BOTH
     ),
     BEAT_GRID(
         "Beat Grid",
@@ -154,12 +164,19 @@ internal fun FeatureHelpDialog(
             Text(help.title, fontWeight = FontWeight.SemiBold)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)
+            ) {
                 Text(help.message, fontSize = 14.sp, lineHeight = 20.sp)
 
                 when (help.legend) {
                     FeatureLegend.SYLLABLES -> SyllableLegend()
                     FeatureLegend.RHYMES -> RhymeLegend()
+                    FeatureLegend.BOTH -> {
+                        SyllableLegend()
+                        RhymeLegend()
+                    }
                     null -> Unit
                 }
             }
@@ -189,6 +206,7 @@ private fun SyllableLegend() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RhymeLegend() {
     val palette = rhymePalette(LocalAppAppearance.current.isDark)
@@ -205,8 +223,11 @@ private fun RhymeLegend() {
             lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            palette.take(6).forEach { color ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            palette.forEach { color ->
                 Box(
                     modifier = Modifier
                         .size(18.dp)

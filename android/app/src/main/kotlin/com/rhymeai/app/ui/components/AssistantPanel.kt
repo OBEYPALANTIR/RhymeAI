@@ -453,7 +453,7 @@ fun AssistantPanel(
                             colors = SliderDefaults.colors(
                                 thumbColor = colorScheme.primary,
                                 activeTrackColor = colorScheme.primary,
-                                inactiveTrackColor = colorScheme.outlineVariant
+                                inactiveTrackColor = colorScheme.outline
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -663,7 +663,7 @@ fun AssistantPanel(
                     colors = SliderDefaults.colors(
                         thumbColor = colorScheme.primary,
                         activeTrackColor = colorScheme.primary,
-                        inactiveTrackColor = colorScheme.outlineVariant
+                        inactiveTrackColor = colorScheme.outline
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

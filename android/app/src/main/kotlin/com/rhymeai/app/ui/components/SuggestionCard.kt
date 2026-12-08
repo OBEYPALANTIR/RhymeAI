@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,8 +18,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +32,18 @@ import com.rhymeai.app.util.SyllableCounter
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
 import com.rhymeai.app.ui.theme.rhymeMatchColor
+
+internal fun suggestionTierLabel(tier: Int): String? = when (tier) {
+    3 -> "Slant"
+    2 -> "Perfect"
+    1 -> "Near"
+    else -> null
+}
+
+internal fun suggestionSyllableLabel(count: Int) = "$count syl"
+
+internal fun suggestionSyllableDescription(count: Int) =
+    if (count == 1) "1 syllable" else "$count syllables"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -47,6 +61,9 @@ fun SuggestionCard(
     isKept: Boolean = false
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val stacked = LocalDensity.current.fontScale >= 1.5f
+    val syllableCount = SyllableCounter.countText(suggestion)
+    val tierLabel = suggestionTierLabel(rhymeTier)
 
     OutlinedCard(
         modifier = modifier
@@ -59,76 +76,64 @@ fun SuggestionCard(
         ),
         border = BorderStroke(1.dp, colorScheme.outlineVariant)
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(DesignTokens.Rhythm.standard),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related)
-        ) {
-        // Suggestion text with optional rhyme highlight
-        val annotated = if (highlightRhyme) {
-            rhymeMatchAnnotated(suggestion, rhymeMatchColor(LocalAppAppearance.current.isDark))
-        } else {
-            AnnotatedString(suggestion)
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
+                .padding(DesignTokens.Rhythm.standard)
+                .semantics(mergeDescendants = true) {},
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight)
         ) {
-            Text(
-                text = annotated,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                lineHeight = 20.sp
-            )
-            if (showProsody) {
-                ProsodyPreview(text = suggestion)
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight)
-        ) {
-            // Syllable count badge
-            Surface(
-                shape = RoundedCornerShape(DesignTokens.Radius.xs),
-                color = colorScheme.surfaceContainerHigh,
-                contentColor = colorScheme.onSurfaceVariant
+            Column(
+                modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight)
             ) {
-                Text(
-                    text = "${SyllableCounter.countText(suggestion)}",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = DesignTokens.Rhythm.tight, vertical = DesignTokens.Spacing.xs)
-                )
+                val annotated = if (highlightRhyme) {
+                    rhymeMatchAnnotated(suggestion, rhymeMatchColor(LocalAppAppearance.current.isDark))
+                } else {
+                    AnnotatedString(suggestion)
+                }
+                Text(text = annotated, fontFamily = FontFamily.Serif, fontSize = 14.sp, lineHeight = 20.sp)
+                if (showProsody) ProsodyPreview(text = suggestion)
             }
-            // Rhyme tier pill, as on iOS — "hook" for chorus repeats, "slant" for
-            // tier 3, "perfect" for tier 2, "near" for tier 1; nothing for tier 0.
-            val tierLabel = when {
-                isHook -> "hook"
-                rhymeTier == 3 -> "slant"
-                rhymeTier == 2 -> "perfect"
-                rhymeTier == 1 -> "near"
-                else -> null
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(DesignTokens.Radius.xs),
+                    color = colorScheme.surfaceContainerHigh,
+                    contentColor = colorScheme.onSurfaceVariant
+                ) {
+                    Text(
+                        text = suggestionSyllableLabel(syllableCount),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = DesignTokens.Rhythm.tight, vertical = DesignTokens.Spacing.xs)
+                            .clearAndSetSemantics { text = AnnotatedString(suggestionSyllableDescription(syllableCount)) }
+                    )
+                }
+                val badgeLabel = if (isHook) "hook" else tierLabel
+                if (badgeLabel != null) {
+                    Text(
+                        text = badgeLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .background(colorScheme.tertiaryContainer, RoundedCornerShape(4.dp))
+                            .padding(horizontal = DesignTokens.Rhythm.tight, vertical = 2.dp)
+                            .clearAndSetSemantics {
+                                val description = when {
+                                    isHook && tierLabel != null -> "Hook, $tierLabel rhyme"
+                                    tierLabel != null -> "$tierLabel rhyme"
+                                    else -> badgeLabel
+                                }
+                                text = AnnotatedString(description)
+                            }
+                    )
+                }
             }
-            if (tierLabel != null) {
-                Text(
-                    text = tierLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colorScheme.onTertiaryContainer,
-                    modifier = Modifier
-                        .background(
-                            colorScheme.tertiaryContainer,
-                            RoundedCornerShape(4.dp)
-                        )
-                        .padding(horizontal = DesignTokens.Rhythm.tight, vertical = 2.dp)
-                )
-            }
-        }
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(start = DesignTokens.Rhythm.related, end = DesignTokens.Rhythm.related, bottom = DesignTokens.Rhythm.tight),

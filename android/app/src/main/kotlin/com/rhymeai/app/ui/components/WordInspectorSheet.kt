@@ -65,7 +65,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
-import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.util.RhymeMatches
 import com.rhymeai.app.util.WordProsody
@@ -446,8 +445,7 @@ private fun ResultChip(
             .background(colorScheme.surfaceContainerHigh)
             .border(
                 1.dp,
-                if (LocalHighTextContrastEnabled.current) colorScheme.outlineVariant
-                else colorScheme.primary.copy(alpha = 0.24f),
+                colorScheme.outline,
                 shape
             )
             .indication(interactionSource, LocalIndication.current)

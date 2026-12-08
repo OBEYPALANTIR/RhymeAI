@@ -163,7 +163,7 @@ internal fun FrostedTopBarContainer(
 
                 val hairlineHeight = if (mode == FrostedEdgeMode.SOLID_OPAQUE) 1.dp else 0.5.dp
                 val hairlineColor = if (mode == FrostedEdgeMode.SOLID_OPAQUE) {
-                    colorScheme.outlineVariant
+                    colorScheme.outline
                 } else {
                     colorScheme.outlineVariant.copy(alpha = 0.25f)
                 }

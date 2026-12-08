@@ -122,7 +122,7 @@ class AppearanceUiTest {
     fun settingsApiKeyGuidanceMeetsTextContrast() {
         openEditor()
         openAppearanceSettings()
-        composeRule.onNodeWithText("AI setup").performClick()
+        composeRule.onNodeWithText("AI & Models").performClick()
         composeRule.onNode(hasText("Gemini") and hasClickAction()).performClick()
 
         val placeholderContrast = maxRenderedContrast(

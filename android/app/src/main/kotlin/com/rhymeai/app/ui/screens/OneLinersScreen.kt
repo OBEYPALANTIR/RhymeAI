@@ -105,6 +105,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -141,6 +143,7 @@ import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.motion.writerRowMotion
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
+import com.rhymeai.app.ui.components.EmptyDrawerState
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
 import com.rhymeai.app.ui.components.navigationBarBottomPadding
@@ -309,7 +312,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                                 .width(DesignTokens.Sheet.handleWidth)
                                 .height(DesignTokens.Sheet.handleHeight)
                                 .background(
-                                    colorScheme.outlineVariant,
+                                    colorScheme.outline,
                                     RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2)
                                 )
                         )
@@ -337,7 +340,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     shape = RoundedCornerShape(DesignTokens.Radius.lg),
                     // Raised: a tonal slab; the stroke appears only for focus.
                     colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outlineVariant else Color.Transparent,
+                        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outline else Color.Transparent,
                         focusedBorderColor = colorScheme.primary,
                         unfocusedContainerColor = colorScheme.surfaceContainerLow,
                         focusedContainerColor = colorScheme.surfaceContainerLow
@@ -349,7 +352,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 )
                 if (lines.isNotEmpty()) {
                     Text(
-                        "Swipe right to send to a song, left to trash. Used lines stay.",
+                        oneLinersSwipeHint(LocalLayoutDirection.current),
                         fontSize = DesignTokens.Typography.caption,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = DesignTokens.Spacing.sm)
@@ -456,11 +459,16 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun EmptyLines(title: String, caption: String?) {
-    Column(Modifier.fillMaxWidth().padding(vertical = DesignTokens.Rhythm.section), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, fontWeight = FontWeight.Medium)
-        caption?.let { Text(it, fontSize = DesignTokens.Typography.caption, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
+    EmptyDrawerState(
+        icon = if (caption != null) ({ Icon(Icons.Default.Keyboard, contentDescription = null) }) else null,
+        text = title,
+        caption = caption
+    )
 }
+
+internal fun oneLinersSwipeHint(layoutDirection: LayoutDirection): String =
+    if (layoutDirection == LayoutDirection.Rtl) "Swipe left to send to a song, swipe right to trash"
+    else "Swipe right to send to a song, swipe left to trash"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -792,7 +800,7 @@ private fun OneLinerCaptureSheet(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
                             focusedIndicatorColor = colorScheme.outline,
-                            unfocusedIndicatorColor = colorScheme.outlineVariant
+                            unfocusedIndicatorColor = colorScheme.outline
                         ),
                         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                             .onFocusChanged { fieldFocused = it.isFocused }
