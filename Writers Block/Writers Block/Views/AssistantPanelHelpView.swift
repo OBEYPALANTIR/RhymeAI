@@ -190,7 +190,7 @@ private struct SyllableLegendRow: View {
 private struct RhymeLegendView: View {
     @Environment(\.appAppearanceStyle) private var appearance
 
-    /// All twelve family colors, in the order the highlighter assigns them.
+    /// All twelve family colors in the shared palette.
     private var palette: [Color] {
         appearance.analysisRhymeHexValues.map { Color(hex: $0) }
     }
@@ -200,7 +200,7 @@ private struct RhymeLegendView: View {
             Text("Rhyme family colors")
                 .font(.subheadline.weight(.semibold))
 
-            Text("Matching colors belong to the same rhyme family. Families take these twelve colors in turn.")
+            Text("Matching rhyme sounds share a color from this 12-color palette.")
                 .font(.caption)
                 .foregroundStyle(appearance.palette.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)

@@ -141,7 +141,12 @@ struct EditorView: View {
     @State private var assistantSheetLifecycleTask: Task<Void, Never>?
     @State private var recordingSong: SongRecordingTarget?
     /// The mic was tapped while another song's take records: name it, with Open and Stop.
-    @State private var recordingElsewhereToastVisible = false
+    private struct RecordingElsewhereToastTarget: Equatable {
+        let projectId: String
+        let songTitle: String
+    }
+
+    @State private var recordingElsewhereToastTarget: RecordingElsewhereToastTarget?
     @State private var projectDrawerOpen: Bool = false
     @State private var lyricsEditorIsFocused = false
     /// The song open whose title field holds focus. Keyed by the open token
@@ -498,12 +503,24 @@ struct EditorView: View {
     /// The dominant hand's physical edge, as a semantic edge for this layout direction.
     private var clusterOnLeadingEdge: Bool { dominantHand.usesLeadingEdge(in: layoutDirection) }
 
+    private var activeRecordingElsewhereTarget: RecordingElsewhereToastTarget? {
+        guard let target = recordingElsewhereToastTarget,
+              RecordingElsewhereToastPolicy.matchesActiveRecording(
+                  toastProjectId: target.projectId,
+                  isRecording: viewModel.voiceMemoService.isRecording,
+                  activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                  currentProjectId: viewModel.currentProjectId
+              ) else {
+            return nil
+        }
+        return target
+    }
+
     /// The round mic sits outermost at the dominant hand's edge, UnBlock inside it.
     private var editorActionCluster: some View {
         VStack(alignment: clusterOnLeadingEdge ? .leading : .trailing, spacing: RhymeAITokens.Spacing.sm) {
-            if recordingElsewhereToastVisible, let projectId = viewModel.voiceMemoService.recordingProjectId,
-               viewModel.voiceMemoService.isRecording, projectId != viewModel.currentProjectId {
-                recordingElsewhereToast(songTitle: viewModel.recordingSongTitle(for: projectId))
+            if let target = activeRecordingElsewhereTarget {
+                recordingElsewhereToast(target: target)
                     .transition(.opacity)
             }
             HStack(spacing: RhymeAITokens.Spacing.sm) {
@@ -517,10 +534,32 @@ struct EditorView: View {
             }
             .dynamicTypeSize(usesCompactControlChrome ? .large : dynamicTypeSize)
         }
-        .rhymeAnimation(RhymeAITokens.Motion.state, value: recordingElsewhereToastVisible)
-        // The take ended (or moved here): the toast has nothing left to name.
-        .onChange(of: isRecordingElsewhere) { _, elsewhere in
-            if !elsewhere { recordingElsewhereToastVisible = false }
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: activeRecordingElsewhereTarget != nil)
+        // The take ended (or moved here): clear any stale toast state at once.
+        .onChange(of: viewModel.voiceMemoService.isRecording) { _, isRecording in
+            if !isRecording { recordingElsewhereToastTarget = nil }
+        }
+        .onChange(of: viewModel.voiceMemoService.recordingProjectId) { _, activeId in
+            if let target = recordingElsewhereToastTarget,
+               !RecordingElsewhereToastPolicy.matchesActiveRecording(
+                   toastProjectId: target.projectId,
+                   isRecording: viewModel.voiceMemoService.isRecording,
+                   activeProjectId: activeId,
+                   currentProjectId: viewModel.currentProjectId
+               ) {
+                recordingElsewhereToastTarget = nil
+            }
+        }
+        .onChange(of: viewModel.currentProjectId) { _, currentId in
+            if let target = recordingElsewhereToastTarget,
+               !RecordingElsewhereToastPolicy.matchesActiveRecording(
+                   toastProjectId: target.projectId,
+                   isRecording: viewModel.voiceMemoService.isRecording,
+                   activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                   currentProjectId: currentId
+               ) {
+                recordingElsewhereToastTarget = nil
+            }
         }
     }
 
@@ -531,45 +570,68 @@ struct EditorView: View {
             recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
             growsTowardTrailing: clusterOnLeadingEdge,
             ensureProjectId: { viewModel.ensureProjectForRecording() },
-            onRecordingElsewhereTap: { recordingElsewhereToastVisible.toggle() }
+            onRecordingElsewhereTap: {
+                guard viewModel.voiceMemoService.isRecording,
+                      let projectId = viewModel.voiceMemoService.recordingProjectId,
+                      projectId != viewModel.currentProjectId else {
+                    recordingElsewhereToastTarget = nil
+                    return
+                }
+                if recordingElsewhereToastTarget?.projectId == projectId {
+                    recordingElsewhereToastTarget = nil
+                } else {
+                    recordingElsewhereToastTarget = RecordingElsewhereToastTarget(
+                        projectId: projectId,
+                        songTitle: viewModel.recordingSongTitle(for: projectId)
+                    )
+                }
+            }
         )
-    }
-
-    private var isRecordingElsewhere: Bool {
-        FloatingMicButton.recordingState(
-            isRecording: viewModel.voiceMemoService.isRecording,
-            recordingProjectId: viewModel.voiceMemoService.recordingProjectId,
-            projectId: viewModel.currentProjectId
-        ) == .recordingElsewhere
     }
 
     /// 'Recording in "<Song>"' with Open (go to that song) and Stop (stop and save
     /// the take). The waveform stays on the recording song's own pill.
-    private func recordingElsewhereToast(songTitle: String) -> some View {
+    private func recordingElsewhereToast(target: RecordingElsewhereToastTarget) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "record.circle")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(appearance.palette.recording)
                 .accessibilityHidden(true)
-            Text(FloatingMicButton.recordingElsewhereMessage(songTitle: songTitle))
+            Text(FloatingMicButton.recordingElsewhereMessage(songTitle: target.songTitle))
                 .font(.subheadline)
                 .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: RhymeAITokens.Spacing.xs)
             toastAction("Open") {
-                recordingElsewhereToastVisible = false
-                _ = viewModel.openRecordingSong()
+                let matches = RecordingElsewhereToastPolicy.matchesActiveRecording(
+                    toastProjectId: target.projectId,
+                    isRecording: viewModel.voiceMemoService.isRecording,
+                    activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                    currentProjectId: viewModel.currentProjectId
+                )
+                recordingElsewhereToastTarget = nil
+                if matches {
+                    _ = viewModel.openRecordingSong()
+                }
             }
             .accessibilityIdentifier("recordingElsewhereOpen")
             toastAction("Stop") {
-                recordingElsewhereToastVisible = false
-                viewModel.voiceMemoService.stopRecording()
+                let matches = RecordingElsewhereToastPolicy.matchesActiveRecording(
+                    toastProjectId: target.projectId,
+                    isRecording: viewModel.voiceMemoService.isRecording,
+                    activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                    currentProjectId: viewModel.currentProjectId
+                )
+                recordingElsewhereToastTarget = nil
+                if matches {
+                    viewModel.voiceMemoService.stopRecording()
+                }
             }
             .accessibilityHint("Stops and saves the take")
             .accessibilityIdentifier("recordingElsewhereStop")
             Button {
-                recordingElsewhereToastVisible = false
+                recordingElsewhereToastTarget = nil
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
@@ -588,14 +650,17 @@ struct EditorView: View {
         .toastShadow()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recordingElsewhereToast")
-        // Calm: it leaves on its own after a while.
-        .task {
+        // Calm: leaves on its own after 6s unless VoiceOver needs time to reach its buttons.
+        .task(id: target) {
+            guard RecordingElsewhereToastPolicy.shouldAutoDismiss(isVoiceOverRunning: EditorSheetsModifier.isVoiceOverRunning) else {
+                return
+            }
             try? await Task.sleep(nanoseconds: 6_000_000_000)
-            guard !Task.isCancelled else { return }
-            recordingElsewhereToastVisible = false
+            guard !Task.isCancelled, recordingElsewhereToastTarget == target else { return }
+            recordingElsewhereToastTarget = nil
         }
         .onAppear {
-            AccessibilityNotification.Announcement(FloatingMicButton.recordingElsewhereMessage(songTitle: songTitle)).post()
+            AccessibilityNotification.Announcement(FloatingMicButton.recordingElsewhereMessage(songTitle: target.songTitle)).post()
         }
     }
 
@@ -1564,7 +1629,7 @@ struct EditorSheetsModifier: ViewModifier {
         return base
     }
 
-    private static var isVoiceOverRunning: Bool {
+    static var isVoiceOverRunning: Bool {
         #if canImport(UIKit)
         UIAccessibility.isVoiceOverRunning
         #else

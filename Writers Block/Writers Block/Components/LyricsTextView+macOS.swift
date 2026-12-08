@@ -234,7 +234,7 @@ struct LyricsTextView: NSViewRepresentable {
         let foreground = NSColor(appearance.palette.primaryInk)
         textView.textColor = foreground
         textView.insertionPointColor = isEditable ? NSColor(appearance.palette.caret) : .clear
-        textView.selectedTextAttributes = [.backgroundColor: NSColor(appearance.palette.selectionTint)]
+        textView.selectedTextAttributes = [.backgroundColor: NSColor(appearance.palette.lyricSelectionTint)]
         textView.typingAttributes[.foregroundColor] = foreground
         textView.appearance = NSAppearance(named: appearance == .graphite ? .darkAqua : .aqua)
     }

@@ -172,7 +172,7 @@ fun WordInspectorSheet(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    "Word inspector",
+                                    "Word Inspector",
                                     fontSize = 14.sp,
                                     color = colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Medium

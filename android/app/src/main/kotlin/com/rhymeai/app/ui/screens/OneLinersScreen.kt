@@ -467,8 +467,8 @@ private fun EmptyLines(title: String, caption: String?) {
 }
 
 internal fun oneLinersSwipeHint(layoutDirection: LayoutDirection): String =
-    if (layoutDirection == LayoutDirection.Rtl) "Swipe left to send to a song, swipe right to trash"
-    else "Swipe right to send to a song, swipe left to trash"
+    if (layoutDirection == LayoutDirection.Rtl) "Swipe left to send to a song, swipe right to trash. Used lines stay."
+    else "Swipe right to send to a song, swipe left to trash. Used lines stay."
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -514,7 +514,7 @@ private fun SwipeableLineRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (toTrash) Arrangement.End else Arrangement.Start
             ) {
-                if (toSong) Text("Send to song", color = colorScheme.onPrimary, fontWeight = FontWeight.Medium)
+                if (toSong) Text("Send to Song", color = colorScheme.onPrimary, fontWeight = FontWeight.Medium)
                 if (toTrash) Icon(Icons.Default.Delete, contentDescription = null, tint = colorScheme.onError)
             }
         }
@@ -550,7 +550,7 @@ private fun LineRow(
                     .clickable(onClickLabel = "Edit the words", onClick = onEdit)
                     .semantics {
                         customActions = listOf(
-                            androidx.compose.ui.semantics.CustomAccessibilityAction("Send to song") { onSend(); true },
+                            androidx.compose.ui.semantics.CustomAccessibilityAction("Send to Song") { onSend(); true },
                             androidx.compose.ui.semantics.CustomAccessibilityAction("Move to Trash") { onTrash(); true }
                         )
                     },
@@ -929,7 +929,7 @@ private fun SongPickerSheet(
     val colorScheme = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Rhythm.standard), verticalAlignment = Alignment.CenterVertically) {
-            Text("Send to song", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("Send to Song", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = DesignTokens.Rhythm.standard, vertical = DesignTokens.Spacing.sm)) {

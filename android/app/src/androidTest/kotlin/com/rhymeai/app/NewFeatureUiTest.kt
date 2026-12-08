@@ -583,7 +583,7 @@ class NewFeatureUiTest {
         assertEquals(ToggleableState.Off, semantics[SemanticsProperties.ToggleableState])
         trashSelection.assertIsOff().performClick().assertIsOn()
         composeRule.onNodeWithText("Restore").assertIsEnabled()
-        composeRule.onNodeWithText("Delete").assertIsEnabled()
+        composeRule.onNodeWithText("Delete Forever").assertIsEnabled()
     }
 
     @Test

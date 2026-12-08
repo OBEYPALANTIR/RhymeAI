@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -1814,6 +1818,7 @@ private fun SelectionCircle(selected: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrashBottomActionBar(
     selectedCount: Int,
@@ -1824,13 +1829,14 @@ private fun TrashBottomActionBar(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val hasSelection = selectedCount > 0
+    val stacked = LocalDensity.current.fontScale >= 1.5f
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = colorScheme.surfaceContainer,
         tonalElevation = 3.dp
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
@@ -1838,17 +1844,21 @@ private fun TrashBottomActionBar(
                     top = DesignTokens.Spacing.md,
                     end = DesignTokens.Spacing.lg,
                     bottom = DesignTokens.Spacing.md + bottomInset
-                )
-                .height(DesignTokens.Touch.minTarget),
+                ),
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+            maxItemsInEachRow = if (stacked) 1 else 2
         ) {
-            OutlinedButton(
+            val buttonModifier = if (stacked) {
+                Modifier.fillMaxWidth().heightIn(min = DesignTokens.Touch.minTarget)
+            } else {
+                Modifier.weight(1f).heightIn(min = DesignTokens.Touch.minTarget)
+            }
+
+            Button(
                 enabled = hasSelection,
                 onClick = onRestoreSelected,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = buttonModifier,
                 shape = RoundedCornerShape(DesignTokens.Radius.pill)
             ) {
                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1856,17 +1866,25 @@ private fun TrashBottomActionBar(
                 Text("Restore")
             }
 
-            Button(
+            OutlinedButton(
                 enabled = hasSelection,
                 onClick = onRequestDeleteSelected,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(DesignTokens.Radius.pill)
+                modifier = buttonModifier,
+                shape = RoundedCornerShape(DesignTokens.Radius.pill),
+                border = BorderStroke(
+                    1.dp,
+                    if (hasSelection) colorScheme.outline else colorScheme.outlineVariant
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colorScheme.surface,
+                    contentColor = colorScheme.error,
+                    disabledContainerColor = colorScheme.surface,
+                    disabledContentColor = colorScheme.onSurface.copy(alpha = 0.38f)
+                )
             ) {
                 Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(DesignTokens.Spacing.sm))
-                Text("Delete")
+                Text("Delete Forever")
             }
         }
     }

@@ -54,8 +54,8 @@ struct SuggestionCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: RhymeAITokens.Rhythm.tight) {
-                    // Monochrome like the syllable badge (Android: one neutral pill
-                    // for every tier); the word carries the tier, not a hue.
+                    // Monochrome like the syllable badge (Android: neutral surface
+                    // pill); the word carries the tier, not a hue.
                     if let badge = tierBadgeLabel {
                         Text(badge)
                             .font(.system(.caption, design: .rounded).weight(.medium))

@@ -19,6 +19,23 @@ import SwiftUI
 // a tap asks the editor to name that song and offer Open and Stop (the take's
 // Live Activity does the same off the editor).
 //
+enum RecordingElsewhereToastPolicy {
+    /// Keep Open/Stop/Dismiss reachable when VoiceOver is speaking.
+    static func shouldAutoDismiss(isVoiceOverRunning: Bool) -> Bool {
+        !isVoiceOverRunning
+    }
+
+    static func matchesActiveRecording(
+        toastProjectId: String,
+        isRecording: Bool,
+        activeProjectId: String?,
+        currentProjectId: String?
+    ) -> Bool {
+        guard isRecording, let activeProjectId else { return false }
+        return activeProjectId == toastProjectId && activeProjectId != currentProjectId
+    }
+}
+
 struct FloatingMicButton: View {
     /// What the mic shows for the open song.
     enum RecordingState: Equatable {

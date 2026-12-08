@@ -1,7 +1,6 @@
 package com.rhymeai.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,6 +39,19 @@ internal fun suggestionTierLabel(tier: Int): String? = when (tier) {
     else -> null
 }
 
+internal fun suggestionRhymeBadgeLabel(rhymeTier: Int, isHook: Boolean): String? =
+    if (isHook) "Hook" else suggestionTierLabel(rhymeTier)
+
+internal fun suggestionRhymeBadgeDescription(rhymeTier: Int, isHook: Boolean): String? {
+    val tierLabel = suggestionTierLabel(rhymeTier)
+    return when {
+        isHook && tierLabel != null -> "Hook, $tierLabel rhyme"
+        isHook -> "Hook rhyme"
+        tierLabel != null -> "$tierLabel rhyme"
+        else -> null
+    }
+}
+
 internal fun suggestionSyllableLabel(count: Int) = "$count syl"
 
 internal fun suggestionSyllableDescription(count: Int) =
@@ -55,7 +67,7 @@ fun SuggestionCard(
     modifier: Modifier = Modifier,
     /** 2 = perfect/multi, 1 = near, 0 = unverified. Drives the tier pill badge. */
     rhymeTier: Int = 0,
-    /** True when this line repeats a first-chorus end-word; badge reads "hook". */
+    /** True when this line repeats a first-chorus end-word; badge reads "Hook". */
     isHook: Boolean = false,
     onKeep: (() -> Unit)? = null,
     isKept: Boolean = false
@@ -100,6 +112,24 @@ fun SuggestionCard(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
             ) {
+                suggestionRhymeBadgeLabel(rhymeTier, isHook)?.let { badgeLabel ->
+                    Surface(
+                        shape = RoundedCornerShape(DesignTokens.Radius.xs),
+                        color = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurfaceVariant
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .padding(horizontal = DesignTokens.Rhythm.tight, vertical = DesignTokens.Spacing.xs)
+                                .clearAndSetSemantics {
+                                    text = AnnotatedString(suggestionRhymeBadgeDescription(rhymeTier, isHook) ?: badgeLabel)
+                                }
+                        )
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(DesignTokens.Radius.xs),
                     color = colorScheme.surfaceContainerHigh,
@@ -111,26 +141,6 @@ fun SuggestionCard(
                         fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = DesignTokens.Rhythm.tight, vertical = DesignTokens.Spacing.xs)
                             .clearAndSetSemantics { text = AnnotatedString(suggestionSyllableDescription(syllableCount)) }
-                    )
-                }
-                val badgeLabel = if (isHook) "hook" else tierLabel
-                if (badgeLabel != null) {
-                    Text(
-                        text = badgeLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onTertiaryContainer,
-                        modifier = Modifier
-                            .background(colorScheme.tertiaryContainer, RoundedCornerShape(4.dp))
-                            .padding(horizontal = DesignTokens.Rhythm.tight, vertical = 2.dp)
-                            .clearAndSetSemantics {
-                                val description = when {
-                                    isHook && tierLabel != null -> "Hook, $tierLabel rhyme"
-                                    tierLabel != null -> "$tierLabel rhyme"
-                                    else -> badgeLabel
-                                }
-                                text = AnnotatedString(description)
-                            }
                     )
                 }
             }
