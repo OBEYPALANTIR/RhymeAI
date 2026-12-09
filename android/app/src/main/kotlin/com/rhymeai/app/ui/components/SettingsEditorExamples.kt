@@ -11,12 +11,10 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandIn
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
@@ -36,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
@@ -99,7 +96,7 @@ private val ExampleStagePadding = 12.dp
 private val ExampleBoxSpacing = 10.dp
 
 internal data class EditorExampleState(
-    val badge: String,
+    val stateLabel: String,
     val caption: String,
     val accessibilityDescription: String
 )
@@ -110,25 +107,25 @@ private fun toggleExampleState(
     onCaption: String,
     offCaption: String
 ): EditorExampleState {
-    val badge = if (enabled) "On" else "Off"
+    val stateLabel = if (enabled) "On" else "Off"
     val caption = if (enabled) onCaption else offCaption
     return EditorExampleState(
-        badge = badge,
+        stateLabel = stateLabel,
         caption = caption,
-        accessibilityDescription = "$title example: $badge. $caption"
+        accessibilityDescription = "$title example: $stateLabel. $caption"
     )
 }
 
 internal fun dominantHandExampleState(hand: DominantHand): EditorExampleState {
-    val badge = hand.displayName
+    val stateLabel = hand.displayName
     val caption = when (hand) {
         DominantHand.LEFT -> "UnBlock, mic, and counts sit on the left."
         DominantHand.RIGHT -> "UnBlock, mic, and counts sit on the right."
     }
     return EditorExampleState(
-        badge = badge,
+        stateLabel = stateLabel,
         caption = caption,
-        accessibilityDescription = "Dominant hand example: $badge. $caption"
+        accessibilityDescription = "Dominant hand example: $stateLabel. $caption"
     )
 }
 
@@ -247,78 +244,15 @@ private fun exampleBorderColor(): androidx.compose.ui.graphics.Color {
     }
 }
 
-@Composable
-private fun ExampleStatePill(
-    label: String,
-    active: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val animate = LocalAnimationsEnabled.current
-    val fill by animateColorAsState(
-        targetValue = if (active) colorScheme.primary else colorScheme.surfaceContainerHigh,
-        animationSpec = exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
-        label = "examplePillFill"
-    )
-    val ink by animateColorAsState(
-        targetValue = if (active) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-        animationSpec = exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
-        label = "examplePillInk"
-    )
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(DesignTokens.Radius.pill),
-        color = fill,
-        contentColor = ink
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // The tick opens from the pill's leading edge as the fill inks, and folds back on Off.
-            AnimatedVisibility(
-                visible = active,
-                enter = expandHorizontally(
-                    exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
-                    expandFrom = Alignment.Start
-                ) + fadeIn(exampleEnter(animate, DesignTokens.Motion.feedbackMillis)),
-                exit = shrinkHorizontally(exampleExit(animate), shrinkTowards = Alignment.Start) +
-                    fadeOut(exampleExit(animate))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 4.dp).size(13.dp)
-                )
-            }
-            AnimatedContent(
-                targetState = label,
-                transitionSpec = {
-                    fadeIn(exampleEnter(animate)) togetherWith fadeOut(exampleExit(animate)) using
-                        SizeTransform(clip = false) { _, _ -> exampleResize(animate) }
-                },
-                label = "examplePillLabel"
-            ) { text ->
-                Text(
-                    text = text,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                )
-            }
-        }
-    }
-}
-
 /**
- * Shared anatomy for every Editor & Analysis example: one bordered card with an "Example" header
- * and a single live state pill, one preview stage showing only the current state, and a caption.
+ * Shared anatomy for every Editor & Analysis example: one bordered card with an "Example" header,
+ * one preview stage showing only the current state, and a caption. The toggle above already shows
+ * the on/off state, so the card carries it only in its accessibility description.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsExampleBox(
     state: EditorExampleState,
-    active: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
     statusNote: String? = null,
@@ -343,40 +277,33 @@ private fun SettingsExampleBox(
             modifier = Modifier.padding(ExampleBoxPadding),
             verticalArrangement = Arrangement.spacedBy(ExampleBoxSpacing)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = "Example",
+                    fontSize = ExampleSupportSize,
+                    lineHeight = ExampleSupportLineHeight,
+                    fontWeight = FontWeight.Medium,
+                    color = subtleColor
+                )
+                AnimatedVisibility(
+                    visible = statusNote != null,
+                    enter = fadeIn(exampleEnter(animate)) +
+                        expandIn(exampleEnter(animate), expandFrom = Alignment.TopStart),
+                    exit = fadeOut(exampleExit(animate)) +
+                        shrinkOut(exampleExit(animate), shrinkTowards = Alignment.TopStart)
                 ) {
                     Text(
-                        text = "Example",
+                        text = shownNote.orEmpty(),
                         fontSize = ExampleSupportSize,
                         lineHeight = ExampleSupportLineHeight,
-                        fontWeight = FontWeight.Medium,
                         color = subtleColor
                     )
-                    AnimatedVisibility(
-                        visible = statusNote != null,
-                        enter = fadeIn(exampleEnter(animate)) +
-                            expandIn(exampleEnter(animate), expandFrom = Alignment.TopStart),
-                        exit = fadeOut(exampleExit(animate)) +
-                            shrinkOut(exampleExit(animate), shrinkTowards = Alignment.TopStart)
-                    ) {
-                        Text(
-                            text = shownNote.orEmpty(),
-                            fontSize = ExampleSupportSize,
-                            lineHeight = ExampleSupportLineHeight,
-                            color = subtleColor
-                        )
-                    }
                 }
-                ExampleStatePill(label = state.badge, active = active)
             }
 
             Box(
@@ -524,7 +451,6 @@ internal fun DominantHandExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = true,
         testTag = "editorDominantHandExample",
         modifier = modifier
     ) {
@@ -687,7 +613,6 @@ internal fun SyllableGuideExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = isSyllableColoringEnabled,
         testTag = "editorSyllableGuideExample",
         modifier = modifier,
         statusNote = syllableGuideStatusNote(
@@ -715,7 +640,6 @@ internal fun RhymeFamiliesExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = isRhymeHighlightEnabled,
         testTag = "editorRhymeFamiliesExample",
         modifier = modifier
     ) {
@@ -743,7 +667,6 @@ internal fun WholeSongContextExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = useWholeSongContext,
         testTag = "editorWholeSongContextExample",
         modifier = modifier
     ) {
@@ -792,7 +715,6 @@ internal fun StressIpaExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = isStressPreviewEnabled,
         testTag = "editorStressIpaExample",
         modifier = modifier
     ) {
@@ -830,7 +752,6 @@ internal fun HighlightRhymesExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = isHighlightEnabled,
         testTag = "editorHighlightRhymesExample",
         modifier = modifier
     ) {
@@ -854,7 +775,6 @@ internal fun BeatGridExampleBox(
 
     SettingsExampleBox(
         state = state,
-        active = isBeatGridEnabled,
         testTag = "editorBeatGridExample",
         modifier = modifier
     ) {

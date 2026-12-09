@@ -18,9 +18,9 @@ class SettingsEditorExamplesTest {
         val left = dominantHandExampleState(DominantHand.LEFT)
         val right = dominantHandExampleState(DominantHand.RIGHT)
 
-        assertEquals("Left", left.badge)
+        assertEquals("Left", left.stateLabel)
         assertTrue(left.caption.contains("left"))
-        assertEquals("Right", right.badge)
+        assertEquals("Right", right.stateLabel)
         assertTrue(right.caption.contains("right"))
     }
 
@@ -30,34 +30,34 @@ class SettingsEditorExamplesTest {
         val coloredWords = syllableGuideExampleState(enabled = true, rhymesEnabled = false)
         val underlined = syllableGuideExampleState(enabled = true, rhymesEnabled = true)
 
-        assertEquals("Off", off.badge)
+        assertEquals("Off", off.stateLabel)
         assertTrue(off.caption.contains("no syllable marks"))
 
-        assertEquals("On", coloredWords.badge)
+        assertEquals("On", coloredWords.stateLabel)
         assertTrue(coloredWords.caption.contains("colored by syllable count"))
 
-        assertEquals("On", underlined.badge)
+        assertEquals("On", underlined.stateLabel)
         assertTrue(underlined.caption.contains("underlines"))
     }
 
     @Test
     fun `assistant and rhyme toggle example states reflect on and off transitions`() {
-        assertEquals("On", rhymeFamiliesExampleState(enabled = true).badge)
-        assertEquals("Off", rhymeFamiliesExampleState(enabled = false).badge)
+        assertEquals("On", rhymeFamiliesExampleState(enabled = true).stateLabel)
+        assertEquals("Off", rhymeFamiliesExampleState(enabled = false).stateLabel)
 
-        assertEquals("On", wholeSongContextExampleState(enabled = true).badge)
-        assertEquals("Off", wholeSongContextExampleState(enabled = false).badge)
+        assertEquals("On", wholeSongContextExampleState(enabled = true).stateLabel)
+        assertEquals("Off", wholeSongContextExampleState(enabled = false).stateLabel)
 
-        assertEquals("On", stressIpaExampleState(enabled = true).badge)
-        assertEquals("Off", stressIpaExampleState(enabled = false).badge)
+        assertEquals("On", stressIpaExampleState(enabled = true).stateLabel)
+        assertEquals("Off", stressIpaExampleState(enabled = false).stateLabel)
 
-        assertEquals("On", highlightRhymesExampleState(enabled = true).badge)
-        assertEquals("Off", highlightRhymesExampleState(enabled = false).badge)
+        assertEquals("On", highlightRhymesExampleState(enabled = true).stateLabel)
+        assertEquals("Off", highlightRhymesExampleState(enabled = false).stateLabel)
 
         val gridOn = beatGridExampleState(enabled = true)
-        assertEquals("On", gridOn.badge)
+        assertEquals("On", gridOn.stateLabel)
         assertTrue(gridOn.caption.contains("$EDITOR_BEAT_GRID_EXAMPLE_BPM BPM"))
-        assertEquals("Off", beatGridExampleState(enabled = false).badge)
+        assertEquals("Off", beatGridExampleState(enabled = false).stateLabel)
     }
 
     @Test
@@ -72,7 +72,7 @@ class SettingsEditorExamplesTest {
     }
 
     @Test
-    fun `single state example descriptions carry title badge and live caption`() {
+    fun `single state example descriptions carry title state label and live caption`() {
         val cases = listOf(
             "Dominant hand" to dominantHandExampleState(DominantHand.LEFT),
             "Syllable Guide" to syllableGuideExampleState(enabled = true, rhymesEnabled = false),
@@ -83,7 +83,7 @@ class SettingsEditorExamplesTest {
             "Beat Grid" to beatGridExampleState(enabled = true)
         )
         for ((title, state) in cases) {
-            assertEquals("$title example: ${state.badge}. ${state.caption}", state.accessibilityDescription)
+            assertEquals("$title example: ${state.stateLabel}. ${state.caption}", state.accessibilityDescription)
         }
     }
 
