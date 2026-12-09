@@ -290,7 +290,7 @@ class NewFeatureUiTest {
             .assertIsDisplayed()
             .assertHasClickAction()
             .performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
         composeRule.onNodeWithText("Syllable Guide").assertIsOn()
         composeRule.onNodeWithText("Rhyme Families").assertIsOn()
         composeRule.onNodeWithContentDescription("Rhyme Families help").performClick()
@@ -591,7 +591,7 @@ class NewFeatureUiTest {
         composeRule.onNodeWithText("New Song").performClick()
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
         listOf(
             "Syllable Guide",
@@ -700,19 +700,19 @@ class NewFeatureUiTest {
 
     @Test
     fun stressAndIpaToggleRendersProsodyPreviewInAssistant() {
-        // Stress + IPA was moved from the assistant panel to Settings → Editor tab.
+        // Stress + IPA lives in Settings → Editor & Analysis.
         // Enable it there first, then open the assistant panel to verify prosody renders.
         openNewSong()
         composeRule.onNodeWithTag("lyricsEditor").performClick()
         // One lyric line: the next line is the second "A" of AABB, so the target line is "yellow music".
         composeRule.onNodeWithTag("lyricsEditor").performTextInput("[Verse]\nyellow music")
 
-        // Open Settings and navigate to the Editor tab.
+        // Open Settings and navigate to Editor & Analysis.
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
-        // Enable Stress + IPA in the Editor tab.
+        // Enable Stress + IPA.
         composeRule.onNodeWithText("Stress + IPA").performScrollTo().performClick()
 
         // Dismiss Settings.

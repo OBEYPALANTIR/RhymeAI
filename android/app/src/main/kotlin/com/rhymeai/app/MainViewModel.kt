@@ -1103,7 +1103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _selectedModel = value
         }
     var showSettingsDialog by mutableStateOf(false)
-    /** Settings was opened by "Set up model": it opens with AI setup expanded. */
+    /** "Set up model" opens Settings directly to AI & Models. */
     var settingsOpensAiSetup by mutableStateOf(false)
         private set
 

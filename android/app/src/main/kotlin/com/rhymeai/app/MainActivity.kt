@@ -467,7 +467,7 @@ class MainActivity : ComponentActivity() {
                             onBeatGridChange = { viewModel.isBeatGridEnabled = it; viewModel.persistEditorToggles() },
                             dominantHand = viewModel.dominantHand,
                             onDominantHandChange = viewModel::setDominantHand,
-                            initialAiSetupExpanded = viewModel.settingsOpensAiSetup,
+                            openAiSetup = viewModel.settingsOpensAiSetup,
                             onDismiss = viewModel::dismissSettings
                         )
                     }

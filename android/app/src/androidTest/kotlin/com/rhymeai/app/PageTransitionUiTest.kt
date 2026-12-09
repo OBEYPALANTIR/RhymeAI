@@ -2,8 +2,11 @@ package com.rhymeai.app
 
 import android.graphics.Rect
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -12,11 +15,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rhymeai.app.data.model.SONG_TEMPLATES
+import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.components.TemplateSheetOffsetPx
 import org.junit.After
@@ -105,6 +111,41 @@ class PageTransitionUiTest {
         composeRule.mainClock.advanceTimeBy(240)
         composeRule.onNodeWithContentDescription("Settings page").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Song actions").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsHubKeepsDraftAcrossPagesAndDiscardClearsIt() {
+        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.onNodeWithContentDescription("Song actions").performClick()
+        composeRule.onNodeWithText("Settings").performClick()
+        val aiRow = composeRule.onNodeWithTag("settingsHubAiRow")
+        val apply = composeRule.onNodeWithTag("applyAISettings")
+        val discard = composeRule.onNodeWithTag("discardAISettings")
+        apply.assertDoesNotExist()
+        val oldSubtitle = aiRow.fetchSemanticsNode().config[SemanticsProperties.Text].last().text
+        aiRow.performScrollTo().performClick()
+        apply.assertExists()
+        discard.assertDoesNotExist()
+
+        val provider = if (oldSubtitle.startsWith("Gemini ·")) AIProvider.OPENAI else AIProvider.GEMINI
+        composeRule.onNode(hasText(provider.displayName) and hasClickAction()).performScrollTo().performClick()
+        discard.assertExists()
+
+        Espresso.pressBack()
+        aiRow.assertTextContains("Unsaved changes", substring = true)
+        apply.assertDoesNotExist()
+        composeRule.onNodeWithTag("settingsHubBackupRow").performScrollTo().performClick()
+        composeRule.onNodeWithTag("backup_export").performScrollTo().assertIsDisplayed()
+        apply.assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.onNodeWithText("Unsaved AI settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Keep editing").performClick()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        aiRow.assertTextContains("Unsaved changes", substring = true).performScrollTo().performClick()
+        discard.performScrollTo().performClick()
+        discard.assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        aiRow.assertTextContains(oldSubtitle)
     }
 
     @Test

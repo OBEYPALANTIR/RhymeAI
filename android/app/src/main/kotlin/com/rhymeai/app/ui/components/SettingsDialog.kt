@@ -21,10 +21,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,23 +31,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
@@ -85,16 +74,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -102,7 +88,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -120,11 +105,11 @@ import com.rhymeai.app.data.model.DominantHand
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
-import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.outlineStrongColorFor
 import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.subtleColorFor
 import java.io.File
+import kotlinx.coroutines.delay
 
 internal data class AISettingsDraft(
     val provider: AIProvider? = null,
@@ -216,8 +201,8 @@ internal fun SettingsDialog(
     onBeatGridChange: (Boolean) -> Unit = {},
     dominantHand: DominantHand = DominantHand.RIGHT,
     onDominantHandChange: (DominantHand) -> Unit = {},
-    /** Opened from "Set up model": AI setup starts expanded. */
-    initialAiSetupExpanded: Boolean = false,
+    /** Opened from "Set up model": start directly on the AI page. */
+    openAiSetup: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -239,8 +224,8 @@ internal fun SettingsDialog(
         recommendedGemmaModel(deviceTotalRamBytes)
     }
 
-    // "General" = 0, "Editor" = 1 — which tab of the settings dialog is shown.
-    var settingsTab by remember { mutableStateOf(0) }
+    var currentPage by remember { mutableStateOf(initialSettingsPage(openAiSetup)) }
+    val openedDirectlyToAi = remember { openAiSetup }
     var activeHelp by remember { mutableStateOf<FeatureHelp?>(null) }
 
     activeHelp?.let { help ->
@@ -256,13 +241,23 @@ internal fun SettingsDialog(
     var applyAIError by remember { mutableStateOf<String?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
     val pendingAISettings = draft.hasPendingChanges(currentProvider, currentModel)
-    var aiSetupExpanded by remember { mutableStateOf(initialAiSetupExpanded) }
     var aboutExpanded by remember { mutableStateOf(false) }
     var modelExpanded by remember { mutableStateOf(false) }
 
-    // Progressive disclosure: Backup collapses to a single header row
-    // until the user opens it — General stays scannable.
-    var syncSectionExpanded by remember { mutableStateOf(false) }
+    val selectedLocalModelName = savedLocalModels.firstOrNull { it.id == selectedLocalModelId }?.displayName
+    val loadedLocalModelName = localModelPath
+        ?.takeIf { localModelLoaded }
+        ?.substringAfterLast('/')
+
+    var backupNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        // Relative backup times stay current on the hub and the Backup page.
+        while (true) {
+            delay(30_000)
+            backupNow = System.currentTimeMillis()
+        }
+    }
+    val backupLine = backupStatusLine(backup.status, backupNow)
 
     // Local model import or "Use" in progress, and the last import failure.
     val copyingFile = localModelInstalling
@@ -331,6 +326,12 @@ internal fun SettingsDialog(
         if (applyingAISettings || isClosing) return
         if (pendingAISettings) confirmClose = true else closePage()
     }
+    fun goToHub() {
+        if (applyingAISettings || isClosing) return
+        showKey = false
+        modelExpanded = false
+        currentPage = SettingsPage.HUB
+    }
     fun applyAISettings(closeAfterApply: Boolean = false) {
         if (applyingAISettings || isClosing) return
         applyingAISettings = true
@@ -373,7 +374,15 @@ internal fun SettingsDialog(
         }
     }
 
-    BackHandler(onBack = ::requestClose)
+    // System Back returns a writer directly to the editor after "Set up model".
+    // The header arrow also lets them reach the other Settings pages.
+    BackHandler {
+        if (currentPage == SettingsPage.HUB || (openedDirectlyToAi && currentPage == SettingsPage.AI_MODELS)) {
+            requestClose()
+        } else {
+            goToHub()
+        }
+    }
 
     if (confirmClose) {
         AlertDialog(
@@ -405,188 +414,80 @@ internal fun SettingsDialog(
         else -> null
     }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visibleState = pageTransition,
-                enter = fadeIn(animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.pageFadeMillis else 0, easing = DesignTokens.Motion.standardEasing)),
-                exit = fadeOut(animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.pageFadeMillis else 0, easing = DesignTokens.Motion.exitEasing))
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .appWritingSurface()
-                        .imePadding()
-                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                        .semantics {
-                            paneTitle = "Settings"
-                            contentDescription = "Settings page"
-                        },
-                    shape = RoundedCornerShape(0.dp),
-                    color = Color.Transparent,
-                    contentColor = colorScheme.onSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    FrostedTopBarContainer(
-                        modifier = Modifier.fillMaxSize(),
-                        topBar = {
-                            // Tablets: the page keeps a readable measure, centred (phones fill the width).
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .wrapContentWidth(Alignment.CenterHorizontally)
-                                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
-                                    .statusBarsPadding()
-                                    .padding(horizontal = DesignTokens.Rhythm.standard)
-                                    .padding(top = DesignTokens.Rhythm.standard, bottom = DesignTokens.Rhythm.related)
-                            ) {
-                                // Header
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Settings,
-                                            null,
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier.size(DesignTokens.Rhythm.standard)
-                                        )
-                                        Text(
-                                            "Settings",
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 21.sp,
-                                            color = colorScheme.onSurface
-                                        )
-                                    }
-                                    IconButton(onClick = ::requestClose, enabled = !applyingAISettings) {
-                                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
-                                    }
-                                }
-
-                                aiSettingsStatus?.let {
-                                    Text(
-                                        it,
-                                        color = if (applyAIError != null) colorScheme.error else colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                                    )
-                                }
-                                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
-
-                                // General | Editor tab switcher
-                                SlidingSegmentedControl(
-                                    labels = listOf("General", "Editor"),
-                                    selectedIndex = settingsTab,
-                                    onSelect = { settingsTab = it },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    ) { topPadding ->
-                        // Only the tab content scrolls; header and tabs stay pinned above the frosted edge.
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .wrapContentWidth(Alignment.CenterHorizontally)
-                                .widthIn(max = DesignTokens.Drawer.expandedWidth)
-                                .padding(horizontal = DesignTokens.Rhythm.standard)
-                                .padding(
-                                    top = topPadding + DesignTokens.Rhythm.tight,
-                                    bottom = navigationBarBottomPadding(extra = DesignTokens.Rhythm.section)
-                                )
-                        ) {
-
-                if (settingsTab == 1) {
-                    // ── Editor tab ────────────────────────────────────────────
-                    // The six toggles previously living in the assistant panel,
-                    // now here so the panel stays focused on generation controls.
-                    Text(
-                        "Dominant hand",
-                        fontSize = DesignTokens.Typography.caption,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                    // Physical sides: Left reads on the left in right-to-left locales too.
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        SlidingSegmentedControl(
-                            labels = DominantHand.entries.map { it.displayName },
-                            selectedIndex = DominantHand.entries.indexOf(dominantHand),
-                            onSelect = { onDominantHandChange(DominantHand.entries[it]) },
-                            modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
-                        )
-                    }
-                    Spacer(Modifier.height(DesignTokens.Rhythm.related))
-                    EditorTogglesSection(
-                        useWholeSongContext = useWholeSongContext,
-                        onWholeSongContextChange = onWholeSongContextChange,
-                        isStressPreviewEnabled = isStressPreviewEnabled,
-                        onStressPreviewChange = onStressPreviewChange,
-                        isHighlightEnabled = isHighlightEnabled,
-                        onHighlightChange = onHighlightChange,
-                        isSyllableColoringEnabled = isSyllableColoringEnabled,
-                        onSyllableColoringChange = onSyllableColoringChange,
-                        isRhymeHighlightEnabled = isRhymeHighlightEnabled,
-                        onRhymeHighlightChange = onRhymeHighlightChange,
-                        isBeatGridEnabled = isBeatGridEnabled,
-                        onBeatGridChange = onBeatGridChange,
-                        onHelp = { activeHelp = it },
-                        colorScheme = colorScheme
-                    )
-                } else {
-                // ── General tab (existing content) ────────────────────────────
-
-                AppearanceSelector(
-                    currentAppearance = currentAppearance,
-                    onAppearanceChange = onAppearanceChange,
-                    modifier = Modifier.fillMaxWidth()
+    SettingsPageLayout(
+        page = currentPage,
+        visibility = pageTransition,
+        // A failed apply from the close prompt must also be visible on other pages.
+        status = aiSettingsStatus.takeIf {
+            currentPage == SettingsPage.AI_MODELS || applyAIError != null || applyingAISettings
+        },
+        statusIsError = applyAIError != null,
+        navigationEnabled = !applyingAISettings && !isClosing,
+        onBack = ::goToHub,
+        onClose = ::requestClose
+    ) { page ->
+        when (page) {
+            SettingsPage.HUB -> SettingsHub(
+                appearance = currentAppearance,
+                onAppearanceChange = onAppearanceChange,
+                aiSubtitle = aiSettingsSubtitle(
+                    provider = selectedProvider,
+                    model = selectedModel,
+                    localModelName = selectedLocalModelName ?: loadedLocalModelName,
+                    pending = pendingAISettings
+                ),
+                pendingAISettings = pendingAISettings,
+                editorSubtitle = editorSettingsSubtitle(
+                    dominantHand,
+                    isSyllableColoringEnabled,
+                    isRhymeHighlightEnabled,
+                    useWholeSongContext,
+                    isStressPreviewEnabled,
+                    isHighlightEnabled,
+                    isBeatGridEnabled
+                ),
+                backupSubtitle = backupLine,
+                aboutExpanded = aboutExpanded,
+                onToggleAbout = { aboutExpanded = !aboutExpanded },
+                onNavigate = { if (!applyingAISettings && !isClosing) currentPage = it }
+            )
+            SettingsPage.EDITOR -> {
+                Text(
+                    "Dominant hand",
+                    fontSize = DesignTokens.Typography.caption,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() }
                 )
-
-                Spacer(Modifier.height(DesignTokens.Rhythm.section))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (aiSetupExpanded) "Collapse AI & Models" else "Expand AI & Models"
-                        ) { aiSetupExpanded = !aiSetupExpanded }
-                        .semantics { stateDescription = if (aiSetupExpanded) "Expanded" else "Collapsed" }
-                        .heightIn(min = DesignTokens.Touch.minTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "AI & Models",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        Text(
-                            "${selectedProvider.displayName} · ${if (selectedProvider == AIProvider.LOCAL) "On-device model" else selectedModel.displayName}",
-                            fontSize = 12.sp,
-                            color = subtleColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    DisclosureChevron(
-                        aiSetupExpanded,
-                        description = null,
-                        tint = colorScheme.onSurfaceVariant
+                Spacer(Modifier.height(DesignTokens.Spacing.sm))
+                // Physical sides: Left reads on the left in right-to-left locales too.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    SlidingSegmentedControl(
+                        labels = DominantHand.entries.map { it.displayName },
+                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
+                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
+                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
                     )
                 }
-
-                DisclosureContent(aiSetupExpanded) {
-                Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.height(DesignTokens.Spacing.sm))
+                Spacer(Modifier.height(DesignTokens.Rhythm.related))
+                EditorTogglesSection(
+                    useWholeSongContext = useWholeSongContext,
+                    onWholeSongContextChange = onWholeSongContextChange,
+                    isStressPreviewEnabled = isStressPreviewEnabled,
+                    onStressPreviewChange = onStressPreviewChange,
+                    isHighlightEnabled = isHighlightEnabled,
+                    onHighlightChange = onHighlightChange,
+                    isSyllableColoringEnabled = isSyllableColoringEnabled,
+                    onSyllableColoringChange = onSyllableColoringChange,
+                    isRhymeHighlightEnabled = isRhymeHighlightEnabled,
+                    onRhymeHighlightChange = onRhymeHighlightChange,
+                    isBeatGridEnabled = isBeatGridEnabled,
+                    onBeatGridChange = onBeatGridChange,
+                    onHelp = { activeHelp = it },
+                    colorScheme = colorScheme
+                )
+            }
+            SettingsPage.AI_MODELS -> {
                 if (selectedProvider != AIProvider.LOCAL) {
                     Text("Sharing with ${selectedProvider.displayName}", fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                     Text(
@@ -740,8 +641,7 @@ internal fun SettingsDialog(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Model loaded", fontSize = DesignTokens.Typography.caption, fontWeight = FontWeight.Medium, color = colorScheme.onTertiaryContainer)
                                             Text(
-                                                savedLocalModels.firstOrNull { it.id == selectedLocalModelId }
-                                                    ?.displayName ?: localModelPath.orEmpty().substringAfterLast("/"),
+                                                selectedLocalModelName ?: localModelPath.orEmpty().substringAfterLast('/'),
                                                 fontSize = 12.sp,
                                                 color = colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
                                                 maxLines = 1,
@@ -1172,113 +1072,30 @@ internal fun SettingsDialog(
                     }
                     Text(if (saved && !pendingAISettings) "AI settings applied" else "Apply AI settings", fontWeight = FontWeight.Medium)
                 }
-                }
-                }
-
-                // ---------------------------------------------------------------
-                // Backup section
-                // ---------------------------------------------------------------
-                Spacer(Modifier.height(DesignTokens.Spacing.xxl))
-                androidx.compose.material3.HorizontalDivider(
-                    color = colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    thickness = 0.5.dp
-                )
-                Spacer(Modifier.height(DesignTokens.Spacing.lg))
-
-                var backupNow by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(Unit) {
-                    // Keeps "Last backed up 2 min ago" current while Settings is open.
-                    while (true) {
-                        kotlinx.coroutines.delay(30_000)
-                        backupNow = System.currentTimeMillis()
+                if (pendingAISettings) {
+                    TextButton(
+                        onClick = {
+                            draft = AISettingsDraft()
+                            applyAIError = null
+                            showKey = false
+                        },
+                        enabled = !applyingAISettings,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("discardAISettings")
+                    ) {
+                        Text("Discard")
                     }
                 }
-                val backupLine = backupStatusLine(backup.status, backupNow)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup"
-                        ) { syncSectionExpanded = !syncSectionExpanded }
-                        .semantics { stateDescription = if (syncSectionExpanded) "Expanded" else "Collapsed" }
-                        .heightIn(min = DesignTokens.Touch.minTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Backup",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        // Expanded, the status line leads the rows instead.
-                        if (!syncSectionExpanded) {
-                            Text(backupLine, fontSize = 12.sp, color = subtleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    DisclosureChevron(
-                        syncSectionExpanded,
-                        description = null,
-                        tint = colorScheme.onSurfaceVariant
-                    )
-                }
-
-                DisclosureContent(syncSectionExpanded) {
-                    BackupSection(
-                        state = backup,
-                        actions = backupActions,
-                        statusLine = backupLine,
-                        subtleColor = subtleColor,
-                        textFieldColors = textFieldColors
-                    )
-                }
-
-                Spacer(Modifier.height(DesignTokens.Spacing.xl))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { aboutExpanded = !aboutExpanded }
-                        .heightIn(min = DesignTokens.Touch.minTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "About",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    DisclosureChevron(
-                        aboutExpanded,
-                        description = if (aboutExpanded) "Collapse About" else "Expand About",
-                        tint = colorScheme.onSurfaceVariant
-                    )
-                }
-                DisclosureContent(aboutExpanded) {
-                    Text(
-                        "Writers Block ${com.rhymeai.app.BuildConfig.VERSION_NAME} (${com.rhymeai.app.BuildConfig.VERSION_CODE}) · Product of Tyler Manring",
-                        fontSize = 12.sp,
-                        color = subtleColor,
-                        modifier = Modifier.padding(top = DesignTokens.Spacing.sm)
-                    )
-                }
-
-                } // end else (General tab)
-
-                } // end scrollable content
-
             }
-                }
-            }
+            SettingsPage.BACKUP -> BackupSection(
+                state = backup,
+                actions = backupActions,
+                statusLine = backupLine,
+                subtleColor = subtleColor,
+                textFieldColors = textFieldColors
+            )
+        }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Editor toggles section — shown inside the "Editor" tab of SettingsDialog
-// ---------------------------------------------------------------------------
 
 @Composable
 private fun EditorTogglesSection(

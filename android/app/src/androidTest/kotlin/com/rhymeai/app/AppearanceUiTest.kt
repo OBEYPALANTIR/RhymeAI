@@ -122,7 +122,7 @@ class AppearanceUiTest {
     fun settingsApiKeyGuidanceMeetsTextContrast() {
         openEditor()
         openAppearanceSettings()
-        composeRule.onNodeWithText("AI & Models").performClick()
+        composeRule.onNodeWithTag("settingsHubAiRow").performScrollTo().performClick()
         composeRule.onNode(hasText("Gemini") and hasClickAction()).performClick()
 
         val placeholderContrast = maxRenderedContrast(
@@ -141,8 +141,10 @@ class AppearanceUiTest {
                 .asAndroidBitmap(),
             PaperWhite.toArgb()
         )
-        val syncSummaryContrast = maxRenderedContrast(
-            composeRule.onNodeWithText("Not connected")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithTag("settingsHubBackupRow").performScrollTo()
+        val backupSubtitleContrast = maxRenderedContrast(
+            composeRule.onNodeWithText("Not connected", useUnmergedTree = true)
                 .performScrollTo()
                 .assertIsDisplayed()
                 .captureToImage()
@@ -152,7 +154,7 @@ class AppearanceUiTest {
 
         assertTrue("API key placeholder must meet 4.5:1 contrast", placeholderContrast >= 4.5)
         assertTrue("API key helper must meet 4.5:1 contrast", helperContrast >= 4.5)
-        assertTrue("Settings support text must meet 4.5:1 contrast", syncSummaryContrast >= 4.5)
+        assertTrue("Backup hub subtitle must meet 4.5:1 contrast", backupSubtitleContrast >= 4.5)
     }
 
     private fun openEditor() {
