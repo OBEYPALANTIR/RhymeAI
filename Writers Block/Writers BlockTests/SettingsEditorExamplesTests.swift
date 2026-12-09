@@ -32,6 +32,17 @@ struct SettingsEditorExamplesTests {
     }
 
     @Test
+    func syllableGuideStatusNoteShowsOnlyWhileUnderlinesArePreviewed() {
+        #expect(EditorExampleCopy.syllableGuideStatusNote(enabled: false, rhymesEnabled: false) == nil)
+        #expect(EditorExampleCopy.syllableGuideStatusNote(enabled: false, rhymesEnabled: true) == nil)
+        #expect(EditorExampleCopy.syllableGuideStatusNote(enabled: true, rhymesEnabled: false) == nil)
+        #expect(
+            EditorExampleCopy.syllableGuideStatusNote(enabled: true, rhymesEnabled: true)
+                == "Underlined with Rhyme Families"
+        )
+    }
+
+    @Test
     func rhymeAndAssistantToggleStatesTrackOnAndOff() {
         #expect(EditorExampleCopy.rhymeFamiliesState(enabled: true).badge == "On")
         #expect(EditorExampleCopy.rhymeFamiliesState(enabled: false).badge == "Off")
@@ -84,5 +95,32 @@ struct SettingsEditorExamplesTests {
         #expect(prosody.syllableCount == 4)
         #expect(!prosody.feet.isEmpty)
         #expect(!prosody.ipa.isEmpty)
+    }
+
+    @Test
+    func dominantHandGlideKeepsMicOnOuterEdgeAndClusterOneWidth() {
+        let mic: CGFloat = 30
+        let pill: CGFloat = 96
+        let spacing: CGFloat = 8
+
+        let left = DominantHandGlide.clusterOffsets(micWidth: mic, pillWidth: pill, spacing: spacing, progress: 0)
+        #expect(left.mic == 0)
+        #expect(left.pill == mic + spacing)
+
+        let right = DominantHandGlide.clusterOffsets(micWidth: mic, pillWidth: pill, spacing: spacing, progress: 1)
+        #expect(right.mic == pill + spacing)
+        #expect(right.pill == 0)
+
+        // Mid-glide both stay inside the cluster, and spring overshoot never pushes past either edge.
+        let clusterWidth = mic + spacing + pill
+        for progress: CGFloat in [-0.05, 0.25, 0.5, 0.75, 1.05] {
+            let offsets = DominantHandGlide.clusterOffsets(micWidth: mic, pillWidth: pill, spacing: spacing, progress: progress)
+            #expect((0...(clusterWidth - mic)).contains(offsets.mic))
+            #expect((0...(clusterWidth - pill)).contains(offsets.pill))
+        }
+
+        #expect(DominantHandGlide.offset(available: 300, child: 134, progress: 0) == 0)
+        #expect(DominantHandGlide.offset(available: 300, child: 134, progress: 1.05) == 166)
+        #expect(DominantHandGlide.offset(available: 100, child: 134, progress: 1) == 0)
     }
 }

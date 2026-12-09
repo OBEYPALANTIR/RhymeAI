@@ -78,23 +78,13 @@ fun BeatGridPreview(
 @Composable
 internal fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = LocalAppAppearance.current.isDark
-
-    val barColor: Color = when (line.fit) {
-        BeatGrid.Fit.FITS -> statusSuccessColor(isDark)
-        BeatGrid.Fit.TIGHT -> statusWarningColor(isDark)
-        BeatGrid.Fit.OVERFLOW -> statusErrorColor(isDark)
-    }
-    val fitLabel = line.fit.displayLabel()
-    val secondsPerLine = line.beats * 60.0 / bpm.coerceIn(40, 220)
-    val beatsLabel = "%.1f".format(line.beats)
-    val secondsLabel = "%.1f".format(secondsPerLine)
+    val barColor = beatGridFitColor(line.fit)
 
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .clearAndSetSemantics {
-                contentDescription = "${line.text}, ${line.syllableCount} syllables, $beatsLabel beats, $fitLabel, $secondsLabel seconds"
+                contentDescription = beatGridLineDescription(line, bpm)
             },
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
@@ -116,18 +106,51 @@ internal fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boole
             color = barColor
         )
 
-        Column(modifier = if (stacked) Modifier else Modifier.widthIn(min = 108.dp)) {
-            Text(
-                text = "$fitLabel · ${secondsLabel}s",
-                fontSize = 12.sp,
-                color = barColor
-            )
-            Text(
-                text = "${line.syllableCount} syl · $beatsLabel beats",
-                fontSize = 11.sp,
-                color = barColor
-            )
-        }
+        BeatGridMetrics(line = line, bpm = bpm, color = barColor, stacked = stacked)
+    }
+}
+
+/** The fit colour shared by a line's beat segments and its metrics. */
+@Composable
+internal fun beatGridFitColor(fit: BeatGrid.Fit): Color {
+    val isDark = LocalAppAppearance.current.isDark
+    return when (fit) {
+        BeatGrid.Fit.FITS -> statusSuccessColor(isDark)
+        BeatGrid.Fit.TIGHT -> statusWarningColor(isDark)
+        BeatGrid.Fit.OVERFLOW -> statusErrorColor(isDark)
+    }
+}
+
+private fun secondsPerLine(line: BeatGrid.LineResult, bpm: Int): Double =
+    line.beats * 60.0 / bpm.coerceIn(40, 220)
+
+private fun beatGridLineDescription(line: BeatGrid.LineResult, bpm: Int): String {
+    val beatsLabel = "%.1f".format(line.beats)
+    val secondsLabel = "%.1f".format(secondsPerLine(line, bpm))
+    return "${line.text}, ${line.syllableCount} syllables, $beatsLabel beats, ${line.fit.displayLabel()}, $secondsLabel seconds"
+}
+
+/** "Fits · 2.7s" over "4 syl · 4.0 beats", in the line's fit colour. */
+@Composable
+internal fun BeatGridMetrics(
+    line: BeatGrid.LineResult,
+    bpm: Int,
+    color: Color,
+    stacked: Boolean
+) {
+    val beatsLabel = "%.1f".format(line.beats)
+    val secondsLabel = "%.1f".format(secondsPerLine(line, bpm))
+    Column(modifier = if (stacked) Modifier else Modifier.widthIn(min = 108.dp)) {
+        Text(
+            text = "${line.fit.displayLabel()} · ${secondsLabel}s",
+            fontSize = 12.sp,
+            color = color
+        )
+        Text(
+            text = "${line.syllableCount} syl · $beatsLabel beats",
+            fontSize = 12.sp,
+            color = color
+        )
     }
 }
 
@@ -143,7 +166,7 @@ private fun BeatGrid.Fit.displayLabel(): String = when (this) {
  * keep the row width bounded.
  */
 @Composable
-private fun BeatSegments(
+internal fun BeatSegments(
     beats: Double,
     beatsPerBar: Int,
     color: Color,

@@ -6,20 +6,26 @@ import UniformTypeIdentifiers
 enum SettingsMetrics {
     #if os(macOS)
     static let rowFont: Font = .body
+    static let actionFont: Font = .body
     // 28pt controls + 4pt = a 32pt row pitch.
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.xxs
     static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.xxs
     static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.sm
+    static let sectionHeadingSpacing: CGFloat = RhymeAITokens.Spacing.sm
     static let buttonLabelMinHeight: CGFloat? = nil
     // The Mac shell's small radii: cards like a grouped Form, fields like text fields.
     static let groupRadius: CGFloat = RhymeAITokens.Radius.sm
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.xs
     static let chipRadius: CGFloat = RhymeAITokens.Radius.xs
     #else
-    static let rowFont: Font = .subheadline
+    // Setting names lead the page (Android: 16sp medium); actions sit one step below.
+    static let rowFont: Font = .body.weight(.medium)
+    static let actionFont: Font = .subheadline.weight(.medium)
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.md
-    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.xs
-    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.md
+    // Editor & Analysis rhythm, shared by every group: heading, control-to-example hug, item gap.
+    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.sm
+    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.lg
+    static let sectionHeadingSpacing: CGFloat = RhymeAITokens.Spacing.sm
     static let buttonLabelMinHeight: CGFloat? = RhymeAITokens.Touch.minimum
     static let groupRadius: CGFloat = RhymeAITokens.Radius.xl
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.lg
@@ -479,30 +485,27 @@ struct SettingsEditorSection: View {
             #if !os(macOS)
             // Puts UnBlock + mic and the One Liners Record + Type on this side.
             // The Mac has no floating clusters, so the setting is iOS-only.
-            VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
-                SettingsSectionTitle("Dominant hand", systemImage: "hand.raised")
-                RhymeSegmentedControl(
-                    options: DominantHand.allCases,
-                    selection: Binding(
-                        get: { DominantHand.resolve(dominantHandRawValue) },
-                        set: { dominantHandRawValue = $0.rawValue }
-                    ),
-                    accessibilityIdentifier: "dominantHandPicker",
-                    label: "Dominant hand",
-                    title: \.displayName
-                )
-                // Physical sides: Left reads on the left in right-to-left layouts too.
-                .environment(\.layoutDirection, .leftToRight)
+            editorGroup("Dominant hand", systemImage: "hand.raised") {
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    RhymeSegmentedControl(
+                        options: DominantHand.allCases,
+                        selection: Binding(
+                            get: { DominantHand.resolve(dominantHandRawValue) },
+                            set: { dominantHandRawValue = $0.rawValue }
+                        ),
+                        accessibilityIdentifier: "dominantHandPicker",
+                        label: "Dominant hand",
+                        title: \.displayName
+                    )
+                    // Physical sides: Left reads on the left in right-to-left layouts too.
+                    .environment(\.layoutDirection, .leftToRight)
 
-                DominantHandExampleBox(hand: DominantHand.resolve(dominantHandRawValue))
+                    DominantHandExampleBox(hand: DominantHand.resolve(dominantHandRawValue))
+                }
             }
-            .padding(RhymeAITokens.Spacing.md)
-            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
             #endif
 
-            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
-                SettingsSectionTitle("Lyrics", systemImage: "textformat")
-
+            editorGroup("Lyrics", systemImage: "textformat") {
                 editorToolRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled)) {
                     SyllableGuideExampleBox(
                         enabled: viewModel.isSyllableColoringEnabled,
@@ -518,21 +521,22 @@ struct SettingsEditorSection: View {
                 Button {
                     activeHelp = .colorKey
                 } label: {
-                    Label(FeatureHelp.colorKey.title, systemImage: "paintpalette")
-                        .font(SettingsMetrics.rowFont)
-                        .foregroundStyle(appearance.palette.primaryInk)
-                        .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
+                    Label {
+                        Text(FeatureHelp.colorKey.title)
+                            .foregroundStyle(appearance.palette.primaryInk)
+                    } icon: {
+                        Image(systemName: "paintpalette")
+                            .foregroundStyle(appearance.palette.action)
+                    }
+                    .font(SettingsMetrics.actionFont)
+                    .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
                 }
                 .buttonStyle(.rhymePress)
                 .accessibilityHint("Shows what the syllable and rhyme colors mean")
                 .accessibilityIdentifier("syllableRhymeGuideButton")
             }
-            .padding(RhymeAITokens.Spacing.md)
-            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
 
-            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
-                SettingsSectionTitle("Assistant", systemImage: "sparkles")
-
+            editorGroup("Assistant", systemImage: "sparkles") {
                 editorToolRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext)) {
                     WholeSongContextExampleBox(enabled: viewModel.useWholeSongContext)
                 }
@@ -549,14 +553,29 @@ struct SettingsEditorSection: View {
                     BeatGridExampleBox(enabled: viewModel.isBeatGridEnabled)
                 }
             }
-            .padding(RhymeAITokens.Spacing.md)
-            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         }
         .accessibilityIdentifier("editorSettingsSection")
     }
 
     private func binding(_ value: Bool, setter: @escaping (Bool) -> Void) -> Binding<Bool> {
         Binding(get: { value }, set: setter)
+    }
+
+    /// One Editor & Analysis card: heading, then its items on the shared group rhythm.
+    private func editorGroup<Content: View>(
+        _ title: String,
+        systemImage: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.sectionHeadingSpacing) {
+            SettingsSectionTitle(title, systemImage: systemImage)
+            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
+                content()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(RhymeAITokens.Spacing.md)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
 
     private func editorToolRow<Example: View>(
@@ -576,6 +595,8 @@ struct SettingsEditorSection: View {
             HStack(spacing: RhymeAITokens.Spacing.xs) {
                 Text(text)
                     .font(SettingsMetrics.rowFont)
+                    .foregroundStyle(appearance.palette.primaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     activeHelp = help
                 } label: {
@@ -1159,7 +1180,7 @@ struct SettingsSectionTitle: View {
                     .labelStyle(.titleAndIcon)
             }
         }
-        .font(.caption.weight(.semibold))
+        .font(.footnote.weight(.semibold))
         .foregroundStyle(appearance.palette.secondaryInk)
         .textCase(.uppercase)
     }

@@ -131,18 +131,13 @@ struct BeatGridLineRow: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
                 lineText
-                HStack(spacing: RhymeAITokens.Spacing.xs) {
-                    segments
-                    Spacer(minLength: 0)
-                    fitLabel
-                }
+                BeatGridTimingRow(line: line, fillsWidth: true)
             }
         } else {
             HStack(spacing: RhymeAITokens.Spacing.xs) {
                 lineText
                     .frame(maxWidth: .infinity, alignment: .leading)
-                segments
-                fitLabel
+                BeatGridTimingRow(line: line, fillsWidth: false)
             }
         }
     }
@@ -174,30 +169,34 @@ struct BeatGridLineRow: View {
             .truncationMode(.tail)
             .foregroundStyle(appearance.palette.primaryInk)
     }
+}
 
-    // Bar visualization
-    private var segments: some View {
-        BeatSegmentsView(beats: line.beats, beatsPerBar: 4, color: barColor)
+/// A line's beat bar and its "N syl · M.m beats" count, coloured by fit. Used beside the line, under
+/// it at accessibility sizes, and under the Settings example's sample line.
+struct BeatGridTimingRow: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+
+    let line: BeatGrid.LineResult
+    /// Pushes the count to the trailing edge when the row has the width to itself.
+    var fillsWidth: Bool = false
+
+    var body: some View {
+        HStack(spacing: RhymeAITokens.Spacing.xs) {
+            BeatSegmentsView(beats: line.beats, beatsPerBar: 4, color: fitColor)
+            if fillsWidth { Spacer(minLength: 0) }
+            Text("\(line.syllableCount) syl · \(BeatGridPreviewView.beatsText(line.beats)) beats")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(fitColor)
+                .fixedSize()
+        }
     }
 
-    // "N syl · M.m beats"
-    private var fitLabel: some View {
-        Text("\(line.syllableCount) syl · \(BeatGridPreviewView.beatsText(line.beats)) beats")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(labelColor)
-            .fixedSize()
-    }
-
-    private var barColor: Color {
+    private var fitColor: Color {
         switch line.fit {
         case .fits:     return appearance.palette.success
         case .tight:    return appearance.palette.warning
         case .overflow: return appearance.palette.error
         }
-    }
-
-    private var labelColor: Color {
-        barColor
     }
 }
 

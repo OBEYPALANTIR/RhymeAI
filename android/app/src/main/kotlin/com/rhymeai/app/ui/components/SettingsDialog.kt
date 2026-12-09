@@ -31,6 +31,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -453,27 +459,9 @@ internal fun SettingsDialog(
                 onNavigate = { if (!applyingAISettings && !isClosing) currentPage = it }
             )
             SettingsPage.EDITOR -> {
-                Text(
-                    "Dominant hand",
-                    fontSize = DesignTokens.Typography.caption,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() }
-                )
-                Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                // Physical sides: Left reads on the left in right-to-left locales too.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    SlidingSegmentedControl(
-                        labels = DominantHand.entries.map { it.displayName },
-                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
-                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
-                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
-                    )
-                }
-                Spacer(Modifier.height(DesignTokens.Spacing.xs))
-                DominantHandExampleBox(dominantHand = dominantHand)
-                Spacer(Modifier.height(DesignTokens.Rhythm.related))
                 EditorTogglesSection(
+                    dominantHand = dominantHand,
+                    onDominantHandChange = onDominantHandChange,
                     useWholeSongContext = useWholeSongContext,
                     onWholeSongContextChange = onWholeSongContextChange,
                     isStressPreviewEnabled = isStressPreviewEnabled,
@@ -1102,6 +1090,8 @@ internal fun SettingsDialog(
 
 @Composable
 private fun EditorTogglesSection(
+    dominantHand: DominantHand,
+    onDominantHandChange: (DominantHand) -> Unit,
     useWholeSongContext: Boolean,
     onWholeSongContextChange: (Boolean) -> Unit,
     isStressPreviewEnabled: Boolean,
@@ -1124,95 +1114,149 @@ private fun EditorTogglesSection(
         uncheckedTrackColor = colorScheme.surfaceContainerHighest
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)) {
-        Text(
-            "Lyrics",
-            fontSize = DesignTokens.Typography.caption,
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() }
-        )
-        EditorSettingWithExample(
-            label = "Syllable Guide",
-            help = FeatureHelp.UNDERLINE_SYLLABLES,
-            checked = isSyllableColoringEnabled,
-            onCheckedChange = onSyllableColoringChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            SyllableGuideExampleBox(
-                isSyllableColoringEnabled = isSyllableColoringEnabled,
-                isRhymeHighlightEnabled = isRhymeHighlightEnabled
-            )
-        }
-        EditorSettingWithExample(
-            label = "Rhyme Families",
-            help = FeatureHelp.RHYME_FAMILIES,
-            checked = isRhymeHighlightEnabled,
-            onCheckedChange = onRhymeHighlightChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            RhymeFamiliesExampleBox(isRhymeHighlightEnabled = isRhymeHighlightEnabled)
-        }
-        TextButton(onClick = { onHelp(FeatureHelp.SYLLABLE_RHYME_GUIDE) }) {
-            Text("Syllable & Rhyme Guide")
-        }
+    val dividerColor = if (LocalHighTextContrastEnabled.current) {
+        outlineStrongColorFor(LocalAppAppearance.current)
+    } else {
+        colorScheme.outline
+    }
 
-        Spacer(Modifier.height(DesignTokens.Spacing.sm))
+    // Sections share one rhythm: heading, then items spaced `lg`, divided by a hairline at `xl`.
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xl)) {
+        EditorSection("Dominant hand", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                // Physical sides: Left reads on the left in right-to-left locales too.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    SlidingSegmentedControl(
+                        labels = DominantHand.entries.map { it.displayName },
+                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
+                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
+                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector"),
+                        fontSize = 15.sp
+                    )
+                }
+                DominantHandExampleBox(dominantHand = dominantHand)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Lyrics", colorScheme) {
+            EditorSettingWithExample(
+                label = "Syllable Guide",
+                help = FeatureHelp.UNDERLINE_SYLLABLES,
+                checked = isSyllableColoringEnabled,
+                onCheckedChange = onSyllableColoringChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                SyllableGuideExampleBox(
+                    isSyllableColoringEnabled = isSyllableColoringEnabled,
+                    isRhymeHighlightEnabled = isRhymeHighlightEnabled
+                )
+            }
+            EditorSettingWithExample(
+                label = "Rhyme Families",
+                help = FeatureHelp.RHYME_FAMILIES,
+                checked = isRhymeHighlightEnabled,
+                onCheckedChange = onRhymeHighlightChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                RhymeFamiliesExampleBox(isRhymeHighlightEnabled = isRhymeHighlightEnabled)
+            }
+            // The colour key, reachable without hunting for the right "?" beside a toggle.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DesignTokens.Touch.minTarget)
+                    .clip(RoundedCornerShape(DesignTokens.Radius.sm))
+                    .clickable(role = Role.Button) { onHelp(FeatureHelp.SYLLABLE_RHYME_GUIDE) }
+                    .testTag("syllableRhymeGuideButton"),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    "Syllable & Rhyme Guide",
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onSurface
+                )
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Assistant", colorScheme) {
+            EditorSettingWithExample(
+                label = "Whole Song Context",
+                help = FeatureHelp.WHOLE_SONG_CONTEXT,
+                checked = useWholeSongContext,
+                onCheckedChange = onWholeSongContextChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                WholeSongContextExampleBox(useWholeSongContext = useWholeSongContext)
+            }
+            EditorSettingWithExample(
+                label = "Stress + IPA",
+                help = FeatureHelp.STRESS_IPA,
+                checked = isStressPreviewEnabled,
+                onCheckedChange = onStressPreviewChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                StressIpaExampleBox(isStressPreviewEnabled = isStressPreviewEnabled)
+            }
+            EditorSettingWithExample(
+                label = "Highlight Suggestion Rhymes",
+                help = FeatureHelp.HIGHLIGHT_RHYMES,
+                checked = isHighlightEnabled,
+                onCheckedChange = onHighlightChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                HighlightRhymesExampleBox(isHighlightEnabled = isHighlightEnabled)
+            }
+            EditorSettingWithExample(
+                label = "Beat Grid",
+                help = FeatureHelp.BEAT_GRID,
+                checked = isBeatGridEnabled,
+                onCheckedChange = onBeatGridChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
+            }
+        }
+    }
+}
+
+/** One Editor & Analysis group: a `title-md` heading, then its items spaced `lg` apart. */
+@Composable
+private fun EditorSection(
+    title: String,
+    colorScheme: androidx.compose.material3.ColorScheme,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
-            "Assistant",
-            fontSize = DesignTokens.Typography.caption,
+            title,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.SemiBold,
             color = colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
-        EditorSettingWithExample(
-            label = "Whole Song Context",
-            help = FeatureHelp.WHOLE_SONG_CONTEXT,
-            checked = useWholeSongContext,
-            onCheckedChange = onWholeSongContextChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            WholeSongContextExampleBox(useWholeSongContext = useWholeSongContext)
-        }
-        EditorSettingWithExample(
-            label = "Stress + IPA",
-            help = FeatureHelp.STRESS_IPA,
-            checked = isStressPreviewEnabled,
-            onCheckedChange = onStressPreviewChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            StressIpaExampleBox(isStressPreviewEnabled = isStressPreviewEnabled)
-        }
-        EditorSettingWithExample(
-            label = "Highlight Suggestion Rhymes",
-            help = FeatureHelp.HIGHLIGHT_RHYMES,
-            checked = isHighlightEnabled,
-            onCheckedChange = onHighlightChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            HighlightRhymesExampleBox(isHighlightEnabled = isHighlightEnabled)
-        }
-        EditorSettingWithExample(
-            label = "Beat Grid",
-            help = FeatureHelp.BEAT_GRID,
-            checked = isBeatGridEnabled,
-            onCheckedChange = onBeatGridChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        ) {
-            BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
-        }
+        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.lg), content = content)
     }
 }
 
@@ -1227,7 +1271,7 @@ private fun EditorSettingWithExample(
     colorScheme: androidx.compose.material3.ColorScheme,
     example: @Composable () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         EditorToggleRow(
             label = label,
             help = help,
@@ -1262,7 +1306,14 @@ private fun EditorToggleRow(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, modifier = Modifier.weight(1f), fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+            Text(
+                label,
+                modifier = Modifier.weight(1f),
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface
+            )
             Switch(
                 checked = checked,
                 onCheckedChange = null,
