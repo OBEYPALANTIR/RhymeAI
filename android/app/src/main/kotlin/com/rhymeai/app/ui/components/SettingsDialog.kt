@@ -225,7 +225,7 @@ internal fun SettingsDialog(
     }
 
     var currentPage by remember { mutableStateOf(initialSettingsPage(openAiSetup)) }
-    val openedDirectlyToAi = remember { openAiSetup }
+    var openedDirectlyToAi by remember { mutableStateOf(openAiSetup) }
     var activeHelp by remember { mutableStateOf<FeatureHelp?>(null) }
 
     activeHelp?.let { help ->
@@ -328,6 +328,7 @@ internal fun SettingsDialog(
     }
     fun goToHub() {
         if (applyingAISettings || isClosing) return
+        openedDirectlyToAi = false
         showKey = false
         modelExpanded = false
         currentPage = SettingsPage.HUB

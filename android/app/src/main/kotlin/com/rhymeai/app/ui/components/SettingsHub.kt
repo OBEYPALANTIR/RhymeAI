@@ -364,7 +364,7 @@ private fun SettingsHubRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = subtleColorFor(LocalAppAppearance.current),
                 maxLines = if (largeText) 3 else 1,
-                overflow = subtitleOverflow
+                overflow = if (largeText) TextOverflow.Ellipsis else subtitleOverflow
             )
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colorScheme.onSurfaceVariant)

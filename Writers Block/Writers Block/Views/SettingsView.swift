@@ -94,7 +94,14 @@ struct SettingsView: View {
             titleVisibility: .visible
         ) {
             Button("Save") {
-                if saveAll() { dismiss() }
+                if saveAll() {
+                    dismiss()
+                } else {
+                    let nextPath = Self.pathAfterClosePromptSave(saved: false, currentPath: path)
+                    if path != nextPath {
+                        path = nextPath
+                    }
+                }
             }
             Button("Discard Changes", role: .destructive) { dismiss() }
             Button("Keep Editing", role: .cancel) {}
@@ -392,6 +399,13 @@ struct SettingsView: View {
     /// a typed key, the brief "Saved", or a Keychain error.
     static func showsKeySaveBar(hasUnsavedKeys: Bool, savedConfirmation: Bool, saveError: String?) -> Bool {
         hasUnsavedKeys || savedConfirmation || saveError != nil
+    }
+
+    /// When saving from the close prompt fails outside AI & Models, route back
+    /// to AI & Models so the inline Keychain error in the save bar is visible.
+    static func pathAfterClosePromptSave(saved: Bool, currentPath: [SettingsDestination]) -> [SettingsDestination] {
+        guard !saved else { return currentPath }
+        return currentPath == [.aiModels] ? currentPath : [.aiModels]
     }
 
     var providerSection: some View {

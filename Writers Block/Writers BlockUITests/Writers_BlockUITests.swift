@@ -893,6 +893,25 @@ final class Writers_BlockUITests: XCTestCase {
         settingsBack(from: "AI & Models", in: app)
         XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
         XCTAssertTrue(aiRow.label.contains("Unsaved key"), "Hub row: \(aiRow.label)")
+
+        // Tapping Done off AI & Models still guards the unsaved key.
+        let doneButton = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
+        doneButton.tap()
+        let discardChanges = app.buttons["Discard Changes"]
+        XCTAssertTrue(discardChanges.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save"].exists)
+        let keepEditing = app.buttons["Keep Editing"]
+        if keepEditing.waitForExistence(timeout: 1) {
+            keepEditing.tap()
+        } else {
+            let dismissRegion = app.otherElements["PopoverDismissRegion"]
+            XCTAssertTrue(dismissRegion.waitForExistence(timeout: 5))
+            dismissRegion.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(discardChanges.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+
         aiRow.tap()
         XCTAssertTrue(discardButton.waitForExistence(timeout: 5))
 
