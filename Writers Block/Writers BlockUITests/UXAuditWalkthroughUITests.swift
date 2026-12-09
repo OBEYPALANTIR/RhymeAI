@@ -449,7 +449,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
         }
         if tap(app.buttons["settingsHubEditorRow"], "Editor & Analysis row") {
             shot(app, "settings-editor")
-            if tap(app.buttons["Whole Song Context help"], "editor help") {
+            if tap(app.buttons["Whole Song Context help"], "editor help", scrolling: sheetScroll()) {
                 shot(app, "settings-help-sheet")
                 tap(app.navigationBars["Whole Song Context"].buttons["Done"], "help Done")
             }
