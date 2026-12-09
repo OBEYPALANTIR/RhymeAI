@@ -92,6 +92,7 @@ final class Writers_BlockUITests: XCTestCase {
         let model = app.buttons["gemmaDownload.gemma-4-e2b"]
         func openDownloads() {
             app.buttons["settingsButton"].tap()
+            app.buttons["settingsHubAiRow"].tap()
             app.buttons["Local"].tap()
             for _ in 0..<8 {
                 if model.isHittable { break }
@@ -145,6 +146,7 @@ final class Writers_BlockUITests: XCTestCase {
         let settingsButton = app.buttons["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
+        app.buttons["settingsHubAiRow"].tap()
         app.buttons["Local"].tap()
         let row = app.buttons["gemmaDownload.gemma-4-e2b"]
         let delete = app.buttons["gemmaDelete.gemma-4-e2b"]
@@ -827,8 +829,11 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue((lyricsEditor.value as? String)?.contains("[Bridge]") == true)
     }
 
+    /// The hub drills into AI & Models, Editor & Analysis and Backup; the
+    /// Save Key bar shows only on AI & Models while a typed key waits, and a
+    /// typed key survives going back to the hub.
     @MainActor
-    func testSettingsKeepsTabsAndSaveBarPinned() throws {
+    func testSettingsHubDrillsDownAndShowsKeySaveBarOnlyWhileAKeyWaits() throws {
         try requirePhone()
 
         let app = isolatedUITestApp()
@@ -842,17 +847,71 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
 
-        let generalTab = app.buttons["General"]
-        let editorTab = app.buttons["Editor"]
+        let aiRow = app.buttons["settingsHubAiRow"]
+        let editorRow = app.buttons["settingsHubEditorRow"]
+        let backupRow = app.buttons["settingsHubBackupRow"]
         let saveButton = app.buttons["saveSettingsButton"]
-        XCTAssertTrue(generalTab.waitForExistence(timeout: 5))
-        XCTAssertTrue(editorTab.exists)
-        XCTAssertTrue(saveButton.exists)
+        let discardButton = app.buttons["discardSettingsKeyButton"]
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(editorRow.exists)
+        XCTAssertTrue(backupRow.exists)
+        XCTAssertFalse(app.segmentedControls["settingsTabPicker"].exists)
+        XCTAssertFalse(saveButton.exists, "The hub has no Save bar")
 
-        editorTab.tap()
+        editorRow.tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["Whole Song Context"].waitForExistence(timeout: 5))
-        XCTAssertTrue(saveButton.exists)
-        XCTAssertTrue(saveButton.isHittable)
+        XCTAssertFalse(saveButton.exists, "Editor & Analysis has no Save bar")
+        settingsBack(from: "Editor & Analysis", in: app)
+
+        XCTAssertTrue(backupRow.waitForExistence(timeout: 5))
+        backupRow.tap()
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["importBackupFile"].waitForExistence(timeout: 5), "Backup opens with its controls showing")
+        XCTAssertFalse(app.buttons["cloudBackupDisclosure"].exists)
+        XCTAssertFalse(saveButton.exists, "Backup has no Save bar")
+        settingsBack(from: "Backup", in: app)
+
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        aiRow.tap()
+        XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
+        let claude = app.segmentedControls["providerPicker"].buttons["Claude"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 5))
+        claude.tap()
+        XCTAssertFalse(saveButton.exists, "No Save bar until a key is typed")
+
+        let keyField = app.secureTextFields["API Key"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 5))
+        keyField.tap()
+        keyField.typeText("ui-test-placeholder")
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(discardButton.exists)
+        XCTAssertTrue(app.staticTexts["settingsUnsavedKeyNote"].exists)
+
+        // The typed key survives going back, and the hub says so.
+        settingsBack(from: "AI & Models", in: app)
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(aiRow.label.contains("Unsaved key"), "Hub row: \(aiRow.label)")
+        aiRow.tap()
+        XCTAssertTrue(discardButton.waitForExistence(timeout: 5))
+
+        // Discard, so no key reaches the simulator's Keychain.
+        discardButton.tap()
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(discardButton.exists)
+        settingsBack(from: "AI & Models", in: app)
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(aiRow.label.contains("Unsaved key"))
+    }
+
+    /// Back from a Settings page to the hub: the bar's leading button (Done is trailing).
+    @MainActor
+    private func settingsBack(from title: String, in app: XCUIApplication) {
+        let back = app.navigationBars[title].buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -873,7 +932,7 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             option.tap()
             XCTAssertTrue(option.isSelected, "\(name) did not apply immediately")
-            XCTAssertTrue(app.buttons["saveSettingsButton"].isHittable)
+            XCTAssertFalse(app.buttons["saveSettingsButton"].exists, "The hub has no Save bar")
         }
     }
 
@@ -890,6 +949,10 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let aiRow = app.buttons["settingsHubAiRow"]
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        aiRow.tap()
+        XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
 
         let picker = app.segmentedControls["providerPicker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "Provider control is missing from Settings")
@@ -1929,7 +1992,9 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(setup.waitForExistence(timeout: 5))
             for _ in 0..<5 where !setup.isHittable { app.swipeUp() }
             setup.tap()
-            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+            // Model setup opens on AI & Models; Appearance is on the hub one Back away.
+            XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
+            settingsBack(from: "AI & Models", in: app)
             app.buttons[appearance].tap()
             attachScreenshot(app, name: "model-settings-\(appearance)")
             app.buttons["Done"].tap()

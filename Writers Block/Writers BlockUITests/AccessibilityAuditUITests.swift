@@ -95,7 +95,8 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = launch(["--ui-test-seed-prosody-song"])
         hideInlineAssistant(app)
         openSettings(app)
-        app.buttons["Editor"].tap()
+        app.buttons["settingsHubEditorRow"].tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
         audit(app, "settings-editor", unattributableText: [834: 0...0, 1192: 1...1])
     }
 

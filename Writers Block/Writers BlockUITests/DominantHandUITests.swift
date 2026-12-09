@@ -155,10 +155,11 @@ final class DominantHandUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        app.segmentedControls["settingsTabPicker"].buttons["Editor"].tap()
+        app.buttons["settingsHubEditorRow"].tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
         // The Editor section's identifier covers its children, so find the control by its options.
         let picker = app.segmentedControls.containing(.button, identifier: "Left").firstMatch
-        // It closes the Editor tab, below the fold on a phone.
+        // It closes the Editor & Analysis page, below the fold on a small phone.
         if !picker.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "Dominant hand picker is missing from Settings")
         XCTAssertLessThan(picker.buttons["Left"].frame.maxX, picker.buttons["Right"].frame.minX, "Left should read before Right")

@@ -1,13 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case general = "General"
-    case editor = "Editor"
-
-    var id: Self { self }
-}
-
 /// Settings row metrics: the iOS sheet's touch sizes, or the Mac's standard
 /// preference rows (13pt text, tight rows, controls at their own height).
 enum SettingsMetrics {
@@ -28,20 +21,6 @@ enum SettingsMetrics {
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.lg
     static let chipRadius: CGFloat = RhymeAITokens.Radius.md
     #endif
-}
-
-struct SettingsTabPicker: View {
-    @Binding var selection: SettingsTab
-
-    var body: some View {
-        RhymeSegmentedControl(
-            options: SettingsTab.allCases,
-            selection: $selection,
-            accessibilityIdentifier: "settingsTabPicker",
-            label: "Settings section",
-            title: \.rawValue
-        )
-    }
 }
 
 struct RhymeSegmentedControl<Option: Hashable>: View {
@@ -176,7 +155,7 @@ struct SettingsSaveBar: View {
     var body: some View {
         Button(action: action) {
             Label(
-                saved ? "Saved" : "Save Settings",
+                saved ? "Saved" : "Save Key",
                 systemImage: saved ? "checkmark.circle.fill" : "checkmark"
             )
             .font(.headline)
@@ -585,46 +564,52 @@ struct SettingsCloudBackupSection: View {
     @State private var exporterShown = false
     @State private var pendingExport: BackupExportFile?
     @State private var earlierBackupsShown = false
+    /// The iOS Backup page is this section's own screen, so it shows the
+    /// controls without a disclosure; the Mac tab keeps the disclosure.
+    var alwaysExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: RhymeAITokens.Spacing.md) {
-                    VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                        SettingsSectionTitle("Backup", systemImage: "externaldrive.badge.icloud")
-                        cloudSyncStatusRow
-                        providerStatusRow
+            if alwaysExpanded {
+                header
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                backupControls
+                    .padding(.top, RhymeAITokens.Spacing.md)
+            } else {
+                Button {
+                    withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
+                        isExpanded.toggle()
                     }
+                } label: {
+                    HStack(spacing: RhymeAITokens.Spacing.md) {
+                        header
 
-                    Spacer(minLength: 0)
+                        Spacer(minLength: 0)
 
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.palette.secondaryInk)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.rhymePress)
-            .accessibilityIdentifier("cloudBackupDisclosure")
-            .accessibilityLabel(isExpanded ? "Collapse backup" : "Expand backup")
+                .buttonStyle(.rhymePress)
+                .accessibilityIdentifier("cloudBackupDisclosure")
+                .accessibilityLabel(isExpanded ? "Collapse backup" : "Expand backup")
 
-            // Clipped so the controls reveal below the header instead of
-            // sliding over it and the card above.
-            VStack(spacing: 0) {
-                if isExpanded {
-                    backupControls
-                        .padding(.top, RhymeAITokens.Spacing.md)
-                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                // Clipped so the controls reveal below the header instead of
+                // sliding over it and the card above.
+                VStack(spacing: 0) {
+                    if isExpanded {
+                        backupControls
+                            .padding(.top, RhymeAITokens.Spacing.md)
+                            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    }
                 }
+                // Full width so the clip only grows downward, not from the leading edge.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             }
-            // Full width so the clip only grows downward, not from the leading edge.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
         }
         .padding(RhymeAITokens.Spacing.md)
         .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
@@ -680,6 +665,14 @@ struct SettingsCloudBackupSection: View {
             }
         } onCancellation: {
             finishExport()
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
+            SettingsSectionTitle("Backup", systemImage: "externaldrive.badge.icloud")
+            cloudSyncStatusRow
+            providerStatusRow
         }
     }
 
