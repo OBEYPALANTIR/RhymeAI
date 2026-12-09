@@ -92,8 +92,10 @@ struct ContentView: View {
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
         }
-        .sheet(isPresented: $viewModel.showSettingsSheet) {
-            SettingsView()
+        .sheet(isPresented: $viewModel.showSettingsSheet, onDismiss: {
+            viewModel.settingsInitialDestination = nil
+        }) {
+            SettingsView(initialDestination: viewModel.settingsInitialDestination)
                 .voiceMemoRecordingBar()
                 .frame(
                     minWidth: horizontalSizeClass == .regular ? RhymeAITokens.Layout.assistantReadableWidth : nil,

@@ -543,7 +543,7 @@ struct AssistantPanelView: View {
                             if let onOpenSettings {
                                 onOpenSettings()
                             } else {
-                                viewModel.showSettingsSheet = true
+                                viewModel.openSettings(destination: .aiModels)
                             }
                         case .setUpModel:
                             #if os(macOS)

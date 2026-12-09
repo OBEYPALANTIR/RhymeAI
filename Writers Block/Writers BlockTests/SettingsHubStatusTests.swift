@@ -57,4 +57,17 @@ struct SettingsHubStatusTests {
         #expect(SettingsView.showsKeySaveBar(hasUnsavedKeys: false, savedConfirmation: true, saveError: nil))
         #expect(SettingsView.showsKeySaveBar(hasUnsavedKeys: false, savedConfirmation: false, saveError: "Keychain locked"))
     }
+
+    @MainActor
+    @Test
+    func openSettingsRoutesDirectlyOnlyWhenAsked() {
+        let viewModel = EditorViewModel()
+        viewModel.openSettings(destination: .aiModels)
+        #expect(viewModel.showSettingsSheet)
+        #expect(viewModel.settingsInitialDestination == .aiModels)
+
+        viewModel.openSettings()
+        #expect(viewModel.showSettingsSheet)
+        #expect(viewModel.settingsInitialDestination == nil)
+    }
 }

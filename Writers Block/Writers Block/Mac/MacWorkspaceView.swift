@@ -122,6 +122,10 @@ struct MacWorkspaceView: View {
         // through the iOS sheet flag.
         .onChange(of: viewModel.showSettingsSheet, initial: true) { _, show in
             guard show else { return }
+            if viewModel.settingsInitialDestination == .aiModels {
+                UserDefaults.standard.set("ai", forKey: "macSettingsTab")
+            }
+            viewModel.settingsInitialDestination = nil
             viewModel.showSettingsSheet = false
             openSettings()
         }

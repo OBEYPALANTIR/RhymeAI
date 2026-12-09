@@ -609,6 +609,7 @@ struct SynonymTests {
         viewModel.inspectorDidDismiss()
 
         #expect(viewModel.showSettingsSheet)
+        #expect(viewModel.settingsInitialDestination == .aiModels)
     }
 
     @MainActor
