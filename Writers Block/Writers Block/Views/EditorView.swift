@@ -1467,7 +1467,7 @@ struct RewriteAccessoryBar: View {
                             #if os(macOS)
                             UserDefaults.standard.set("ai", forKey: "macSettingsTab")
                             #endif
-                            viewModel.showSettingsSheet = true
+                            viewModel.openSettings(destination: .aiModels)
                         }
                     )
                     .transition(slotTransition)

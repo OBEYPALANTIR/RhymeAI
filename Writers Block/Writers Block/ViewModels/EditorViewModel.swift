@@ -663,6 +663,7 @@ final class EditorViewModel: ObservableObject {
     @Published var showProjectsSheet: Bool = false
     @Published var showTemplatesSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
+    @Published var settingsInitialDestination: SettingsDestination? = nil
     @Published var showOneLinersSheet: Bool = false
     @Published var showAssistantSheet: Bool = false
 
@@ -1729,6 +1730,11 @@ final class EditorViewModel: ObservableObject {
         }
     }
 
+    func openSettings(destination: SettingsDestination? = nil) {
+        settingsInitialDestination = destination
+        showSettingsSheet = true
+    }
+
     func openSettingsFromInspector() {
         shouldOpenSettingsAfterInspectorDismissal = true
         dismissInspector()
@@ -1737,7 +1743,7 @@ final class EditorViewModel: ObservableObject {
     func inspectorDidDismiss() {
         guard shouldOpenSettingsAfterInspectorDismissal else { return }
         shouldOpenSettingsAfterInspectorDismissal = false
-        showSettingsSheet = true
+        openSettings(destination: .aiModels)
     }
 
     private var currentInspectorSynonymIdentity: InspectorSynonymRequestIdentity {
@@ -2673,6 +2679,7 @@ final class EditorViewModel: ObservableObject {
         showProjectsSheet = false
         showTemplatesSheet = false
         showSettingsSheet = false
+        settingsInitialDestination = nil
         showAssistantSheet = false
         showExportSheet = false
         showNotebook = false

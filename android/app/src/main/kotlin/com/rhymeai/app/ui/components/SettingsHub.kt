@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -338,6 +339,7 @@ private fun SettingsHubRow(
     onNavigate: (SettingsPage) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -361,7 +363,7 @@ private fun SettingsHubRow(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = subtleColorFor(LocalAppAppearance.current),
-                maxLines = 1,
+                maxLines = if (largeText) 3 else 1,
                 overflow = subtitleOverflow
             )
         }
