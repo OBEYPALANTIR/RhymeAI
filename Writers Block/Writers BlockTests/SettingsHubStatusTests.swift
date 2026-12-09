@@ -70,4 +70,13 @@ struct SettingsHubStatusTests {
         #expect(viewModel.showSettingsSheet)
         #expect(viewModel.settingsInitialDestination == nil)
     }
+
+    @Test
+    func closePromptSaveFailureRoutesBackToAiModels() {
+        #expect(SettingsView.pathAfterClosePromptSave(saved: false, currentPath: []) == [.aiModels])
+        #expect(SettingsView.pathAfterClosePromptSave(saved: false, currentPath: [.editor]) == [.aiModels])
+        #expect(SettingsView.pathAfterClosePromptSave(saved: false, currentPath: [.backup]) == [.aiModels])
+        #expect(SettingsView.pathAfterClosePromptSave(saved: false, currentPath: [.aiModels]) == [.aiModels])
+        #expect(SettingsView.pathAfterClosePromptSave(saved: true, currentPath: []) == [])
+    }
 }
