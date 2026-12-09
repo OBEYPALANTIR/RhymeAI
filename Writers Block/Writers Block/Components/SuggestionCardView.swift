@@ -92,9 +92,15 @@ struct SuggestionCardView: View {
         Button(action: onUse) {
             Label("Use line", systemImage: "plus")
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.palette.onSuccess)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, RhymeAITokens.Spacing.md)
+                .padding(.vertical, RhymeAITokens.Spacing.xxs)
                 .frame(minHeight: RhymeAITokens.Touch.minimum)
+                .background(appearance.palette.success, in: Capsule())
+                .contentShape(Capsule())
         }
+        .buttonStyle(.rhymePress)
         .accessibilityIdentifier("useSuggestionButton")
         Button(action: onKeep) {
             Label(isKept ? "Kept" : "Keep for later", systemImage: isKept ? "bookmark.fill" : "bookmark")

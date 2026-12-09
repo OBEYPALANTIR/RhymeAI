@@ -108,7 +108,17 @@ struct AppAppearanceTests {
         #expect(AppAppearanceStyle.paper.statusWarningHexValue == 0x92400E)
         #expect(AppAppearanceStyle.graphite.statusWarningHexValue == 0xFFB95B)
         #expect(AppAppearanceStyle.ink.statusSuccessHexValue == 0x047857)
+        #expect(AppAppearanceStyle.paper.statusSuccessHexValue == 0x047857)
         #expect(AppAppearanceStyle.graphite.statusSuccessHexValue == 0x6EE7B7)
+        #expect(AppAppearanceStyle.ink.statusOnSuccessHexValue == 0xFFFFFF)
+        #expect(AppAppearanceStyle.paper.statusOnSuccessHexValue == 0xFFFFFF)
+        #expect(AppAppearanceStyle.graphite.statusOnSuccessHexValue == 0x003824)
+        for style in [AppAppearanceStyle.ink, .paper, .graphite] {
+            #expect(Self.hex(style.palette.success) == style.statusSuccessHexValue)
+            #expect(Self.hex(style.palette.onSuccess) == style.statusOnSuccessHexValue)
+            #expect(Self.contrast(style.statusSuccessHexValue, style.statusOnSuccessHexValue) >= 4.5, "\(style) onSuccess on success")
+            #expect(Self.contrast(style.statusSuccessHexValue, Self.hex(style.palette.surface)) >= 3, "\(style) success fill on card surface")
+        }
         #expect(AppAppearanceStyle.ink.statusErrorHexValue == 0xB3261E)
         #expect(AppAppearanceStyle.graphite.statusErrorHexValue == 0xFFB4AB)
     }

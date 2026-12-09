@@ -80,6 +80,7 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
     }
 
     var statusSuccessHexValue: UInt32 { usesDarkAnalysisPalette ? 0x6EE7B7 : 0x047857 }
+    var statusOnSuccessHexValue: UInt32 { usesDarkAnalysisPalette ? 0x003824 : 0xFFFFFF }
     var statusWarningHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFFB95B : 0x92400E }
     var statusErrorHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFFB4AB : 0xB3261E }
     var statusRecordingHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFF8A80 : 0xB3261E }
@@ -174,6 +175,7 @@ struct AppAppearancePalette {
     let lyricSelectionTint: Color
     let scrim: Color
     let success: Color
+    let onSuccess: Color
     let warning: Color
     let error: Color
     let recording: Color
@@ -209,6 +211,7 @@ struct AppAppearancePalette {
         lyricSelectionTint: Color(hex: AppAppearanceStyle.ink.lyricSelectionHexValue),
         scrim: Color(hex: 0x050505).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.ink.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.ink.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.ink.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.ink.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.ink.statusRecordingHexValue),
@@ -235,6 +238,7 @@ struct AppAppearancePalette {
         lyricSelectionTint: Color(hex: AppAppearanceStyle.paper.lyricSelectionHexValue),
         scrim: Color(hex: 0x302E2A).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.paper.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.paper.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.paper.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.paper.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.paper.statusRecordingHexValue),
@@ -261,6 +265,7 @@ struct AppAppearancePalette {
         lyricSelectionTint: Color(hex: AppAppearanceStyle.graphite.lyricSelectionHexValue),
         scrim: Color.black.opacity(0.55),
         success: Color(hex: AppAppearanceStyle.graphite.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.graphite.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.graphite.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.graphite.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.graphite.statusRecordingHexValue),

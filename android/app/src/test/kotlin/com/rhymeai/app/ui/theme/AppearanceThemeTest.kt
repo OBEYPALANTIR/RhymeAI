@@ -25,6 +25,28 @@ class AppearanceThemeTest {
     }
 
     @Test
+    fun `each appearance selects its canonical success confirmation pair with AA contrast`() {
+        val ink = colorSchemeFor(AppAppearance.INK)
+        val paper = colorSchemeFor(AppAppearance.PAPER)
+        val graphite = colorSchemeFor(AppAppearance.GRAPHITE)
+
+        assertEquals(SuccessLight, ink.tertiary)
+        assertEquals(OnSuccessLight, ink.onTertiary)
+        assertEquals(SuccessLight, paper.tertiary)
+        assertEquals(OnSuccessLight, paper.onTertiary)
+        assertEquals(SuccessDark, graphite.tertiary)
+        assertEquals(OnSuccessDark, graphite.onTertiary)
+
+        for (appearance in AppAppearance.entries) {
+            val scheme = colorSchemeFor(appearance)
+            val labelRatio = contrastRatio(scheme.onTertiary, scheme.tertiary)
+            assertTrue(labelRatio >= 4.5f, "$appearance Use line label on green fill is $labelRatio:1")
+            val containerRatio = contrastRatio(scheme.tertiary, scheme.surfaceContainer)
+            assertTrue(containerRatio >= 3.0f, "$appearance Use line green fill on suggestion card is $containerRatio:1")
+        }
+    }
+
+    @Test
     fun `selection colors use the authored appearance tokens`() {
         assertEquals(InkSurfaceHighest, colorSchemeFor(AppAppearance.INK).primaryContainer)
         assertEquals(Color(0xFFD8CDB4), colorSchemeFor(AppAppearance.PAPER).primaryContainer)
