@@ -8,6 +8,8 @@ enum SettingsMetrics {
     static let rowFont: Font = .body
     // 28pt controls + 4pt = a 32pt row pitch.
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.xxs
+    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.xxs
+    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.sm
     static let buttonLabelMinHeight: CGFloat? = nil
     // The Mac shell's small radii: cards like a grouped Form, fields like text fields.
     static let groupRadius: CGFloat = RhymeAITokens.Radius.sm
@@ -16,6 +18,8 @@ enum SettingsMetrics {
     #else
     static let rowFont: Font = .subheadline
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.md
+    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.xs
+    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.md
     static let buttonLabelMinHeight: CGFloat? = RhymeAITokens.Touch.minimum
     static let groupRadius: CGFloat = RhymeAITokens.Radius.xl
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.lg
@@ -471,35 +475,12 @@ struct SettingsEditorSection: View {
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsMetrics.rowSpacing) {
-            SettingsSectionTitle("Editor", systemImage: "textformat")
-
-            settingsToggleRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext))
-            settingsToggleRow("Highlight Suggestion Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled))
-            settingsToggleRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled))
-            settingsToggleRow("Stress + IPA", help: .stressIPA, isOn: binding(viewModel.isStressPreviewEnabled, setter: viewModel.saveIsStressPreviewEnabled))
-            settingsToggleRow("Rhyme Families", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled))
-            settingsToggleRow("Beat Grid", help: .beatGrid, isOn: binding(viewModel.isBeatGridEnabled, setter: viewModel.saveIsBeatGridEnabled))
-
-            // The colour key, reachable without hunting for the right "?" beside a toggle.
-            Button {
-                activeHelp = .colorKey
-            } label: {
-                Label(FeatureHelp.colorKey.title, systemImage: "paintpalette")
-                    .font(SettingsMetrics.rowFont)
-                    .foregroundStyle(appearance.palette.primaryInk)
-                    .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
-            }
-            .buttonStyle(.rhymePress)
-            .accessibilityHint("Shows what the syllable and rhyme colors mean")
-            .accessibilityIdentifier("syllableRhymeGuideButton")
-
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
             #if !os(macOS)
             // Puts UnBlock + mic and the One Liners Record + Type on this side.
             // The Mac has no floating clusters, so the setting is iOS-only.
-            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                Text("Dominant hand")
-                    .font(SettingsMetrics.rowFont)
+            VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                SettingsSectionTitle("Dominant hand", systemImage: "hand.raised")
                 RhymeSegmentedControl(
                     options: DominantHand.allCases,
                     selection: Binding(
@@ -512,16 +493,82 @@ struct SettingsEditorSection: View {
                 )
                 // Physical sides: Left reads on the left in right-to-left layouts too.
                 .environment(\.layoutDirection, .leftToRight)
+
+                DominantHandExampleBox(hand: DominantHand.resolve(dominantHandRawValue))
             }
+            .padding(RhymeAITokens.Spacing.md)
+            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
             #endif
+
+            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
+                SettingsSectionTitle("Lyrics", systemImage: "textformat")
+
+                editorToolRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled)) {
+                    SyllableGuideExampleBox(
+                        enabled: viewModel.isSyllableColoringEnabled,
+                        rhymesEnabled: viewModel.isRhymeHighlightEnabled
+                    )
+                }
+
+                editorToolRow("Rhyme Families", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled)) {
+                    RhymeFamiliesExampleBox(enabled: viewModel.isRhymeHighlightEnabled)
+                }
+
+                // The colour key, reachable without hunting for the right "?" beside a toggle.
+                Button {
+                    activeHelp = .colorKey
+                } label: {
+                    Label(FeatureHelp.colorKey.title, systemImage: "paintpalette")
+                        .font(SettingsMetrics.rowFont)
+                        .foregroundStyle(appearance.palette.primaryInk)
+                        .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
+                }
+                .buttonStyle(.rhymePress)
+                .accessibilityHint("Shows what the syllable and rhyme colors mean")
+                .accessibilityIdentifier("syllableRhymeGuideButton")
+            }
+            .padding(RhymeAITokens.Spacing.md)
+            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
+
+            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
+                SettingsSectionTitle("Assistant", systemImage: "sparkles")
+
+                editorToolRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext)) {
+                    WholeSongContextExampleBox(enabled: viewModel.useWholeSongContext)
+                }
+
+                editorToolRow("Stress + IPA", help: .stressIPA, isOn: binding(viewModel.isStressPreviewEnabled, setter: viewModel.saveIsStressPreviewEnabled)) {
+                    StressIpaExampleBox(enabled: viewModel.isStressPreviewEnabled)
+                }
+
+                editorToolRow("Highlight Suggestion Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled)) {
+                    HighlightRhymesExampleBox(enabled: viewModel.isHighlightEnabled)
+                }
+
+                editorToolRow("Beat Grid", help: .beatGrid, isOn: binding(viewModel.isBeatGridEnabled, setter: viewModel.saveIsBeatGridEnabled)) {
+                    BeatGridExampleBox(enabled: viewModel.isBeatGridEnabled)
+                }
+            }
+            .padding(RhymeAITokens.Spacing.md)
+            .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         }
-        .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         .accessibilityIdentifier("editorSettingsSection")
     }
 
     private func binding(_ value: Bool, setter: @escaping (Bool) -> Void) -> Binding<Bool> {
         Binding(get: { value }, set: setter)
+    }
+
+    private func editorToolRow<Example: View>(
+        _ text: String,
+        help: FeatureHelp,
+        isOn: Binding<Bool>,
+        @ViewBuilder example: () -> Example
+    ) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+            settingsToggleRow(text, help: help, isOn: isOn)
+            example()
+        }
     }
 
     private func settingsToggleRow(_ text: String, help: FeatureHelp, isOn: Binding<Bool>) -> some View {

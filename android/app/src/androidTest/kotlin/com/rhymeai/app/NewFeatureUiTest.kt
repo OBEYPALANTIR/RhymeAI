@@ -291,9 +291,9 @@ class NewFeatureUiTest {
             .assertHasClickAction()
             .performClick()
         composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
-        composeRule.onNodeWithText("Syllable Guide").assertIsOn()
-        composeRule.onNodeWithText("Rhyme Families").assertIsOn()
-        composeRule.onNodeWithContentDescription("Rhyme Families help").performClick()
+        composeRule.onNodeWithText("Syllable Guide").performScrollTo().assertIsOn()
+        composeRule.onNodeWithText("Rhyme Families").performScrollTo().assertIsOn()
+        composeRule.onNodeWithContentDescription("Rhyme Families help").performScrollTo().performClick()
         composeRule.onNodeWithText(
             "Colors matching rhyme sounds throughout the current lyric. " +
                 "Each color represents one rhyme family; this does not change generated suggestions."
@@ -603,7 +603,7 @@ class NewFeatureUiTest {
         ).forEach { label ->
             composeRule.onNodeWithText(label).assertExists()
         }
-        composeRule.onNodeWithContentDescription("Rhyme Families help").performClick()
+        composeRule.onNodeWithContentDescription("Rhyme Families help").performScrollTo().performClick()
         composeRule.onNodeWithText(
             "Colors matching rhyme sounds throughout the current lyric. " +
                 "Each color represents one rhyme family; this does not change generated suggestions."

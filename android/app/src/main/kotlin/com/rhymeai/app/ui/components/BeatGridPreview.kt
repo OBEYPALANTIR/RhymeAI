@@ -76,7 +76,7 @@ fun BeatGridPreview(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boolean) {
+internal fun BeatGridLineRow(line: BeatGrid.LineResult, bpm: Int, stacked: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalAppAppearance.current.isDark
 

@@ -470,6 +470,8 @@ internal fun SettingsDialog(
                         modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
                     )
                 }
+                Spacer(Modifier.height(DesignTokens.Spacing.xs))
+                DominantHandExampleBox(dominantHand = dominantHand)
                 Spacer(Modifier.height(DesignTokens.Rhythm.related))
                 EditorTogglesSection(
                     useWholeSongContext = useWholeSongContext,
@@ -1130,7 +1132,7 @@ private fun EditorTogglesSection(
             color = colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
-        EditorToggleRow(
+        EditorSettingWithExample(
             label = "Syllable Guide",
             help = FeatureHelp.UNDERLINE_SYLLABLES,
             checked = isSyllableColoringEnabled,
@@ -1138,8 +1140,13 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
-        )
-        EditorToggleRow(
+        ) {
+            SyllableGuideExampleBox(
+                isSyllableColoringEnabled = isSyllableColoringEnabled,
+                isRhymeHighlightEnabled = isRhymeHighlightEnabled
+            )
+        }
+        EditorSettingWithExample(
             label = "Rhyme Families",
             help = FeatureHelp.RHYME_FAMILIES,
             checked = isRhymeHighlightEnabled,
@@ -1147,7 +1154,9 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
-        )
+        ) {
+            RhymeFamiliesExampleBox(isRhymeHighlightEnabled = isRhymeHighlightEnabled)
+        }
         TextButton(onClick = { onHelp(FeatureHelp.SYLLABLE_RHYME_GUIDE) }) {
             Text("Syllable & Rhyme Guide")
         }
@@ -1160,7 +1169,7 @@ private fun EditorTogglesSection(
             color = colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
-        EditorToggleRow(
+        EditorSettingWithExample(
             label = "Whole Song Context",
             help = FeatureHelp.WHOLE_SONG_CONTEXT,
             checked = useWholeSongContext,
@@ -1168,8 +1177,10 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
-        )
-        EditorToggleRow(
+        ) {
+            WholeSongContextExampleBox(useWholeSongContext = useWholeSongContext)
+        }
+        EditorSettingWithExample(
             label = "Stress + IPA",
             help = FeatureHelp.STRESS_IPA,
             checked = isStressPreviewEnabled,
@@ -1177,8 +1188,10 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
-        )
-        EditorToggleRow(
+        ) {
+            StressIpaExampleBox(isStressPreviewEnabled = isStressPreviewEnabled)
+        }
+        EditorSettingWithExample(
             label = "Highlight Suggestion Rhymes",
             help = FeatureHelp.HIGHLIGHT_RHYMES,
             checked = isHighlightEnabled,
@@ -1186,8 +1199,10 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
-        )
-        EditorToggleRow(
+        ) {
+            HighlightRhymesExampleBox(isHighlightEnabled = isHighlightEnabled)
+        }
+        EditorSettingWithExample(
             label = "Beat Grid",
             help = FeatureHelp.BEAT_GRID,
             checked = isBeatGridEnabled,
@@ -1195,7 +1210,34 @@ private fun EditorTogglesSection(
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
+        ) {
+            BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
+        }
+    }
+}
+
+@Composable
+private fun EditorSettingWithExample(
+    label: String,
+    help: FeatureHelp,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onHelp: (FeatureHelp) -> Unit,
+    switchColors: androidx.compose.material3.SwitchColors,
+    colorScheme: androidx.compose.material3.ColorScheme,
+    example: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)) {
+        EditorToggleRow(
+            label = label,
+            help = help,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            onHelp = onHelp,
+            switchColors = switchColors,
+            colorScheme = colorScheme
         )
+        example()
     }
 }
 

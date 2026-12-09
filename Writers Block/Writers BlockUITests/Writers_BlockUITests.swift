@@ -861,7 +861,70 @@ final class Writers_BlockUITests: XCTestCase {
 
         editorRow.tap()
         XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["Whole Song Context"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.otherElements["Dominant hand example"].waitForExistence(timeout: 5))
+
+        let syllableExample = app.otherElements["Syllable Guide example"]
+        let syllableSwitch = app.switches["Syllable Guide"]
+        if !syllableSwitch.isHittable { app.swipeUp() }
+        XCTAssertTrue(syllableExample.waitForExistence(timeout: 5))
+        XCTAssertTrue((syllableExample.value as? String)?.contains("On.") == true)
+        syllableSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "Off."),
+                    object: syllableExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+        syllableSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "On."),
+                    object: syllableExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+
+        let rhymeExample = app.otherElements["Rhyme Families example"]
+        let rhymeSwitch = app.switches["Rhyme Families"]
+        for _ in 0..<3 where !rhymeSwitch.isHittable { app.swipeUp() }
+        XCTAssertTrue(rhymeExample.waitForExistence(timeout: 5))
+        XCTAssertTrue((rhymeExample.value as? String)?.contains("Off.") == true)
+        rhymeSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "On."),
+                    object: rhymeExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+        rhymeSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "Off."),
+                    object: rhymeExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+
+        for identifier in [
+            "Whole Song Context example",
+            "Stress + IPA example",
+            "Highlight Suggestion Rhymes example",
+            "Beat Grid example",
+        ] {
+            let element = app.otherElements[identifier]
+            for _ in 0..<4 where !element.exists { app.swipeUp() }
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing \(identifier)")
+        }
         XCTAssertFalse(saveButton.exists, "Editor & Analysis has no Save bar")
         settingsBack(from: "Editor & Analysis", in: app)
 
