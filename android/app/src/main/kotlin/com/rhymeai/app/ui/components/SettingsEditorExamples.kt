@@ -1,5 +1,26 @@
 package com.rhymeai.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,28 +39,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,12 +79,24 @@ import com.rhymeai.app.ui.theme.outlineStrongColorFor
 import com.rhymeai.app.ui.theme.rhymeMatchColor
 import com.rhymeai.app.ui.theme.subtleColorFor
 import com.rhymeai.app.util.BeatGrid
+import kotlin.math.roundToInt
 
 internal const val EDITOR_SYLLABLE_EXAMPLE = "Ordinary quiet melody in rain"
 internal const val EDITOR_RHYME_EXAMPLE = "Light in the rain\nNight and refrain"
+internal const val EDITOR_ASSISTANT_CONTEXT_HEADING = "Assistant sees"
 internal const val EDITOR_ASSISTANT_CONTEXT_LINE = "[Verse 1] Melody in light and rain · [Chorus] …"
+internal const val EDITOR_ASSISTANT_STANZA_LINE = "[Current stanza] Beneath the rain"
 internal const val EDITOR_ASSISTANT_EXAMPLE = "Beneath the rain"
 internal const val EDITOR_BEAT_GRID_EXAMPLE_BPM = 90
+
+// One type scale for every example box: sample lines read at `body-lg`, everything around them at the 13sp caption.
+private val ExampleSampleSize = 16.sp
+private val ExampleSampleLineHeight = 24.sp
+private val ExampleSupportSize = DesignTokens.Typography.caption
+private val ExampleSupportLineHeight = 18.sp
+private val ExampleBoxPadding = 14.dp
+private val ExampleStagePadding = 12.dp
+private val ExampleBoxSpacing = 10.dp
 
 internal data class EditorExampleState(
     val badge: String,
@@ -107,6 +146,10 @@ internal fun syllableGuideExampleState(
     offCaption = "Plain lyrics with no syllable marks."
 )
 
+/** The header note shows only while the live preview draws underlines instead of colored words. */
+internal fun syllableGuideStatusNote(enabled: Boolean, rhymesEnabled: Boolean): String? =
+    if (enabled && rhymesEnabled) "Underlined with Rhyme Families" else null
+
 internal fun rhymeFamiliesExampleState(enabled: Boolean): EditorExampleState = toggleExampleState(
     title = "Rhyme Families",
     enabled = enabled,
@@ -142,6 +185,58 @@ internal fun beatGridExampleState(enabled: Boolean): EditorExampleState = toggle
     offCaption = "Plain suggestions without beat timing bars."
 )
 
+
+/*
+ * Motion: each example answers its switch by showing what changed, on the existing tiers only.
+ * Things arrive on the 260ms state tier (standard curve), leave on the 160ms dismiss tier (exit
+ * curve), and sizes settle on the standard spring. With animations removed every change snaps.
+ */
+private fun <T> exampleEnter(
+    animate: Boolean,
+    millis: Int = DesignTokens.Motion.standardMillis
+): FiniteAnimationSpec<T> =
+    if (animate) tween(millis, easing = DesignTokens.Motion.standardEasing) else snap()
+
+private fun <T> exampleExit(animate: Boolean): FiniteAnimationSpec<T> =
+    if (animate) tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing) else snap()
+
+private fun exampleResize(animate: Boolean): FiniteAnimationSpec<IntSize> =
+    if (animate) DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold) else snap()
+
+/** Holds the last [value] that [shows] accepted, so content leaving on a transition keeps drawing it. */
+@Composable
+private fun <T> rememberLastShown(value: T, shows: (T) -> Boolean): T {
+    val last = remember { LastShown(value) }
+    if (shows(value)) last.value = value
+    return last.value
+}
+
+private class LastShown<T>(var value: T)
+
+/** Where the mini mic and UnBlock pill sit inside their cluster, in px from the cluster's left edge. */
+internal data class HandClusterOffsets(val mic: Int, val pill: Int)
+
+/**
+ * The cluster at [progress] between Left (0: mic outermost on the left) and Right (1: mic outermost
+ * on the right). The cluster keeps its width throughout; the mic crosses beneath the pill.
+ */
+internal fun dominantHandClusterOffsets(
+    micWidth: Int,
+    pillWidth: Int,
+    gap: Int,
+    progress: Float
+): HandClusterOffsets {
+    val p = progress.coerceIn(0f, 1f)
+    return HandClusterOffsets(
+        mic = ((pillWidth + gap) * p).roundToInt(),
+        pill = ((micWidth + gap) * (1f - p)).roundToInt()
+    )
+}
+
+/** Left edge of a [childWidth] item glided [progress] of the way across [availableWidth]. */
+internal fun dominantHandGlideOffset(availableWidth: Int, childWidth: Int, progress: Float): Int =
+    ((availableWidth - childWidth).coerceAtLeast(0) * progress.coerceIn(0f, 1f)).roundToInt()
+
 @Composable
 private fun exampleBorderColor(): androidx.compose.ui.graphics.Color {
     val appearance = LocalAppAppearance.current
@@ -159,53 +254,80 @@ private fun ExampleStatePill(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val animate = LocalAnimationsEnabled.current
+    val fill by animateColorAsState(
+        targetValue = if (active) colorScheme.primary else colorScheme.surfaceContainerHigh,
+        animationSpec = exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
+        label = "examplePillFill"
+    )
+    val ink by animateColorAsState(
+        targetValue = if (active) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+        animationSpec = exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
+        label = "examplePillInk"
+    )
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(DesignTokens.Radius.pill),
-        color = if (active) colorScheme.primary else colorScheme.surfaceContainerHigh,
-        contentColor = if (active) colorScheme.onPrimary else colorScheme.onSurfaceVariant
+        color = fill,
+        contentColor = ink
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (active) {
+            // The tick opens from the pill's leading edge as the fill inks, and folds back on Off.
+            AnimatedVisibility(
+                visible = active,
+                enter = expandHorizontally(
+                    exampleEnter(animate, DesignTokens.Motion.feedbackMillis),
+                    expandFrom = Alignment.Start
+                ) + fadeIn(exampleEnter(animate, DesignTokens.Motion.feedbackMillis)),
+                exit = shrinkHorizontally(exampleExit(animate), shrinkTowards = Alignment.Start) +
+                    fadeOut(exampleExit(animate))
+            ) {
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.padding(end = 4.dp).size(13.dp)
                 )
             }
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-            )
+            AnimatedContent(
+                targetState = label,
+                transitionSpec = {
+                    fadeIn(exampleEnter(animate)) togetherWith fadeOut(exampleExit(animate)) using
+                        SizeTransform(clip = false) { _, _ -> exampleResize(animate) }
+                },
+                label = "examplePillLabel"
+            ) { text ->
+                Text(
+                    text = text,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                )
+            }
         }
     }
 }
 
+/**
+ * Shared anatomy for every Editor & Analysis example: one bordered card with an "Example" header
+ * and a single live state pill, one preview stage showing only the current state, and a caption.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsOnOffExampleBox(
+private fun SettingsExampleBox(
     state: EditorExampleState,
-    enabled: Boolean,
+    active: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
-    onStatusNote: String? = null,
-    onContent: @Composable () -> Unit,
-    offContent: @Composable () -> Unit
+    statusNote: String? = null,
+    content: @Composable () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val appearance = LocalAppAppearance.current
-    val subtleColor = subtleColorFor(appearance)
-    val borderColor = exampleBorderColor()
-    val dividerColor = if (LocalHighTextContrastEnabled.current) {
-        outlineStrongColorFor(appearance)
-    } else {
-        colorScheme.outlineVariant
-    }
+    val subtleColor = subtleColorFor(LocalAppAppearance.current)
+    val animate = LocalAnimationsEnabled.current
+    val shownNote = rememberLastShown(statusNote) { it != null }
 
     // One combined description avoids UI test and screen-reader ambiguity with control labels above.
     Surface(
@@ -215,43 +337,74 @@ private fun SettingsOnOffExampleBox(
             .clearAndSetSemantics { contentDescription = state.accessibilityDescription },
         shape = RoundedCornerShape(DesignTokens.Radius.lg),
         color = colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, exampleBorderColor())
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+        Column(
+            modifier = Modifier.padding(ExampleBoxPadding),
+            verticalArrangement = Arrangement.spacedBy(ExampleBoxSpacing)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    ExampleStatePill(label = "On", active = enabled)
-                    if (onStatusNote != null) {
+                    Text(
+                        text = "Example",
+                        fontSize = ExampleSupportSize,
+                        lineHeight = ExampleSupportLineHeight,
+                        fontWeight = FontWeight.Medium,
+                        color = subtleColor
+                    )
+                    AnimatedVisibility(
+                        visible = statusNote != null,
+                        enter = fadeIn(exampleEnter(animate)) +
+                            expandIn(exampleEnter(animate), expandFrom = Alignment.TopStart),
+                        exit = fadeOut(exampleExit(animate)) +
+                            shrinkOut(exampleExit(animate), shrinkTowards = Alignment.TopStart)
+                    ) {
                         Text(
-                            text = onStatusNote,
-                            fontSize = 11.sp,
+                            text = shownNote.orEmpty(),
+                            fontSize = ExampleSupportSize,
+                            lineHeight = ExampleSupportLineHeight,
                             color = subtleColor
                         )
                     }
                 }
-                onContent()
+                ExampleStatePill(label = state.badge, active = active)
             }
 
-            HorizontalDivider(thickness = 1.dp, color = dividerColor)
-
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+                    .background(colorScheme.background, RoundedCornerShape(DesignTokens.Radius.sm))
+                    .padding(ExampleStagePadding)
             ) {
-                ExampleStatePill(label = "Off", active = !enabled)
-                offContent()
+                content()
+            }
+
+            // The caption cross-fades in place; a change in its line count settles on the spring.
+            AnimatedContent(
+                targetState = state.caption,
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.TopStart,
+                transitionSpec = {
+                    fadeIn(exampleEnter(animate)) togetherWith fadeOut(exampleExit(animate)) using
+                        SizeTransform { _, _ -> exampleResize(animate) }
+                },
+                label = "exampleCaption"
+            ) { caption ->
+                Text(
+                    text = caption,
+                    fontSize = ExampleSupportSize,
+                    lineHeight = ExampleSupportLineHeight,
+                    color = subtleColor
+                )
             }
         }
     }
@@ -267,13 +420,19 @@ private fun LyricsSampleText(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalAppAppearance.current.isDark
-    val animationsEnabled = LocalAnimationsEnabled.current
+    val animate = LocalAnimationsEnabled.current
     val density = LocalDensity.current
     val analyzed = rememberAnalysisText(
         text = text,
         enabled = rhymeEnabled,
         syllablesEnabled = syllablesEnabled
     )
+    val currentAnalyzed by rememberUpdatedState(analyzed)
+    // The first colouring after the page opens lands without motion; later switch changes dissolve.
+    var settled by remember { mutableStateOf(false) }
+    if (!settled && (!(rhymeEnabled || syllablesEnabled) || analyzed.spanStyles.isNotEmpty())) {
+        SideEffect { settled = true }
+    }
     val underlineActive = rhymeEnabled && syllablesEnabled
     val underlineAnalysis = remember(text, underlineActive) {
         analyzeSyllableUnderlines(text, enabled = underlineActive)
@@ -281,32 +440,63 @@ private fun LyricsSampleText(
     val underlineSpans = remember(underlineAnalysis, isDark) {
         colorSyllableUnderlines(underlineAnalysis, isDark)
     }
+    // Switched off, the underlines retract along the lines they drew instead of vanishing first.
+    val shownUnderlines = rememberLastShown(underlineSpans) { it.isNotEmpty() }
+    val underlineReveal = animateFloatAsState(
+        targetValue = if (underlineActive) 1f else 0f,
+        animationSpec = if (underlineActive) exampleEnter(animate) else exampleExit(animate),
+        label = "exampleUnderlineReveal"
+    )
     val underlineMotion = rememberSyllableUnderlineMotion(motionKey)
     val underlineGap = with(density) { DesignTokens.Editor.syllableUnderlineGap.toPx() }
     val underlineWidth = with(density) { DesignTokens.Editor.syllableUnderlineWidth.toPx() }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
 
+    val underlineBottomReserve = DesignTokens.Editor.syllableUnderlineGap + DesignTokens.Editor.syllableUnderlineWidth
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = if (underlineActive) 3.dp else 0.dp)
+            .animateContentSize(exampleResize(animate))
+            .padding(bottom = if (underlineActive) underlineBottomReserve else 0.dp)
     ) {
-        Text(
-            text = analyzed,
-            fontSize = 14.sp,
-            lineHeight = 22.sp,
-            color = colorScheme.onSurface,
-            onTextLayout = { textLayout = it }
-        )
+        // Plain ink and the analysis colours dissolve into each other in place, on one baseline.
+        Crossfade(
+            targetState = analyzed,
+            animationSpec = if (settled) exampleEnter(animate) else snap(),
+            label = "exampleLyricInk"
+        ) { shown ->
+            Text(
+                text = shown,
+                fontSize = ExampleSampleSize,
+                lineHeight = ExampleSampleLineHeight,
+                color = colorScheme.onSurface,
+                // Underlines follow the layout of the text being shown, not one fading out.
+                onTextLayout = { layout -> if (layout.layoutInput.text == currentAnalyzed) textLayout = layout }
+            )
+        }
         Box(
             Modifier
                 .matchParentSize()
                 .graphicsLayer()
+                // Drawn left to right like a pen stroke on the state tier; retracts on the dismiss tier.
+                // Underlines draw below the text line (lineBottom + underlineGap), so extend the
+                // clip rect vertically and horizontally for round stroke caps.
+                .drawWithContent {
+                    val reveal = underlineReveal.value
+                    if (reveal > 0f) {
+                        clipRect(
+                            left = -underlineWidth,
+                            top = 0f,
+                            right = (size.width + underlineWidth) * reveal,
+                            bottom = size.height + underlineGap + underlineWidth
+                        ) { this@drawWithContent.drawContent() }
+                    }
+                }
                 .syllableUnderlines(
                     text = text,
-                    spans = underlineSpans,
+                    spans = shownUnderlines,
                     motion = underlineMotion,
-                    animate = animationsEnabled,
+                    animate = animate,
                     textLayoutResult = { textLayout },
                     underlineGap = underlineGap,
                     strokeWidth = underlineWidth
@@ -322,97 +512,86 @@ internal fun DominantHandExampleBox(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val subtleColor = subtleColorFor(LocalAppAppearance.current)
+    val animate = LocalAnimationsEnabled.current
     val state = remember(dominantHand) { dominantHandExampleState(dominantHand) }
-    val clusterArrangement = if (dominantHand == DominantHand.LEFT) Arrangement.Start else Arrangement.End
+    // 0 is Left, 1 is Right: the counts and the UnBlock + mic cluster glide across the page together.
+    val glide = animateFloatAsState(
+        targetValue = if (dominantHand == DominantHand.RIGHT) 1f else 0f,
+        animationSpec = if (animate) DesignTokens.Motion.standardSpring() else snap(),
+        label = "dominantHandGlide"
+    )
     val barShape = RoundedCornerShape(DesignTokens.Radius.xs)
 
-    Surface(
+    SettingsExampleBox(
+        state = state,
+        active = true,
+        testTag = "editorDominantHandExample",
         modifier = modifier
-            .fillMaxWidth()
-            .testTag("editorDominantHandExample")
-            .clearAndSetSemantics { contentDescription = state.accessibilityDescription },
-        shape = RoundedCornerShape(DesignTokens.Radius.lg),
-        color = colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, exampleBorderColor())
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
-        ) {
-            Row(
+        // Keep physical left/right preview order even under RTL locales.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Example",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = subtleColor
-                )
-                ExampleStatePill(label = state.badge, active = true)
-            }
-
-            // Keep physical left/right preview order even under RTL locales; single outer border only.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colorScheme.background, RoundedCornerShape(DesignTokens.Radius.sm))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = clusterArrangement
-                    ) {
-                        Text(
-                            text = "14w · 21s",
-                            fontSize = 11.sp,
-                            color = subtleColor
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.72f)
-                                .height(6.dp)
-                                .background(colorScheme.surfaceContainerHighest, barShape)
-                        )
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.52f)
-                                .height(6.dp)
-                                .background(colorScheme.surfaceContainerHigh, barShape)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = clusterArrangement,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (dominantHand == DominantHand.LEFT) {
-                                MiniMicBadge()
-                                MiniUnBlockPill()
-                            } else {
-                                MiniUnBlockPill()
-                                MiniMicBadge()
-                            }
-                        }
-                    }
+                HandGlide(progress = { glide.value }) {
+                    Text(
+                        text = "14w · 21s",
+                        fontSize = ExampleSupportSize,
+                        lineHeight = ExampleSupportLineHeight,
+                        color = subtleColor
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(6.dp)
+                            .background(colorScheme.surfaceContainerHighest, barShape)
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.52f)
+                            .height(6.dp)
+                            .background(colorScheme.surfaceContainerHigh, barShape)
+                    )
+                }
+                HandGlide(progress = { glide.value }) {
+                    HandCluster(progress = { glide.value })
                 }
             }
+        }
+    }
+}
 
-            Text(
-                text = state.caption,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = subtleColor
-            )
+/** Places its one child [progress] of the way across the stage, read at layout time only. */
+@Composable
+private fun HandGlide(progress: () -> Float, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
+        val child = measurables.first().measure(constraints.copy(minWidth = 0))
+        layout(constraints.maxWidth, child.height) {
+            child.place(dominantHandGlideOffset(constraints.maxWidth, child.width, progress()), 0)
+        }
+    }
+}
+
+/** The mic and UnBlock pill; the mic always ends on the outer edge, crossing beneath the pill. */
+@Composable
+private fun HandCluster(progress: () -> Float) {
+    Layout(content = {
+        MiniMicBadge()
+        MiniUnBlockPill()
+    }) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val mic = measurables[0].measure(loose)
+        val pill = measurables[1].measure(loose)
+        val gap = DesignTokens.Spacing.sm.roundToPx()
+        val height = maxOf(mic.height, pill.height)
+        layout(mic.width + gap + pill.width, height) {
+            val offsets = dominantHandClusterOffsets(mic.width, pill.width, gap, progress())
+            // Placed first, so it is drawn beneath the pill.
+            mic.place(offsets.mic, (height - mic.height) / 2)
+            pill.place(offsets.pill, (height - pill.height) / 2)
         }
     }
 }
@@ -423,19 +602,20 @@ private fun MiniUnBlockPill() {
     Row(
         modifier = Modifier
             .background(colorScheme.primary, RoundedCornerShape(DesignTokens.Radius.pill))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Default.Edit,
             contentDescription = null,
             tint = colorScheme.onPrimary,
-            modifier = Modifier.size(11.dp)
+            modifier = Modifier.size(14.dp)
         )
         Text(
             text = "UnBlock",
-            fontSize = 11.sp,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
             fontWeight = FontWeight.SemiBold,
             color = colorScheme.onPrimary
         )
@@ -447,7 +627,7 @@ private fun MiniMicBadge() {
     val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .size(26.dp)
+            .size(30.dp)
             .background(colorScheme.surfaceContainerHighest, CircleShape),
         contentAlignment = Alignment.Center
     ) {
@@ -455,8 +635,40 @@ private fun MiniMicBadge() {
             imageVector = Icons.Default.Mic,
             contentDescription = null,
             tint = colorScheme.onSurface,
-            modifier = Modifier.size(13.dp)
+            modifier = Modifier.size(16.dp)
         )
+    }
+}
+
+@Composable
+private fun SerifSampleLine(text: AnnotatedString) {
+    Text(
+        text = text,
+        fontFamily = FontFamily.Serif,
+        fontSize = ExampleSampleSize,
+        lineHeight = ExampleSampleLineHeight,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+/**
+ * A secondary row that opens beneath an anchored sample line with the Settings disclosure grammar:
+ * it opens from the line over the settle tier while fading in on the state tier, and closes and
+ * fades on the dismiss tier.
+ */
+@Composable
+private fun ExampleRevealBelow(visible: Boolean, content: @Composable () -> Unit) {
+    val animate = LocalAnimationsEnabled.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            exampleEnter(animate, DesignTokens.Motion.settleMillis),
+            expandFrom = Alignment.Top
+        ) + fadeIn(exampleEnter(animate)),
+        exit = shrinkVertically(exampleExit(animate), shrinkTowards = Alignment.Top) +
+            fadeOut(exampleExit(animate))
+    ) {
+        Box(Modifier.padding(top = DesignTokens.Spacing.xs)) { content() }
     }
 }
 
@@ -466,7 +678,6 @@ internal fun SyllableGuideExampleBox(
     isRhymeHighlightEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val state = remember(isSyllableColoringEnabled, isRhymeHighlightEnabled) {
         syllableGuideExampleState(
             enabled = isSyllableColoringEnabled,
@@ -474,29 +685,23 @@ internal fun SyllableGuideExampleBox(
         )
     }
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = isSyllableColoringEnabled,
+        active = isSyllableColoringEnabled,
         testTag = "editorSyllableGuideExample",
         modifier = modifier,
-        onStatusNote = if (isRhymeHighlightEnabled) "Underlined with Rhyme Families" else null,
-        onContent = {
-            LyricsSampleText(
-                text = EDITOR_SYLLABLE_EXAMPLE,
-                rhymeEnabled = isRhymeHighlightEnabled,
-                syllablesEnabled = true,
-                motionKey = "settingsSyllableGuideExample"
-            )
-        },
-        offContent = {
-            Text(
-                text = EDITOR_SYLLABLE_EXAMPLE,
-                fontSize = 14.sp,
-                lineHeight = 22.sp,
-                color = colorScheme.onSurface
-            )
-        }
-    )
+        statusNote = syllableGuideStatusNote(
+            enabled = isSyllableColoringEnabled,
+            rhymesEnabled = isRhymeHighlightEnabled
+        )
+    ) {
+        LyricsSampleText(
+            text = EDITOR_SYLLABLE_EXAMPLE,
+            rhymeEnabled = isSyllableColoringEnabled && isRhymeHighlightEnabled,
+            syllablesEnabled = isSyllableColoringEnabled,
+            motionKey = "settingsSyllableGuideExample"
+        )
+    }
 }
 
 @Composable
@@ -504,33 +709,23 @@ internal fun RhymeFamiliesExampleBox(
     isRhymeHighlightEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val state = remember(isRhymeHighlightEnabled) {
         rhymeFamiliesExampleState(enabled = isRhymeHighlightEnabled)
     }
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = isRhymeHighlightEnabled,
+        active = isRhymeHighlightEnabled,
         testTag = "editorRhymeFamiliesExample",
-        modifier = modifier,
-        onContent = {
-            LyricsSampleText(
-                text = EDITOR_RHYME_EXAMPLE,
-                rhymeEnabled = true,
-                syllablesEnabled = false,
-                motionKey = "settingsRhymeFamiliesExample"
-            )
-        },
-        offContent = {
-            Text(
-                text = EDITOR_RHYME_EXAMPLE,
-                fontSize = 14.sp,
-                lineHeight = 22.sp,
-                color = colorScheme.onSurface
-            )
-        }
-    )
+        modifier = modifier
+    ) {
+        LyricsSampleText(
+            text = EDITOR_RHYME_EXAMPLE,
+            rhymeEnabled = isRhymeHighlightEnabled,
+            syllablesEnabled = false,
+            motionKey = "settingsRhymeFamiliesExample"
+        )
+    }
 }
 
 @Composable
@@ -540,48 +735,50 @@ internal fun WholeSongContextExampleBox(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val subtleColor = subtleColorFor(LocalAppAppearance.current)
+    val animate = LocalAnimationsEnabled.current
+    val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
     val state = remember(useWholeSongContext) {
         wholeSongContextExampleState(enabled = useWholeSongContext)
     }
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = useWholeSongContext,
+        active = useWholeSongContext,
         testTag = "editorWholeSongContextExample",
-        modifier = modifier,
-        onContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        modifier = modifier
+    ) {
+        // The caption states the rule; the stage shows the context snippet the assistant receives.
+        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)) {
+            Text(
+                text = EDITOR_ASSISTANT_CONTEXT_HEADING,
+                fontSize = ExampleSupportSize,
+                lineHeight = ExampleSupportLineHeight,
+                fontWeight = FontWeight.Medium,
+                color = subtleColor
+            )
+            // Widening the scope lifts the whole-song line in from below; narrowing it settles the
+            // stanza line in from above. The heading stays put.
+            AnimatedContent(
+                targetState = useWholeSongContext,
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.TopStart,
+                transitionSpec = {
+                    val from = if (targetState) rise else -rise
+                    (fadeIn(exampleEnter(animate)) + slideInVertically(exampleEnter(animate)) { from }) togetherWith
+                        fadeOut(exampleExit(animate)) using
+                        SizeTransform { _, _ -> exampleResize(animate) }
+                },
+                label = "exampleAssistantScope"
+            ) { wholeSong ->
                 Text(
-                    text = "Sends full song",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = if (wholeSong) EDITOR_ASSISTANT_CONTEXT_LINE else EDITOR_ASSISTANT_STANZA_LINE,
+                    fontSize = ExampleSampleSize,
+                    lineHeight = ExampleSampleLineHeight,
                     color = colorScheme.onSurface
-                )
-                Text(
-                    text = EDITOR_ASSISTANT_CONTEXT_LINE,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = subtleColor
-                )
-            }
-        },
-        offContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Current stanza & theme only",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colorScheme.onSurface
-                )
-                Text(
-                    text = "Earlier verses stay local.",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = subtleColor
                 )
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -589,38 +786,23 @@ internal fun StressIpaExampleBox(
     isStressPreviewEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val state = remember(isStressPreviewEnabled) {
         stressIpaExampleState(enabled = isStressPreviewEnabled)
     }
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = isStressPreviewEnabled,
+        active = isStressPreviewEnabled,
         testTag = "editorStressIpaExample",
-        modifier = modifier,
-        onContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = EDITOR_ASSISTANT_EXAMPLE,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = colorScheme.onSurface
-                )
+        modifier = modifier
+    ) {
+        Column {
+            SerifSampleLine(AnnotatedString(EDITOR_ASSISTANT_EXAMPLE))
+            ExampleRevealBelow(visible = isStressPreviewEnabled) {
                 ProsodyPreview(text = EDITOR_ASSISTANT_EXAMPLE)
             }
-        },
-        offContent = {
-            Text(
-                text = EDITOR_ASSISTANT_EXAMPLE,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = colorScheme.onSurface
-            )
         }
-    )
+    }
 }
 
 @Composable
@@ -628,75 +810,72 @@ internal fun HighlightRhymesExampleBox(
     isHighlightEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val appearance = LocalAppAppearance.current
+    val animate = LocalAnimationsEnabled.current
+    val ink = MaterialTheme.colorScheme.onSurface
     val state = remember(isHighlightEnabled) {
         highlightRhymesExampleState(enabled = isHighlightEnabled)
     }
-    val highlightedLine = remember(appearance.isDark) {
-        rhymeMatchAnnotated(EDITOR_ASSISTANT_EXAMPLE, rhymeMatchColor(appearance.isDark))
+    // Only the end word's colour moves; "Beneath the " never re-lays out.
+    val wordColor by animateColorAsState(
+        targetValue = if (isHighlightEnabled) rhymeMatchColor(appearance.isDark) else ink,
+        animationSpec = if (isHighlightEnabled) exampleEnter(animate) else exampleExit(animate),
+        label = "exampleRhymeMatch"
+    )
+    // The word keeps its weight and underline until the colour has drained back to ink.
+    val marked = isHighlightEnabled || wordColor != ink
+    val line = remember(marked, wordColor) {
+        if (marked) rhymeMatchAnnotated(EDITOR_ASSISTANT_EXAMPLE, wordColor) else AnnotatedString(EDITOR_ASSISTANT_EXAMPLE)
     }
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = isHighlightEnabled,
+        active = isHighlightEnabled,
         testTag = "editorHighlightRhymesExample",
-        modifier = modifier,
-        onContent = {
-            Text(
-                text = highlightedLine,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = colorScheme.onSurface
-            )
-        },
-        offContent = {
-            Text(
-                text = EDITOR_ASSISTANT_EXAMPLE,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = colorScheme.onSurface
-            )
-        }
-    )
+        modifier = modifier
+    ) {
+        SerifSampleLine(line)
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BeatGridExampleBox(
     isBeatGridEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val stacked = LocalDensity.current.fontScale >= 1.5f
     val state = remember(isBeatGridEnabled) {
         beatGridExampleState(enabled = isBeatGridEnabled)
     }
     val sampleBeatLine = remember {
         BeatGrid.compute(EDITOR_ASSISTANT_EXAMPLE, bpm = EDITOR_BEAT_GRID_EXAMPLE_BPM).lines.first()
     }
+    val fitColor = beatGridFitColor(sampleBeatLine.fit)
 
-    SettingsOnOffExampleBox(
+    SettingsExampleBox(
         state = state,
-        enabled = isBeatGridEnabled,
+        active = isBeatGridEnabled,
         testTag = "editorBeatGridExample",
-        modifier = modifier,
-        onContent = {
-            BeatGridLineRow(
-                line = sampleBeatLine,
-                bpm = EDITOR_BEAT_GRID_EXAMPLE_BPM,
-                stacked = stacked
-            )
-        },
-        offContent = {
-            Text(
-                text = EDITOR_ASSISTANT_EXAMPLE,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = colorScheme.onSurface
-            )
+        modifier = modifier
+    ) {
+        // The suggestion line stays anchored; the beat bar and fit open beneath it.
+        Column {
+            SerifSampleLine(AnnotatedString(EDITOR_ASSISTANT_EXAMPLE))
+            ExampleRevealBelow(visible = isBeatGridEnabled) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    BeatSegments(beats = sampleBeatLine.beats, beatsPerBar = 4, color = fitColor)
+                    BeatGridMetrics(
+                        line = sampleBeatLine,
+                        bpm = EDITOR_BEAT_GRID_EXAMPLE_BPM,
+                        color = fitColor,
+                        stacked = true
+                    )
+                }
+            }
         }
-    )
+    }
 }

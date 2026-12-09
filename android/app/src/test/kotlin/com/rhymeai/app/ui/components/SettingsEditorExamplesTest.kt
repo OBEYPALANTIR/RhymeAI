@@ -9,6 +9,7 @@ import com.rhymeai.app.util.ProsodyAnalyzer
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SettingsEditorExamplesTest {
@@ -60,6 +61,33 @@ class SettingsEditorExamplesTest {
     }
 
     @Test
+    fun `syllable guide status note appears only while the live preview shows underlines`() {
+        assertNull(syllableGuideStatusNote(enabled = false, rhymesEnabled = false))
+        assertNull(syllableGuideStatusNote(enabled = false, rhymesEnabled = true))
+        assertNull(syllableGuideStatusNote(enabled = true, rhymesEnabled = false))
+        assertEquals(
+            "Underlined with Rhyme Families",
+            syllableGuideStatusNote(enabled = true, rhymesEnabled = true)
+        )
+    }
+
+    @Test
+    fun `single state example descriptions carry title badge and live caption`() {
+        val cases = listOf(
+            "Dominant hand" to dominantHandExampleState(DominantHand.LEFT),
+            "Syllable Guide" to syllableGuideExampleState(enabled = true, rhymesEnabled = false),
+            "Rhyme Families" to rhymeFamiliesExampleState(enabled = false),
+            "Whole Song Context" to wholeSongContextExampleState(enabled = false),
+            "Stress + IPA" to stressIpaExampleState(enabled = true),
+            "Highlight Suggestion Rhymes" to highlightRhymesExampleState(enabled = false),
+            "Beat Grid" to beatGridExampleState(enabled = true)
+        )
+        for ((title, state) in cases) {
+            assertEquals("$title example: ${state.badge}. ${state.caption}", state.accessibilityDescription)
+        }
+    }
+
+    @Test
     fun `sample lines cover all syllable buckets two rhyme families and beat grid prosody`() {
         val asset = sequenceOf(
             "../../shared/pronunciation/cmudict-rhymeai.tsv",
@@ -92,5 +120,32 @@ class SettingsEditorExamplesTest {
         assertEquals(4, prosody.syllableCount)
         assertTrue(prosody.feet.isNotBlank())
         assertTrue(prosody.ipa.isNotBlank())
+    }
+
+    @Test
+    fun `dominant hand glide keeps the mic on the outer edge and the cluster one width`() {
+        val mic = 30
+        val pill = 96
+        val gap = 8
+
+        val left = dominantHandClusterOffsets(mic, pill, gap, progress = 0f)
+        assertEquals(HandClusterOffsets(mic = 0, pill = mic + gap), left)
+
+        val right = dominantHandClusterOffsets(mic, pill, gap, progress = 1f)
+        assertEquals(HandClusterOffsets(mic = pill + gap, pill = 0), right)
+
+        // Mid-glide both stay inside the cluster, and spring overshoot never pushes past either edge.
+        val clusterWidth = mic + gap + pill
+        listOf(-0.05f, 0.25f, 0.5f, 0.75f, 1.05f).forEach { progress ->
+            val offsets = dominantHandClusterOffsets(mic, pill, gap, progress)
+            assertTrue(offsets.mic in 0..(clusterWidth - mic), "mic at $progress")
+            assertTrue(offsets.pill in 0..(clusterWidth - pill), "pill at $progress")
+        }
+        assertEquals(left, dominantHandClusterOffsets(mic, pill, gap, progress = -0.05f))
+        assertEquals(right, dominantHandClusterOffsets(mic, pill, gap, progress = 1.05f))
+
+        assertEquals(0, dominantHandGlideOffset(availableWidth = 300, childWidth = 134, progress = 0f))
+        assertEquals(166, dominantHandGlideOffset(availableWidth = 300, childWidth = 134, progress = 1.05f))
+        assertEquals(0, dominantHandGlideOffset(availableWidth = 100, childWidth = 134, progress = 1f))
     }
 }
