@@ -9,13 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -149,7 +150,14 @@ fun SuggestionCard(
             modifier = Modifier.fillMaxWidth().padding(start = DesignTokens.Rhythm.related, end = DesignTokens.Rhythm.related, bottom = DesignTokens.Rhythm.tight),
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.tight)
         ) {
-            FilledTonalButton(onClick = onUse, modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget)) {
+            Button(
+                onClick = onUse,
+                modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colorScheme.tertiary,
+                    contentColor = colorScheme.onTertiary
+                )
+            ) {
                 Text("Use line")
             }
             onKeep?.let { keep ->
