@@ -46,7 +46,8 @@ struct AssistantPanelView: View {
             }
         }
         .sheet(isPresented: $showModelSetup) {
-            SettingsView()
+            // Model setup lands on AI & Models, with the hub one Back away.
+            SettingsView(initialDestination: .aiModels)
         }
         .sheet(item: $activeHelp) { help in
             FeatureHelpSheet(help: help)
