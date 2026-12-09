@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -1240,7 +1241,7 @@ private fun EditorTogglesSection(
     }
 }
 
-/** One Editor & Analysis group: a `title-md` heading, then its items spaced `lg` apart. */
+/** One Editor & Analysis group: a bold 22sp heading over its 16sp rows, items spaced `lg` apart. */
 @Composable
 private fun EditorSection(
     title: String,
@@ -1250,9 +1251,9 @@ private fun EditorSection(
     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
             title,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.Bold,
             color = colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
@@ -1295,36 +1296,40 @@ private fun EditorToggleRow(
     switchColors: androidx.compose.material3.SwitchColors,
     colorScheme: androidx.compose.material3.ColorScheme
 ) {
+    // The (?) sits beside the title but outside the toggleable label, so tapping it opens help
+    // without flipping the switch. The label carries the switch semantics for tests and TalkBack;
+    // the Switch stays tappable but is hidden from accessibility to avoid a duplicate node.
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1f)
-                .heightIn(min = DesignTokens.Touch.minTarget)
-                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+            modifier = Modifier.weight(1f).padding(end = DesignTokens.Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 label,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(min = DesignTokens.Touch.minTarget)
+                    .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                    .wrapContentHeight(Alignment.CenterVertically),
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.Medium,
                 color = colorScheme.onSurface
             )
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-                modifier = Modifier.clearAndSetSemantics { },
-                colors = switchColors
+            HelpButton(
+                onClick = { onHelp(help) },
+                tint = colorScheme.onSurfaceVariant,
+                contentDescription = "$label help"
             )
         }
-        HelpButton(
-            onClick = { onHelp(help) },
-            tint = colorScheme.onSurfaceVariant,
-            contentDescription = "$label help"
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.clearAndSetSemantics { },
+            colors = switchColors
         )
     }
 }

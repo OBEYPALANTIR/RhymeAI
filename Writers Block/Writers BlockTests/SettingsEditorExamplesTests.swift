@@ -9,10 +9,8 @@ struct SettingsEditorExamplesTests {
         let left = EditorExampleCopy.dominantHandState(.left)
         let right = EditorExampleCopy.dominantHandState(.right)
 
-        #expect(left.badge == "Left")
-        #expect(left.caption.contains("left"))
-        #expect(right.badge == "Right")
-        #expect(right.caption.contains("right"))
+        #expect(left.accessibilityValue == "Left. UnBlock, mic, and counts sit on the left.")
+        #expect(right.accessibilityValue == "Right. UnBlock, mic, and counts sit on the right.")
     }
 
     @Test
@@ -21,14 +19,11 @@ struct SettingsEditorExamplesTests {
         let coloredWords = EditorExampleCopy.syllableGuideState(enabled: true, rhymesEnabled: false)
         let underlined = EditorExampleCopy.syllableGuideState(enabled: true, rhymesEnabled: true)
 
-        #expect(off.badge == "Off")
-        #expect(off.caption.contains("no syllable marks"))
+        #expect(off.accessibilityValue == "Off. Plain lyrics with no syllable marks.")
 
-        #expect(coloredWords.badge == "On")
         #expect(coloredWords.caption.contains("colored by syllable count"))
 
-        #expect(underlined.badge == "On")
-        #expect(underlined.caption.contains("underlines"))
+        #expect(underlined.accessibilityValue == "On. Colored syllable underlines beneath words.")
     }
 
     @Test
@@ -44,22 +39,22 @@ struct SettingsEditorExamplesTests {
 
     @Test
     func rhymeAndAssistantToggleStatesTrackOnAndOff() {
-        #expect(EditorExampleCopy.rhymeFamiliesState(enabled: true).badge == "On")
-        #expect(EditorExampleCopy.rhymeFamiliesState(enabled: false).badge == "Off")
+        #expect(EditorExampleCopy.rhymeFamiliesState(enabled: true).stateLabel == "On")
+        #expect(EditorExampleCopy.rhymeFamiliesState(enabled: false).stateLabel == "Off")
 
-        #expect(EditorExampleCopy.wholeSongContextState(enabled: true).badge == "On")
-        #expect(EditorExampleCopy.wholeSongContextState(enabled: false).badge == "Off")
+        #expect(EditorExampleCopy.wholeSongContextState(enabled: true).stateLabel == "On")
+        #expect(EditorExampleCopy.wholeSongContextState(enabled: false).stateLabel == "Off")
 
-        #expect(EditorExampleCopy.stressIpaState(enabled: true).badge == "On")
-        #expect(EditorExampleCopy.stressIpaState(enabled: false).badge == "Off")
+        #expect(EditorExampleCopy.stressIpaState(enabled: true).stateLabel == "On")
+        #expect(EditorExampleCopy.stressIpaState(enabled: false).stateLabel == "Off")
 
-        #expect(EditorExampleCopy.highlightRhymesState(enabled: true).badge == "On")
-        #expect(EditorExampleCopy.highlightRhymesState(enabled: false).badge == "Off")
+        #expect(EditorExampleCopy.highlightRhymesState(enabled: true).stateLabel == "On")
+        #expect(EditorExampleCopy.highlightRhymesState(enabled: false).stateLabel == "Off")
 
         let gridOn = EditorExampleCopy.beatGridState(enabled: true)
-        #expect(gridOn.badge == "On")
+        #expect(gridOn.stateLabel == "On")
         #expect(gridOn.caption.contains("\(EditorExampleCopy.beatGridSampleBpm) BPM"))
-        #expect(EditorExampleCopy.beatGridState(enabled: false).badge == "Off")
+        #expect(EditorExampleCopy.beatGridState(enabled: false).stateLabel == "Off")
     }
 
     @Test

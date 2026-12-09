@@ -477,6 +477,7 @@ struct SettingsLocalModelSection: View {
 struct SettingsEditorSection: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var activeHelp: FeatureHelp?
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
 
@@ -568,7 +569,17 @@ struct SettingsEditorSection: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: SettingsMetrics.sectionHeadingSpacing) {
-            SettingsSectionTitle(title, systemImage: systemImage)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(title)
+                } else {
+                    Label(title, systemImage: systemImage)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .font(.title3.bold())
+            .foregroundStyle(appearance.palette.primaryInk)
+            .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
                 content()
             }
@@ -603,7 +614,7 @@ struct SettingsEditorSection: View {
                     Image(systemName: "questionmark.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.palette.secondaryInk)
-                        .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+                        .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
                 }
                 .buttonStyle(.rhymePress)
                 .accessibilityLabel("\(help.title) help")

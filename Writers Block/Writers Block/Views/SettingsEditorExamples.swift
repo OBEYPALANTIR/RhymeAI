@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct EditorExampleState: Equatable {
-    let badge: String
+    let stateLabel: String
     let caption: String
+
+    var accessibilityValue: String { "\(stateLabel). \(caption)" }
 }
 
 enum EditorExampleCopy {
@@ -25,18 +27,17 @@ enum EditorExampleCopy {
         offCaption: String
     ) -> EditorExampleState {
         EditorExampleState(
-            badge: enabled ? "On" : "Off",
+            stateLabel: enabled ? "On" : "Off",
             caption: enabled ? onCaption : offCaption
         )
     }
 
     static func dominantHandState(_ hand: DominantHand) -> EditorExampleState {
-        let badge = hand.displayName
         let caption: String = switch hand {
         case .left: "UnBlock, mic, and counts sit on the left."
         case .right: "UnBlock, mic, and counts sit on the right."
         }
-        return EditorExampleState(badge: badge, caption: caption)
+        return EditorExampleState(stateLabel: hand.displayName, caption: caption)
     }
 
     static func syllableGuideState(enabled: Bool, rhymesEnabled: Bool) -> EditorExampleState {
@@ -162,38 +163,6 @@ private enum ExampleMotion {
     }
 }
 
-private struct ExampleStatePill: View {
-    @Environment(\.appAppearanceStyle) private var appearance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let label: String
-    let active: Bool
-
-    var body: some View {
-        HStack(spacing: RhymeAITokens.Spacing.xxs) {
-            if active {
-                Image(systemName: "checkmark")
-                    .font(.caption.weight(.bold))
-                    // The tick opens from the pill's leading edge as the fill inks.
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.4, anchor: .leading)))
-            }
-            Text(label)
-                .font(.caption.weight(active ? .semibold : .medium))
-                .contentTransition(.opacity)
-        }
-        .foregroundStyle(active ? appearance.palette.onAction : appearance.palette.primaryInk)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(
-            active ? appearance.palette.action : appearance.palette.raisedSurface,
-            in: Capsule()
-        )
-        // Fill and tick on the feedback tier; a label change alone (Left / Right) on the state tier.
-        .rhymeAnimation(RhymeAITokens.Motion.feedback, value: active)
-        .rhymeAnimation(RhymeAITokens.Motion.state, value: label)
-    }
-}
-
 /// Example well spacing, matched on Android (`ExampleBoxPadding` and friends).
 private enum ExampleBoxMetrics {
     static let padding: CGFloat = 14
@@ -202,12 +171,11 @@ private enum ExampleBoxMetrics {
 }
 
 /// Shared anatomy for every Editor & Analysis example: one bordered well with an "Example" header
-/// and a single live state pill, one preview stage showing only the current state, and a caption.
+/// and an optional status note, one preview stage showing the current state, and a caption.
 private struct SettingsExampleBox<Content: View>: View {
     @Environment(\.appAppearanceStyle) private var appearance
 
     let state: EditorExampleState
-    let active: Bool
     let statusNote: String?
     let accessibilityTitle: String
     let accessibilityIdentifier: String
@@ -215,14 +183,12 @@ private struct SettingsExampleBox<Content: View>: View {
 
     init(
         state: EditorExampleState,
-        active: Bool,
         statusNote: String? = nil,
         accessibilityTitle: String,
         accessibilityIdentifier: String,
         @ViewBuilder content: () -> Content
     ) {
         self.state = state
-        self.active = active
         self.statusNote = statusNote
         self.accessibilityTitle = accessibilityTitle
         self.accessibilityIdentifier = accessibilityIdentifier
@@ -231,21 +197,19 @@ private struct SettingsExampleBox<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ExampleBoxMetrics.spacing) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: RhymeAITokens.Spacing.xs) {
-                    exampleLabel
-                    if let statusNote { noteText(statusNote) }
-                    Spacer(minLength: 0)
-                    ExampleStatePill(label: state.badge, active: active)
-                }
-                VStack(alignment: .leading, spacing: 4) {
+            if let statusNote {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: RhymeAITokens.Spacing.xs) {
                         exampleLabel
-                        Spacer(minLength: 0)
-                        ExampleStatePill(label: state.badge, active: active)
+                        noteText(statusNote)
                     }
-                    if let statusNote { noteText(statusNote) }
+                    VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
+                        exampleLabel
+                        noteText(statusNote)
+                    }
                 }
+            } else {
+                exampleLabel
             }
 
             content
@@ -276,7 +240,7 @@ private struct SettingsExampleBox<Content: View>: View {
         // One combined element keeps assistive tech concise and prevents sample copy from colliding with toggles.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
-        .accessibilityValue("\(state.badge). \(state.caption)")
+        .accessibilityValue(state.accessibilityValue)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
@@ -389,7 +353,6 @@ struct DominantHandExampleBox: View {
 
         SettingsExampleBox(
             state: state,
-            active: true,
             accessibilityTitle: "Dominant hand example",
             accessibilityIdentifier: "editorDominantHandExample"
         ) {
@@ -531,7 +494,6 @@ struct SyllableGuideExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.syllableGuideState(enabled: enabled, rhymesEnabled: rhymesEnabled),
-            active: enabled,
             statusNote: EditorExampleCopy.syllableGuideStatusNote(enabled: enabled, rhymesEnabled: rhymesEnabled),
             accessibilityTitle: "Syllable Guide example",
             accessibilityIdentifier: "editorSyllableGuideExample"
@@ -551,7 +513,6 @@ struct RhymeFamiliesExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.rhymeFamiliesState(enabled: enabled),
-            active: enabled,
             accessibilityTitle: "Rhyme Families example",
             accessibilityIdentifier: "editorRhymeFamiliesExample"
         ) {
@@ -573,7 +534,6 @@ struct WholeSongContextExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.wholeSongContextState(enabled: enabled),
-            active: enabled,
             accessibilityTitle: "Whole Song Context example",
             accessibilityIdentifier: "editorWholeSongContextExample"
         ) {
@@ -615,7 +575,6 @@ struct StressIpaExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.stressIpaState(enabled: enabled),
-            active: enabled,
             accessibilityTitle: "Stress + IPA example",
             accessibilityIdentifier: "editorStressIpaExample"
         ) {
@@ -640,7 +599,6 @@ struct HighlightRhymesExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.highlightRhymesState(enabled: enabled),
-            active: enabled,
             accessibilityTitle: "Highlight Suggestion Rhymes example",
             accessibilityIdentifier: "editorHighlightRhymesExample"
         ) {
@@ -664,7 +622,6 @@ struct BeatGridExampleBox: View {
     var body: some View {
         SettingsExampleBox(
             state: EditorExampleCopy.beatGridState(enabled: enabled),
-            active: enabled,
             accessibilityTitle: "Beat Grid example",
             accessibilityIdentifier: "editorBeatGridExample"
         ) {
