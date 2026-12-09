@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -76,7 +77,7 @@ class DominantHandUiTest {
         openEditor()
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNode(hasText("Editor") and hasClickAction()).performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
         val left = composeRule.onNode(hasText("Left") and hasClickAction())
         val right = composeRule.onNode(hasText("Right") and hasClickAction()).getUnclippedBoundsInRoot()
         assertTrue("Left should read before Right", left.getUnclippedBoundsInRoot().right <= right.left)

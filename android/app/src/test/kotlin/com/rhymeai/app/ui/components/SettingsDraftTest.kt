@@ -1,5 +1,8 @@
 package com.rhymeai.app.ui.components
 
+import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.sync.BackupStatus
+import com.rhymeai.app.data.sync.backupStatusLine
 import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import kotlin.test.Test
@@ -8,6 +11,61 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SettingsDraftTest {
+    @Test
+    fun `model setup opens AI and ordinary Settings opens the hub`() {
+        assertEquals(SettingsPage.HUB, initialSettingsPage(openAiSetup = false))
+        assertEquals(SettingsPage.AI_MODELS, initialSettingsPage(openAiSetup = true))
+    }
+
+    @Test
+    fun `AI summary names the model and marks unsaved changes`() {
+        assertEquals(
+            "Local · On-device model",
+            aiSettingsSubtitle(AIProvider.LOCAL, AIModel.LOCAL_MODEL, null, pending = false)
+        )
+        assertEquals(
+            "Local · Gemma",
+            aiSettingsSubtitle(AIProvider.LOCAL, AIModel.LOCAL_MODEL, "Gemma", pending = false)
+        )
+        assertEquals(
+            "OpenAI · GPT-4o Mini · Unsaved changes",
+            aiSettingsSubtitle(AIProvider.OPENAI, AIModel.GPT_4O_MINI, "Gemma", pending = true)
+        )
+    }
+
+    @Test
+    fun `editor summary counts active switches and names the physical hand`() {
+        assertEquals("3 active · Left hand", editorSettingsSubtitle(DominantHand.LEFT, true, false, true, false, false, true))
+        assertEquals("0 active · Right hand", editorSettingsSubtitle(DominantHand.RIGHT, false, false, false, false, false, false))
+    }
+
+    @Test
+    fun `backup summary reports the connection and relative backup time`() {
+        val now = 120_000L
+        assertEquals("Not connected", backupStatusLine(BackupStatus.NotConnected, now))
+        assertEquals("Last backed up 2 min ago · Google Drive", backupStatusLine(BackupStatus.Connected(0L), now))
+    }
+
+    @Test
+    fun `discard returns the AI summary to the saved settings`() {
+        val currentProvider = AIProvider.GEMINI
+        val currentModel = AIModel.GEMINI_35_FLASH
+        fun summary(draft: AISettingsDraft) = aiSettingsSubtitle(
+            draft.provider ?: currentProvider,
+            draft.model ?: currentModel,
+            localModelName = null,
+            pending = draft.hasPendingChanges(currentProvider, currentModel)
+        )
+        val staged = AISettingsDraft(
+            provider = AIProvider.OPENAI,
+            model = AIModel.GPT_4O_MINI,
+            openaiKey = "test-key",
+            keysToRemove = setOf(AIProvider.CLAUDE)
+        )
+        assertEquals("OpenAI · GPT-4o Mini · Unsaved changes", summary(staged))
+        assertEquals("Gemini · Gemini 3.5 Flash", summary(AISettingsDraft()))
+    }
+
     @Test
     fun `only staged provider model or key changes require confirmation`() {
         assertFalse(pending())

@@ -97,7 +97,7 @@ class SongAnalysisInteractionUiTest {
     fun settingsSeparateLyricToolsFromAssistantToolsAndLabelTapTogglesTheGuide() {
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
         val settingsPage = composeRule.onNodeWithContentDescription("Settings page")
             .assertIsDisplayed()
@@ -111,7 +111,7 @@ class SongAnalysisInteractionUiTest {
             .contains(SemanticsProperties.Heading))
         composeRule.onNodeWithTag("analysisStyleSelector").assertDoesNotExist()
         composeRule.onNodeWithText("Ink Marks").assertDoesNotExist()
-        check(composeRule.onAllNodesWithText("Save Settings").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("applyAISettings").assertDoesNotExist()
 
         composeRule.onNodeWithText("Syllable Guide").assertIsOn()
         composeRule.onNodeWithText("Syllable Guide").performClick()

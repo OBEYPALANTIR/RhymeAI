@@ -226,6 +226,10 @@ class WritingCompanionUiTest {
         composeRule.onNode(hasText("Set up model") and bar).assertIsDisplayed().performClick()
         composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         onMain { assertTrue(vm.showSettingsDialog && vm.settingsOpensAiSetup) }
+        composeRule.onNodeWithText("AI & Models").assertIsDisplayed()
+        composeRule.onNodeWithTag("appearanceSelector").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithTag("appearanceSelector").assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)
