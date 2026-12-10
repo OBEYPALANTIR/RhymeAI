@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.ui.AbsoluteAlignment
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.ui.navigation.OneLinerAction
 import android.Manifest
 import android.content.pm.PackageManager
 import com.rhymeai.app.BuildConfig
@@ -786,7 +787,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         .graphicsLayer { alpha = writingToolsAlpha }
                         .then(if (focusMode) Modifier.clearAndSetSemantics { } else Modifier)
                     if (oneLinersInBar) IconButton(
-                        onClick = { viewModel.showOneLiners = true },
+                        onClick = { viewModel.requestOneLinerAction(OneLinerAction.OPEN) },
                         enabled = !focusMode && !viewModel.hasActiveRewrite,
                         modifier = writingToolVisibility.then(if (focusMode) Modifier else Modifier.testTag("oneLinersButton"))
                     ) {
@@ -817,7 +818,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     text = { Text(stringResource(R.string.editor_open_one_liners)) },
                                     onClick = {
                                         songActionsExpanded = false
-                                        viewModel.showOneLiners = true
+                                        viewModel.requestOneLinerAction(OneLinerAction.OPEN)
                                     },
                                     modifier = Modifier.testTag("oneLinersMenuItem")
                                 )

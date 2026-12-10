@@ -129,6 +129,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.rhymeai.app.MainViewModel
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.repository.OneLinersStore
@@ -205,15 +206,23 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         captures.open(mode)
     }
 
-    // A widget, tile or link: an open capture is never replaced, it says so instead.
-    LaunchedEffect(viewModel.pendingOneLinerAction) {
-        val action = viewModel.pendingOneLinerAction ?: return@LaunchedEffect
+    // A cold generic link must wait for the saved preference before choosing a mode.
+    val pendingAction = viewModel.pendingOneLinerAction?.takeIf {
+        it != OneLinerAction.OPEN || viewModel.initialized
+    }
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
         viewModel.pendingOneLinerAction = null
-        when (action) {
-            OneLinerAction.RECORD -> if (captures.current == null) openCapture(CaptureMode.Record) else captures.open(CaptureMode.Record)
-            OneLinerAction.TYPE -> if (captures.current == null) openCapture(CaptureMode.Type) else captures.open(CaptureMode.Type)
-            OneLinerAction.OPEN -> Unit
+        val mode = when (action) {
+            OneLinerAction.RECORD -> CaptureMode.Record
+            OneLinerAction.TYPE -> CaptureMode.Type
+            OneLinerAction.OPEN -> when (viewModel.oneLinerInstantAction) {
+                OneLinerInstantAction.KEYBOARD -> CaptureMode.Type
+                OneLinerInstantAction.MIC -> CaptureMode.Record
+            }
         }
+        // An open capture is never replaced, it says so instead.
+        if (captures.current == null) openCapture(mode) else captures.open(mode)
     }
 
     fun trash(line: OneLiner) {
@@ -701,26 +710,6 @@ private fun OneLinerCaptureSheet(
 
     // Keyed by the take too, so a new take's first words land even when they match the last take's.
     LaunchedEffect(recorder.startedAt, recorder.transcript) { session.applyTranscript(recorder.transcript) }
-    LaunchedEffect(session) {
-        // Once per capture: a sheet recreated with the activity keeps its take and does not reopen the mic.
-        if (session.opened) return@LaunchedEffect
-        session.opened = true
-        when {
-            mode is CaptureMode.Record && !microphoneBusy && recorder.takeFile == null -> requestTake()
-            else -> {
-                if (mode is CaptureMode.Record && microphoneBusy) recorder.notice = OneLinerRecorder.MEMO_RECORDING_NOTICE
-                // Type opens ready to write, even on a cold start from the widget: the IME only
-                // attaches to a focused window, and a show() during the sheet's entrance can be dropped.
-                snapshotFlow { windowInfo.isWindowFocused }.first { it }
-                focusRequester.requestFocus()
-                repeat(3) {
-                    if (imeVisible.value) return@LaunchedEffect
-                    keyboard?.show()
-                    delay(100)
-                }
-            }
-        }
-    }
     // Once the memo stops, its "stop it to record here" notice has done its job.
     LaunchedEffect(microphoneBusy) {
         if (!microphoneBusy && recorder.notice == OneLinerRecorder.MEMO_RECORDING_NOTICE) recorder.notice = null
@@ -806,6 +795,26 @@ private fun OneLinerCaptureSheet(
                             .onFocusChanged { fieldFocused = it.isFocused }
                             .testTag("oneLinerField")
                     )
+                    LaunchedEffect(session) {
+                        // Start only once, after the animated sheet has attached its field.
+                        if (session.opened) return@LaunchedEffect
+                        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+                        session.opened = true
+                        if (mode is CaptureMode.Record && !microphoneBusy && recorder.takeFile == null) {
+                            requestTake()
+                        } else {
+                            if (mode is CaptureMode.Record && microphoneBusy) {
+                                recorder.notice = OneLinerRecorder.MEMO_RECORDING_NOTICE
+                            }
+                            focusRequester.requestFocus()
+                            // The input session may take a frame to attach on entry.
+                            repeat(3) {
+                                if (imeVisible.value) return@LaunchedEffect
+                                keyboard?.show()
+                                delay(100)
+                            }
+                        }
+                    }
                     if (recorder.isRecording) RecordingRow(recorder)
                     if (showsStoppedTake(isEdit, recorder.isRecording, recorder.takeFile != null)) {
                         TakeRow(recorder.takeDurationMs, enabled = !saving, onDiscard = session::discardTake)

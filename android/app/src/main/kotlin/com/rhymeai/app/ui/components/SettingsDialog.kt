@@ -109,6 +109,7 @@ import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
@@ -208,6 +209,8 @@ internal fun SettingsDialog(
     onBeatGridChange: (Boolean) -> Unit = {},
     dominantHand: DominantHand = DominantHand.RIGHT,
     onDominantHandChange: (DominantHand) -> Unit = {},
+    oneLinerInstantAction: OneLinerInstantAction = OneLinerInstantAction.KEYBOARD,
+    onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit = {},
     /** Opened from "Set up model": start directly on the AI page. */
     openAiSetup: Boolean = false,
     onDismiss: () -> Unit
@@ -463,6 +466,8 @@ internal fun SettingsDialog(
                 EditorTogglesSection(
                     dominantHand = dominantHand,
                     onDominantHandChange = onDominantHandChange,
+                    oneLinerInstantAction = oneLinerInstantAction,
+                    onOneLinerInstantActionChange = onOneLinerInstantActionChange,
                     useWholeSongContext = useWholeSongContext,
                     onWholeSongContextChange = onWholeSongContextChange,
                     isStressPreviewEnabled = isStressPreviewEnabled,
@@ -1093,6 +1098,8 @@ internal fun SettingsDialog(
 private fun EditorTogglesSection(
     dominantHand: DominantHand,
     onDominantHandChange: (DominantHand) -> Unit,
+    oneLinerInstantAction: OneLinerInstantAction,
+    onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit,
     useWholeSongContext: Boolean,
     onWholeSongContextChange: (Boolean) -> Unit,
     isStressPreviewEnabled: Boolean,
@@ -1136,6 +1143,21 @@ private fun EditorTogglesSection(
                     )
                 }
                 DominantHandExampleBox(dominantHand = dominantHand)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("One Liners", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                SlidingSegmentedControl(
+                    labels = OneLinerInstantAction.entries.map { it.displayName },
+                    selectedIndex = OneLinerInstantAction.entries.indexOf(oneLinerInstantAction),
+                    onSelect = { onOneLinerInstantActionChange(OneLinerInstantAction.entries[it]) },
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("oneLinerInstantActionPicker")
+                        .semantics { contentDescription = "One Liners instant action" },
+                    fontSize = 15.sp
+                )
+                OneLinerInstantActionExampleBox(action = oneLinerInstantAction)
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)

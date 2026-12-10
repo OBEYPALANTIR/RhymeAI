@@ -2,6 +2,7 @@ package com.rhymeai.app.ui.components
 
 import androidx.compose.ui.graphics.Color
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.ui.theme.rhymePalette
 import com.rhymeai.app.util.BeatGrid
 import com.rhymeai.app.util.PronunciationDictionary
@@ -22,6 +23,19 @@ class SettingsEditorExamplesTest {
         assertTrue(left.caption.contains("left"))
         assertEquals("Right", right.stateLabel)
         assertTrue(right.caption.contains("right"))
+    }
+
+    @Test
+    fun `one liners example describes the selected instant action`() {
+        val keyboard = oneLinerInstantActionExampleState(OneLinerInstantAction.KEYBOARD)
+        val mic = oneLinerInstantActionExampleState(OneLinerInstantAction.MIC)
+
+        assertEquals("Keyboard", keyboard.stateLabel)
+        assertEquals("Opens One Liners ready to type with the keyboard up.", keyboard.caption)
+        assertEquals("One Liners example: Keyboard. ${keyboard.caption}", keyboard.accessibilityDescription)
+        assertEquals("Mic", mic.stateLabel)
+        assertEquals("Opens One Liners recording right away.", mic.caption)
+        assertEquals("One Liners example: Mic. ${mic.caption}", mic.accessibilityDescription)
     }
 
     @Test

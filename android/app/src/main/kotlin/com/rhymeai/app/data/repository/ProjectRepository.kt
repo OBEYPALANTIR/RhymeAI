@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.data.model.SongWorkspace
 import com.rhymeai.app.data.model.TRASH_RETENTION_MILLIS
@@ -141,6 +142,7 @@ class ProjectRepository internal constructor(
         private val CURRENT_THEME_KEY = stringPreferencesKey("current_theme")
         internal val APP_APPEARANCE_KEY = stringPreferencesKey("app_appearance")
         private val DOMINANT_HAND_KEY = stringPreferencesKey("dominant_hand")
+        private val ONE_LINER_INSTANT_ACTION_KEY = stringPreferencesKey("one_liner_instant_action")
         private val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         private val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
         private val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
@@ -1022,6 +1024,16 @@ class ProjectRepository internal constructor(
     suspend fun saveDominantHand(hand: DominantHand) {
         dataStore.edit { prefs ->
             prefs[DOMINANT_HAND_KEY] = hand.storageValue
+        }
+    }
+
+    val oneLinerInstantActionFlow: Flow<OneLinerInstantAction> = dataStore.data.map { prefs ->
+        OneLinerInstantAction.fromStorage(prefs[ONE_LINER_INSTANT_ACTION_KEY])
+    }
+
+    suspend fun saveOneLinerInstantAction(action: OneLinerInstantAction) {
+        dataStore.edit { prefs ->
+            prefs[ONE_LINER_INSTANT_ACTION_KEY] = action.storageValue
         }
     }
 

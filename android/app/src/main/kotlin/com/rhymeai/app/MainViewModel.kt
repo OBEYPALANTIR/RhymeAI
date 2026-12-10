@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
 import com.rhymeai.app.data.model.SavedLocalModel
@@ -1086,6 +1087,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var _dominantHand by mutableStateOf(DominantHand.RIGHT)
     val dominantHand: DominantHand
         get() = _dominantHand
+
+    var oneLinerInstantAction by mutableStateOf(OneLinerInstantAction.KEYBOARD)
+        private set
     private var _selectedProvider by mutableStateOf(AIProvider.LOCAL)
     var selectedProvider: AIProvider
         get() = _selectedProvider
@@ -1916,6 +1920,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .getOrDefault(AppAppearance.INK)
             appearanceLoaded = true
             _dominantHand = runCatching { repo.dominantHandFlow.first() }.getOrDefault(DominantHand.RIGHT)
+            oneLinerInstantAction = runCatching { repo.oneLinerInstantActionFlow.first() }
+                .getOrDefault(OneLinerInstantAction.KEYBOARD)
             LaunchTestHooks.beforeLoading?.await()
             var established = false
             try {
@@ -2279,6 +2285,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Failed to save dominant hand"
+            }
+        }
+    }
+
+    fun saveOneLinerInstantAction(action: OneLinerInstantAction) {
+        if (oneLinerInstantAction == action) return
+        oneLinerInstantAction = action
+        viewModelScope.launch {
+            try {
+                repo.saveOneLinerInstantAction(action)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Failed to save One Liners instant action"
             }
         }
     }
