@@ -28,6 +28,18 @@ struct EditorLayoutClearanceTests {
         #expect(FrostedBarSurfacePolicy.usesSolidFallback(reduceTransparency: true, increasedContrast: true))
     }
 
+    @Test
+    func frostedChromePillPolicyMatchesFrostedTintAndStrongBorderFallback() {
+        #expect(FrostedBarSurfacePolicy.tintOpacity(for: .ink) == 0.40)
+        #expect(FrostedBarSurfacePolicy.tintOpacity(for: .paper) == 0.40)
+        #expect(FrostedBarSurfacePolicy.tintOpacity(for: .graphite) == 0.35)
+
+        #expect(!FrostedBarSurfacePolicy.usesStrongBorder(reduceTransparency: false, increasedContrast: false))
+        #expect(FrostedBarSurfacePolicy.usesStrongBorder(reduceTransparency: true, increasedContrast: false))
+        #expect(FrostedBarSurfacePolicy.usesStrongBorder(reduceTransparency: false, increasedContrast: true))
+        #expect(FrostedBarSurfacePolicy.usesStrongBorder(reduceTransparency: true, increasedContrast: true))
+    }
+
     #if !os(macOS)
     @MainActor
     @Test

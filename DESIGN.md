@@ -268,7 +268,6 @@ opacity:
   sheet-grabber: 0.45
   saved-status: 0.80
   disabled-export: 0.40
-  paper-rule-texture: 0.055
   paper-fiber-texture: 0.045
   paper-edge-vignette: 0.02
   ink-grain-texture: 0.03
@@ -323,7 +322,7 @@ effects:
   unblock-scribble-stroke: 1.6px
   android-syllable-underline-width: 3px
   android-syllable-underline-gap: 2px
-  texture: "Both platforms draw a grain on every appearance: Paper fibre with an edge vignette, Ink a finer grain, Graphite grain. iOS Paper also draws rules."
+  texture: "Both platforms draw a grain on every appearance: Paper fibre with an edge vignette, Ink a finer grain, Graphite grain."
 components:
   app-screen:
     backgroundColor: "{colors.background}"
@@ -380,26 +379,29 @@ components:
     textColor: "{colors.on-background}"
     typography: "{typography.lyric-body-ios}"
   unblock-action-ios:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-primary}"
+    surface: "frosted chrome pill (.ultraThinMaterial + canvas tint, opaque surfaceHigh fallback)"
+    textColor: "{colors.on-background}"
+    borderColor: "{colors.outline}"
     rounded: "{rounded.ios-pill}"
     height: 56px
     minWidth: 136px
   unblock-action-android:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-primary}"
+    surface: "frosted chrome pill (RenderEffect blur + canvas veil on API 31+, translucent fade <31, opaque surfaceContainerHigh fallback)"
+    textColor: "{colors.on-background}"
+    borderColor: "{colors.outline}"
     rounded: "{rounded.pill}"
     height: 55px
     width: 144px
   mic-button-ios:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-primary}"
+    surface: "frosted chrome pill (.ultraThinMaterial + canvas tint, opaque surfaceHigh/raisedSurface fallback)"
+    textColor: "{colors.on-background}"
+    borderColor: "{colors.outline}"
     rounded: "{rounded.ios-pill}"
     size: 56px
     recordingWidth: 220px
   mic-button-android:
-    backgroundColor: "{colors.surface-container-high}"
-    borderColor: "{colors.outline-strong}"
+    surface: "frosted chrome pill (RenderEffect blur + canvas veil on API 31+, translucent fade <31, opaque surfaceContainerHigh fallback)"
+    borderColor: "{colors.outline}"
     rounded: "{rounded.pill}"
     size: 55px
     recordingWidth: 216px
@@ -549,7 +551,7 @@ Both platforms ship the same three appearances, chosen by the user in Settings u
 
 The appearance is an explicit user choice. It does not follow the system light/dark setting, and Android does not use Material You dynamic colour. Each appearance forces its own colour scheme (iOS `preferredColorScheme`; Android `lightColorScheme`/`darkColorScheme`).
 
-Each platform keeps its native structure. Android is built from Material 3 components themed by `RhymeAITheme`. Apple uses SwiftUI with opaque, bordered content surfaces. Frosted material is reserved for the pinned Settings and Assistant headers and the Assistant's pinned bottom action bar. The shared identity is the monochrome palettes, the serif/sans pairing, and the lyric-first hierarchy.
+Each platform keeps its native structure. Android is built from Material 3 components themed by `RhymeAITheme`. Apple uses SwiftUI with opaque, bordered content surfaces. Frosted material is reserved for the pinned Settings, Assistant, and song editor headers, the Assistant's pinned bottom action bar, and the song editor's floating UnBlock and mic controls. The shared identity is the monochrome palettes, the serif/sans pairing, and the lyric-first hierarchy.
 
 Evidence: iOS statements were checked against the code and against current simulator screenshots (iPhone and iPad, all three appearances, default and accessibility text sizes). Android layout and appearance were checked on the Pixel 10 Pro XL emulator in portrait and landscape, with all three appearances and with large text and reduced motion.
 
@@ -599,7 +601,7 @@ Status colours are the only non-analysis hues in the palettes. Ink and Paper sha
 
 Android additionally themes `tertiary` as success, with success containers `#D1FAE5` / `#064E3B` (light) and `#005235` / `#90F7C4` (dark), on-error `#FFFFFF` (light) and `#690005` (dark), on-warning `#4A2800` (dark), and error containers `#F9DEDC` with `#410E0B` content in Ink and Paper (`#690005` with `#FFB4AB` in Graphite), which colour the songs drawer's swipe-to-delete panel.
 
-The action colour is the ink itself; neither palette defines a brand accent hue. On iOS the action fill, with the on-action colour for content, is used for primary buttons, the UnBlock pill, the mic button, the selected segment of the custom segmented control, sliders, and the app tint. The switches in Settings and the assistant use the switch-track colour (`toggleTint`) instead: the action colour in Ink and Paper, and the strong outline in Graphite, where the warm white action fill left the white thumb at 1.1:1 (the Graphite track is 4.5:1 to the thumb and at least 3.9:1 to the canvas). On iOS the filled buttons named here draw a disabled label in the disabled ink on the raised surface rather than fading the whole control (undo and redo still fade to 35%); the disabled ink is at least 4.1:1 on the canvas and 3.3:1 on the raised surface in every appearance. The shared action surface (`appearanceActionSurface(isEnabled:)`) does this for Save Key, the assistant's primary button, One Liner Capture Save, and iOS Trash Restore; iOS Trash Delete Forever uses `error` ink on `surface` with an `outlineBorder` (`>= 4.5:1` across appearances, and matching `disabledInk` when disabled; the Mac keeps its bordered Trash styles). On Android `primary` carries the action fill for primary buttons, the UnBlock pill, Trash Restore, and checked switches; the Android mic button is not an action fill (see Components).
+The action colour is the ink itself; neither palette defines a brand accent hue. On iOS the action fill, with the on-action colour for content, is used for primary buttons, the selected segment of the custom segmented control, sliders, and the app tint (the song editor's floating UnBlock pill and mic button use frosted chrome pills with primary ink content; see Elevation & Depth). The switches in Settings and the assistant use the switch-track colour (`toggleTint`) instead: the action colour in Ink and Paper, and the strong outline in Graphite, where the warm white action fill left the white thumb at 1.1:1 (the Graphite track is 4.5:1 to the thumb and at least 3.9:1 to the canvas). On iOS the filled buttons named here draw a disabled label in the disabled ink on the raised surface rather than fading the whole control (undo and redo still fade to 35%); the disabled ink is at least 4.1:1 on the canvas and 3.3:1 on the raised surface in every appearance. The shared action surface (`appearanceActionSurface(isEnabled:)`) does this for Save Key, the assistant's primary button, One Liner Capture Save, and iOS Trash Restore; iOS Trash Delete Forever uses `error` ink on `surface` with an `outlineBorder` (`>= 4.5:1` across appearances, and matching `disabledInk` when disabled; the Mac keeps its bordered Trash styles). On Android `primary` carries the action fill for primary buttons, Trash Restore, and checked switches; the song editor's floating UnBlock pill and mic button use frosted chrome pills with `onBackground` / `onSurface` content (see Elevation & Depth).
 
 Rhyme and syllable colours are functional tokens, not decoration. Ink and Paper use the dark-on-light set; Graphite uses the pastel set. Both platforms share one source palette per appearance (`AppAppearance` on Apple; `Color.kt` on Android).
 
@@ -621,7 +623,7 @@ Lyric analysis colours and underlines are drawn in the editor's own text on both
 
 Lyric analysis is shown in colour on both platforms. Rhyme families tint the word in its family colour at semibold weight; when rhyme colouring and syllable cues are both on, syllable count appears as an underline in the syllable colour, and when rhyme colouring is off the syllable cue instead tints the whole word (semibold) so the foreground colour is never double-claimed. There is no Analysis Style setting on either platform: the Ink Marks presentation (underline patterns and font weights in place of hue) has been removed from both, and a stored Ink Marks choice from an older version is discarded on iOS and ignored on Android.
 
-Texture is part of the appearance on both platforms. Every appearance draws a grain of short diagonal marks on a 16 by 22 (dp/pt) grid, one cached path drawn behind the content: Paper fibre at 4.5% in the strong outline colour plus a 2% radial edge vignette, Ink a finer grain at 3% on 16-unit columns in the outline colour, Graphite at 4%. iOS Paper also keeps its faint ruled lines every 28pt (primary ink at 5.5%). The texture is removed when Reduce Transparency or Increase Contrast is on (iOS) or the system high-contrast-text setting is on (Android).
+Texture is part of the appearance on both platforms. Every appearance draws a grain of short diagonal marks on a 16 by 22 (dp/pt) grid, one cached path drawn behind the content: Paper fibre at 4.5% in the strong outline colour plus a 2% radial edge vignette, Ink a finer grain at 3% on 16-unit columns in the outline colour, Graphite at 4%. The texture is removed when Reduce Transparency or Increase Contrast is on (iOS) or the system high-contrast-text setting is on (Android).
 
 ## Typography
 
@@ -704,13 +706,13 @@ Settings is a native sheet on iOS (on a regular width it requests at least 420pt
 
 ## Elevation & Depth
 
-Depth comes from tone first, then a few shadows. Blur is reserved for the pinned Settings and Assistant headers and the pinned Assistant bottom action bar. Surfaces sit on a three-step scale with a job for each step: *page* (the surface colour, no border, no shadow), *raised* (the low surface tone, no border; option cards, drawer rows, One Liners rows and search fields, with a 1-unit inset top highlight on rows for a pressed-paper feel), and *floating* (the high surface tone, a 1-unit hairline at 35% of the outline, and a soft ink shadow at 6–10%; the welcome Continue and One Liners cards). Containers no longer carry a plain 1px border; borders that remain mean state (selected, active, primary tint), and Increase Contrast / high-contrast text puts a strong 1-unit border back on raised and floating surfaces. The drawer panel sits on the high surface tone (`surfaceDim` on Android) so its rows read as lighter slabs.
+Depth comes from tone first, then a few shadows. Blur is reserved for the pinned Settings, Assistant, and song editor headers, the pinned Assistant bottom action bar, and the song editor's floating UnBlock and mic controls. Surfaces sit on a three-step scale with a job for each step: *page* (the surface colour, no border, no shadow), *raised* (the low surface tone, no border; option cards, drawer rows, One Liners rows and search fields, with a 1-unit inset top highlight on rows for a pressed-paper feel), and *floating* (the high surface tone, a 1-unit hairline at 35% of the outline, and a soft ink shadow at 6–10%; the welcome Continue and One Liners cards). Containers no longer carry a plain 1px border; borders that remain mean state (selected, active, primary tint), and Increase Contrast / high-contrast text puts a strong 1-unit border back on raised and floating surfaces. The drawer panel sits on the high surface tone (`surfaceDim` on Android) so its rows read as lighter slabs.
 
 On iOS most bordered surfaces go through `liquidGlassSurface` or `outlineBorder`, which draw an opaque palette fill with a 1px border: resting surfaces use the surface colour and the outline colour; interactive surfaces use the raised surface colour and the strong outline, and custom borders use `outlineBorder` so Increase Contrast strengthens them to `outlineStrong`. Option cards in sheets (templates, export formats) and the recordings search field sit on the borderless raised step (`surfaceLevel(.raised)`) instead. `liquidGlassGroup` is a no-op.
 
-On Apple, the pinned Settings and Assistant headers use `.frostedBarSurface()` and the pinned Assistant bottom action bar uses `.frostedBarSurface(edge: .bottom)`. All three use the same canvas-tinted `.ultraThinMaterial` and the same opaque canvas fallback when Reduce Transparency or Increase Contrast is enabled. Android's pinned Settings and Assistant headers and pinned Assistant bottom action bar use `RenderEffect` blur with an opaque base and theme-tinted translucent veil on API 31 and later, a translucent fade on earlier versions, and an opaque canvas when High Contrast or Reduce Transparency is enabled.
+On Apple, the pinned Settings, Assistant, and song editor headers use `.frostedBarSurface()`, the pinned Assistant bottom action bar uses `.frostedBarSurface(edge: .bottom)`, and the song editor's floating UnBlock pill and mic button/recording pill use `.frostedChromePill()`. All use the same canvas-tinted `.ultraThinMaterial` and an opaque fallback (`canvas` for bars, `surfaceHigh` / `raisedSurface` for pills) with strong borders when Reduce Transparency or Increase Contrast is enabled. Android's pinned Settings, Assistant, and song editor headers, pinned Assistant bottom action bar, and floating editor UnBlock and mic pills (`FrostedTopBarContainer` / `FrostedChromePillSurface`) use `RenderEffect` blur over the recorded scrolling backdrop with an opaque base and theme-tinted translucent veil on API 31 and later, a translucent fade on earlier versions, and an opaque surface (`background` for bars, `surfaceContainerHigh` with a 1dp `outline` border for pills) when High Contrast or Reduce Transparency is enabled.
 
-Floating editor chrome (UnBlock pill and mic button) floats directly over the unclipped lyric scroll viewport, while bottom scroll rest space lets the last lyric line scroll clear of the buttons.
+Floating editor chrome (frosted UnBlock pill and mic button) floats directly over the unclipped lyric scroll viewport, while bottom scroll rest space lets the last lyric line scroll clear of the buttons.
 
 Shadows on iOS are limited to five places:
 
@@ -824,7 +826,6 @@ These describe the remaining documented platform differences or unverified check
 - Touch targets have not been audited control by control across every screen; other gaps may exist.
 - In iPadOS windowed-app mode the window controls can overlap the songs drawer button at the leading end of the editor top bar (`EditorView` does not yet inset for `containerCornerInsets`).
 - Token names disagree across platforms (for example `Spacing.lg` is 24pt on iOS and 20dp on Android; `Radius.pill` is 52pt and 28dp).
-- Paper's ruled texture exists only on iOS.
 - Android has no persistent assistant side panel on large screens.
 - Lyric size and bottom rest differ: 16pt and 200pt on iOS, 17sp and 300dp on Android.
 - The mic button is an action fill on iOS and an outlined high-container surface on Android. The recording timer is monospaced on iOS and uses tabular digits in the default sans on Android. Android's recording pill stops with a Stop glyph in the recording accent; outside the editor Android keeps an ongoing notification (and iOS a Live Activity) plus a busy-mic Open/Stop action.

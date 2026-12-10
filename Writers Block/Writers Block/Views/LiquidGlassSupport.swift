@@ -368,10 +368,18 @@ struct EmptyStateView: View {
     }
 }
 
-/// Policy for frosted bars over scrolled content.
+/// Policy for frosted bars and floating chrome pills over scrolled content.
 enum FrostedBarSurfacePolicy {
     static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
+    }
+
+    static func tintOpacity(for appearance: AppAppearanceStyle) -> Double {
+        appearance == .graphite ? 0.35 : 0.40
+    }
+
+    static func usesStrongBorder(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
+        usesSolidFallback(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast)
     }
 }
 
@@ -405,7 +413,7 @@ private struct FrostedBarSurfaceModifier: ViewModifier {
                         Rectangle()
                             .fill(.ultraThinMaterial)
                             .overlay(
-                                appearance.palette.canvas.opacity(appearance == .graphite ? 0.35 : 0.40)
+                                appearance.palette.canvas.opacity(FrostedBarSurfacePolicy.tintOpacity(for: appearance))
                             )
                     }
                 }
@@ -415,6 +423,52 @@ private struct FrostedBarSurfaceModifier: ViewModifier {
                 if showsDivider {
                     Divider()
                 }
+            }
+    }
+}
+
+private struct FrostedChromePillModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        let palette = appearance.palette
+        let increasedContrast = colorSchemeContrast == .increased
+        let solid = FrostedBarSurfacePolicy.usesSolidFallback(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast
+        )
+        let strongBorder = FrostedBarSurfacePolicy.usesStrongBorder(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast
+        )
+        let shape = Capsule()
+
+        content
+            .background {
+                Group {
+                    if solid {
+                        shape.fill(isEnabled ? palette.surfaceHigh : palette.raisedSurface)
+                    } else {
+                        let tintColor = isEnabled ? palette.canvas : palette.raisedSurface
+                        shape
+                            .fill(.ultraThinMaterial)
+                            .overlay(
+                                shape.fill(tintColor.opacity(FrostedBarSurfacePolicy.tintOpacity(for: appearance)))
+                            )
+                    }
+                }
+                .chromeShadow()
+            }
+            .overlay {
+                shape.strokeBorder(
+                    strongBorder ? palette.outlineStrong : palette.outline,
+                    lineWidth: RhymeAITokens.Spacing.hairline
+                )
+                .allowsHitTesting(false)
             }
     }
 }
@@ -474,6 +528,10 @@ extension View {
 
     func frostedBarSurface(edge: FrostedBarEdge = .top, showsDivider: Bool = true) -> some View {
         modifier(FrostedBarSurfaceModifier(edge: edge, showsDivider: showsDivider))
+    }
+
+    func frostedChromePill(isEnabled: Bool = true) -> some View {
+        modifier(FrostedChromePillModifier(isEnabled: isEnabled))
     }
 }
 

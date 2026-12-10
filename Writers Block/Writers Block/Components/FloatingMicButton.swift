@@ -99,8 +99,7 @@ struct FloatingMicButton: View {
             // Background pill / circle — width interpolates with progress.
             Color.clear
                 .frame(width: interpolatedWidth, height: pillHeight)
-                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
-                .chromeShadow()
+                .frostedChromePill(isEnabled: !isRecordingElsewhere)
 
             // Content layer: idle glyph on the outer edge, recording controls
             // growing inward. Both are pinned to that edge so the pill expands
@@ -216,7 +215,7 @@ struct FloatingMicButton: View {
                 // Idle mic glyph
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.onAction)
+                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .opacity(Double(max(0, 1 - progress * 2.5)))
                     .scaleEffect(max(0.6, 1 - Double(progress) * 0.4))
 
@@ -279,7 +278,7 @@ struct FloatingMicButton: View {
     private var elapsedLabel: some View {
         Text(formattedElapsed)
             .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .foregroundStyle(appearance.palette.onAction)
+            .foregroundStyle(appearance.palette.primaryInk)
             .monospacedDigit()
             .fixedSize()
             .frame(width: RhymeAITokens.Touch.minimum, alignment: .center)
@@ -320,7 +319,7 @@ struct FloatingMicButton: View {
                 )
                 ctx.fill(
                     Path(roundedRect: rect, cornerRadius: barW / 2),
-                    with: .color(appearance.palette.onAction.opacity(0.9))
+                    with: .color(appearance.palette.recording)
                 )
             }
         }
