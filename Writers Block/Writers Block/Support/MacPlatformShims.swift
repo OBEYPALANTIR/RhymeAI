@@ -32,4 +32,39 @@ extension ToolbarItemPlacement {
 extension ToolbarPlacement {
     static var navigationBar: ToolbarPlacement { .windowToolbar }
 }
+
+@MainActor
+enum MacEditorFontScale {
+    static let storageKey = "macEditorFontSize"
+    static let defaultSize: CGFloat = 16
+    static let minSize: CGFloat = 12
+    static let maxSize: CGFloat = 32
+    static let step: CGFloat = 2
+    static let didChange = Notification.Name("macEditorFontSizeDidChange")
+
+    static func clamped(_ size: CGFloat) -> CGFloat {
+        size.isNaN ? defaultSize : min(max(size, minSize), maxSize)
+    }
+
+    static var currentSize: CGFloat {
+        get {
+            guard let size = UserDefaults.standard.object(forKey: storageKey) as? NSNumber else { return defaultSize }
+            return clamped(CGFloat(size.doubleValue))
+        }
+        set {
+            let size = clamped(newValue)
+            let changed = size != currentSize
+            UserDefaults.standard.set(Double(size), forKey: storageKey)
+            if changed { NotificationCenter.default.post(name: didChange, object: nil) }
+        }
+    }
+
+    static var canZoomIn: Bool { currentSize < maxSize }
+    static var canZoomOut: Bool { currentSize > minSize }
+    static var isDefault: Bool { currentSize == defaultSize }
+
+    static func zoomIn() { currentSize += step }
+    static func zoomOut() { currentSize -= step }
+    static func reset() { currentSize = defaultSize }
+}
 #endif

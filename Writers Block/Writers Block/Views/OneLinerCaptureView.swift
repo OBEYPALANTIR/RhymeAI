@@ -86,6 +86,15 @@ struct OneLinerCaptureView: View {
         )
     }
 
+    #if os(macOS)
+    private var pendingCapture: MacOneLinerQuitGuard.PendingCapture? {
+        if recorder.isStarting || recorder.isRecording { return .recording }
+        if recorder.fileURL != nil { return .draft }
+        if case .edit(let line) = mode { return text == line.text ? nil : .draft }
+        return trimmedText.isEmpty ? nil : .draft
+    }
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
@@ -152,7 +161,6 @@ struct OneLinerCaptureView: View {
             recorder.notice = "Recording stopped when Writers Block went to the background. The take so far is kept."
         }
         .task {
-            if case .edit(let line) = mode { text = line.text }
             if case .record = mode, !microphoneBusy {
                 await startTake()
             } else {
@@ -163,12 +171,19 @@ struct OneLinerCaptureView: View {
             }
         }
         .onAppear {
+            if case .edit(let line) = mode { text = line.text }
             OneLinerRouter.shared.captureAppeared(captureID)
+            #if os(macOS)
+            MacOneLinerQuitGuard.shared.register(captureID, pending: { pendingCapture }, discard: recorder.discard)
+            #endif
             takeRequest()
         }
         .onChange(of: OneLinerRouter.shared.pending) { _, _ in takeRequest() }
         .onDisappear {
             OneLinerRouter.shared.captureDisappeared(captureID)
+            #if os(macOS)
+            MacOneLinerQuitGuard.shared.unregister(captureID)
+            #endif
             // Closed without saving: the take is not kept.
             if !saved { recorder.discard() }
         }
@@ -353,6 +368,9 @@ struct OneLinerCaptureView: View {
             return
         }
         saved = true
+        #if os(macOS)
+        MacOneLinerQuitGuard.shared.unregister(captureID)
+        #endif
         #if canImport(UIKit)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
