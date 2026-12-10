@@ -3,7 +3,10 @@ package com.rhymeai.app
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -117,6 +120,10 @@ class DominantHandUiTest {
 
     private fun openOneLiners() {
         composeRule.onNodeWithContentDescription("One Liners").performClick()
+        waitFor { composeRule.onAllNodesWithTag("oneLinerCaptureSheet").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNode(
+            hasContentDescription("Close") and hasAnyAncestor(hasTestTag("oneLinerCaptureSheet"))
+        ).performClick()
         waitFor { composeRule.onAllNodesWithContentDescription("Type a one liner").fetchSemanticsNodes().isNotEmpty() }
     }
 

@@ -31,10 +31,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalAppAppearance
@@ -126,6 +129,19 @@ internal fun dominantHandExampleState(hand: DominantHand): EditorExampleState {
         stateLabel = stateLabel,
         caption = caption,
         accessibilityDescription = "Dominant hand example: $stateLabel. $caption"
+    )
+}
+
+internal fun oneLinerInstantActionExampleState(action: OneLinerInstantAction): EditorExampleState {
+    val stateLabel = action.displayName
+    val caption = when (action) {
+        OneLinerInstantAction.KEYBOARD -> "Opens One Liners ready to type with the keyboard up."
+        OneLinerInstantAction.MIC -> "Opens One Liners recording right away."
+    }
+    return EditorExampleState(
+        stateLabel = stateLabel,
+        caption = caption,
+        accessibilityDescription = "One Liners example: $stateLabel. $caption"
     )
 }
 
@@ -429,6 +445,58 @@ private fun LyricsSampleText(
                     strokeWidth = underlineWidth
                 )
         )
+    }
+}
+
+@Composable
+internal fun OneLinerInstantActionExampleBox(action: OneLinerInstantAction) {
+    val colors = MaterialTheme.colorScheme
+    val animate = LocalAnimationsEnabled.current
+    SettingsExampleBox(
+        state = oneLinerInstantActionExampleState(action),
+        testTag = "oneLinerInstantActionExample"
+    ) {
+        Crossfade(targetState = action, animationSpec = exampleEnter(animate), label = "oneLinerCaptureExample") { current ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
+            ) {
+                when (current) {
+                    OneLinerInstantAction.KEYBOARD -> {
+                        Box(Modifier.width(1.dp).height(16.dp).background(colors.onSurface))
+                        Text(
+                            "Say it or type it",
+                            modifier = Modifier.weight(1f),
+                            fontSize = ExampleSampleSize,
+                            lineHeight = ExampleSampleLineHeight,
+                            color = colors.onSurfaceVariant
+                        )
+                        Icon(
+                            Icons.Default.Keyboard, contentDescription = null,
+                            modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant
+                        )
+                    }
+                    OneLinerInstantAction.MIC -> {
+                        Box(Modifier.size(8.dp).background(colors.error, CircleShape))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(6, 12, 18, 10, 14, 6).forEach { height ->
+                                Box(Modifier.width(3.dp).height(height.dp).background(colors.onSurfaceVariant, CircleShape))
+                            }
+                        }
+                        Text(
+                            "Listening",
+                            fontSize = ExampleSampleSize,
+                            lineHeight = ExampleSampleLineHeight,
+                            color = colors.onSurface
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
