@@ -480,6 +480,7 @@ struct SettingsEditorSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var activeHelp: FeatureHelp?
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
+    @AppStorage(OneLinerInstantAction.storageKey) private var oneLinerInstantActionRawValue = OneLinerInstantAction.keyboard.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
@@ -505,6 +506,24 @@ struct SettingsEditorSection: View {
                 }
             }
             #endif
+
+            // What opening One Liners starts at once. Record and Type requests ignore it.
+            editorGroup("One Liners", systemImage: "text.quote") {
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    RhymeSegmentedControl(
+                        options: OneLinerInstantAction.allCases,
+                        selection: Binding(
+                            get: { OneLinerInstantAction.resolve(oneLinerInstantActionRawValue) },
+                            set: { oneLinerInstantActionRawValue = $0.rawValue }
+                        ),
+                        accessibilityIdentifier: "oneLinerInstantActionPicker",
+                        label: "One Liners instant action",
+                        title: \.displayName
+                    )
+
+                    OneLinerInstantActionExampleBox(action: OneLinerInstantAction.resolve(oneLinerInstantActionRawValue))
+                }
+            }
 
             editorGroup("Lyrics", systemImage: "textformat") {
                 editorToolRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled)) {

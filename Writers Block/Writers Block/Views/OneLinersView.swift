@@ -23,6 +23,7 @@ struct OneLinersView: View {
     @Query(sort: \SongProject.updatedAt, order: .reverse) private var projects: [SongProject]
     @State private var searchText = ""
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
+    @AppStorage(OneLinerInstantAction.storageKey) private var instantActionRawValue = OneLinerInstantAction.keyboard.rawValue
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var searchFocused: Bool
     @State private var capture: OneLinerCaptureMode?
@@ -569,7 +570,10 @@ struct OneLinersView: View {
             openCapture(.record)
         case .type:
             openCapture(.type)
-        case .open, .stopRecording:
+        case .open:
+            // Opening the screen starts the writer's instant capture; the list stays underneath.
+            openCapture(OneLinerInstantAction.resolve(instantActionRawValue).captureMode)
+        case .stopRecording:
             break
         }
     }
