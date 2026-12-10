@@ -191,6 +191,7 @@ struct SettingsLocalModelSection: View {
     @State private var customModelImporterPresented = false
     @State private var customImportError: String?
     @State private var modelToDelete: GGUFDownloadOption?
+    @State private var customModelToDelete: GGUFCustomModel?
 
     @EnvironmentObject private var ggufDownloadManager: GGUFDownloadManager
     @ObservedObject private var inferenceStatus = LocalInferenceStatus.shared
@@ -264,23 +265,51 @@ struct SettingsLocalModelSection: View {
             let bytes = ggufDownloadManager.catalogBytesOnDisk[option.fileName] ?? 0
             Text("Frees \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this device. You can download it again later.")
         }
+        .alert(
+            Text("Delete \(customModelToDelete?.displayName ?? "")?"),
+            isPresented: Binding(get: { customModelToDelete != nil }, set: { if !$0 { customModelToDelete = nil } }),
+            presenting: customModelToDelete
+        ) { model in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                viewModel.cancelEditorAIWork()
+                Task { await ggufDownloadManager.deleteCustom(model) }
+            }
+        } message: { _ in
+            Text("Removes this imported model file from this device.")
+        }
     }
 
     private var customModelSelector: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
             SettingsSectionTitle("Custom Models", systemImage: "externaldrive")
             ForEach(GGUFCustomModelRegistry.models().filter { ggufDownloadManager.installedModelFiles.contains($0.fileName) }) { model in
-                Button {
-                    viewModel.cancelEditorAIWork()
-                    if ggufDownloadManager.selectCustom(model) {
-                        viewModel.saveProvider(.local)
-                        viewModel.saveModel(.localModel)
+                HStack(spacing: RhymeAITokens.Spacing.xs) {
+                    Button {
+                        viewModel.cancelEditorAIWork()
+                        if ggufDownloadManager.selectCustom(model) {
+                            viewModel.saveProvider(.local)
+                            viewModel.saveModel(.localModel)
+                        }
+                    } label: {
+                        Label(model.displayName, systemImage: ggufDownloadManager.selectedModelFileName == model.fileName ? "checkmark.circle.fill" : "externaldrive")
+                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.buttonLabelMinHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Label(model.displayName, systemImage: ggufDownloadManager.selectedModelFileName == model.fileName ? "checkmark.circle.fill" : "externaldrive")
-                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                    .accessibilityIdentifier("customGGUF.\(model.id)")
+
+                    Button(role: .destructive) {
+                        customModelToDelete = model
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(appearance.palette.error)
+                            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete \(model.displayName)")
+                    .accessibilityIdentifier("deleteCustomGGUF.\(model.id)")
                 }
-                .accessibilityIdentifier("customGGUF.\(model.id)")
             }
             Button {
                 customModelImporterPresented = true
@@ -332,6 +361,7 @@ struct SettingsLocalModelSection: View {
 
             Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
         .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
@@ -354,6 +384,7 @@ struct SettingsLocalModelSection: View {
                 title: \.displayName
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
         .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
@@ -709,6 +740,7 @@ struct SettingsCloudBackupSection: View {
                 .clipped()
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
         .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         .alert("Migrate older encrypted backup", isPresented: $migratePromptShown) {

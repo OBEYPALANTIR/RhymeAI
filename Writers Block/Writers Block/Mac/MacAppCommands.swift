@@ -7,6 +7,7 @@ struct MacAppCommands: Commands {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var workspace: MacWorkspaceModel
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(MacEditorFontScale.storageKey) private var editorFontSize = Double(MacEditorFontScale.defaultSize)
 
     var body: some Commands {
         let state = MacCommandState(viewModel: viewModel, workspace: workspace)
@@ -83,6 +84,16 @@ struct MacAppCommands: Commands {
             Toggle("Focus", isOn: $workspace.isFocusMode)
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
+            Divider()
+            Button("Bigger Text") { MacEditorFontScale.zoomIn() }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) >= MacEditorFontScale.maxSize)
+            Button("Smaller Text") { MacEditorFontScale.zoomOut() }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) <= MacEditorFontScale.minSize)
+            Button("Actual Size") { MacEditorFontScale.reset() }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) == MacEditorFontScale.defaultSize)
             Divider()
             // The sidebar's pages, in its order.
             Button("Song") { show(.editor) }

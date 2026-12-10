@@ -1357,7 +1357,7 @@ extension OneLinerRouterSuites {
         func everyPageKeepsAReadingWidthAtTheWindowsMinimum() throws {
             let (container, song) = try Self.appLibrary()
             for sidebar in [NavigationSplitViewVisibility.all, .detailOnly] {
-                for detail in [MacWorkspaceModel.Detail.oneLiners, .trash] {
+                for detail in [MacWorkspaceModel.Detail.oneLiners, .recordings, .trash] {
                     let layout = try Self.layoutAtMinimum(of: detail, sidebar: sidebar, in: container)
                     #expect(abs(layout.page - Self.pageFloor) <= 1, "\(detail) \(sidebar): \(layout)")
                 }

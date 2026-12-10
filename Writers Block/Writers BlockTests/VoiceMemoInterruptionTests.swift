@@ -58,14 +58,14 @@ struct VoiceMemoInterruptionTests {
         #expect(VoiceMemoRecordingBar.elapsedText(-1) == "0:00")
     }
 
-    @Test @MainActor func onTheMacTheBarShowsTheTakeOnlyOnItsOwnSongsPage() {
+    @Test @MainActor func onTheMacTheBarShowsEveryRunningTake() {
         func shows(_ interrupted: Bool, _ take: String?, _ song: String?) -> Bool {
             VoiceMemoRecordingBar.showsRecording(isRecording: true, isInterrupted: interrupted, recordingProjectId: take, displayedSong: song, isMac: true)
         }
         #expect(shows(false, "a", "a"))
-        // One Liners, Trash (no song) or another song: the toolbar and Song menu stop it.
-        #expect(!shows(false, "a", nil))
-        #expect(!shows(false, "a", "b"))
+        // One Liners, Recordings, Trash (no song) or another song: the Mac keeps the bar visible with Open Song and Stop.
+        #expect(shows(false, "a", nil))
+        #expect(shows(false, "a", "b"))
         #expect(!VoiceMemoRecordingBar.showsRecording(isRecording: false, isInterrupted: false, recordingProjectId: nil, displayedSong: "a", isMac: true))
     }
 
