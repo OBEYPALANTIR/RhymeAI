@@ -26,7 +26,7 @@ struct MacSongSidebar: View {
                 Button {
                     viewModel.showTemplatesSheet = true
                 } label: {
-                    Label("Song Templates", systemImage: "doc.on.doc")
+                    Label("Templates", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("macSidebarTemplates")
@@ -55,6 +55,11 @@ struct MacSongSidebar: View {
         }
         .listStyle(.sidebar)
         .focused($listFocused)
+        .onChange(of: workspace.sidebarFocusToken) { _, _ in
+            if workspace.sidebarSelectedOpen != nil {
+                listFocused = true
+            }
+        }
         // Delete on the selected row: the right-click Move to Trash. A song the
         // search hides is never selected, so never deleted, even when it is the open one.
         .onDeleteCommand {
@@ -121,7 +126,7 @@ struct MacSongSidebar: View {
                     guard let project = visibleSongs.first(where: { $0.persistentModelID == row }) else { return }
                     // A refused open keeps the old song, which Delete would then trash.
                     if workspace.openSong(project, in: viewModel, bySidebarSelection: true) {
-                        listFocused = true
+                        workspace.sidebarFocusToken = UUID()
                     }
                 case .oneLiners:
                     guard workspace.detail != .oneLiners else { break }

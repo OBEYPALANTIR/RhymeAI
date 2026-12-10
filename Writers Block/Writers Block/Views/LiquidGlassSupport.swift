@@ -353,9 +353,11 @@ struct EmptyStateView: View {
             VStack(spacing: RhymeAITokens.Spacing.xxs) {
                 Text(title)
                     .font(.subheadline)
+                    .lineLimit(nil)
                 if let caption {
                     Text(caption)
                         .font(.caption)
+                        .lineLimit(nil)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

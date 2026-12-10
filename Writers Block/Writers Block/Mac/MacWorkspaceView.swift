@@ -17,15 +17,8 @@ struct MacWorkspaceView: View {
     @Environment(\.openWindow) private var openWindow
 
     /// The narrowest a detail page gets, so a narrow window cannot squeeze it to nothing
-    /// (One Liners alone went to 147pt). Dragged in the real window with 440 on the page
-    /// itself: every page 440 and a song with the Assistant 800 with the sidebar hidden,
-    /// but 960 for One Liners and 1320 for a song with the Assistant with the 260pt
-    /// sidebar shown.
+    /// (One Liners alone went to 147pt).
     static let detailMinWidth: CGFloat = 440
-    /// The detail column lies under the floating sidebar and insets its page by the
-    /// sidebar's width, and the split view adds the sidebar's width to that column's
-    /// minimum again, so the page's own floor leaves the inset out.
-    @State private var detailLeadingInset: CGFloat?
 
     var body: some View {
         NavigationSplitView(columnVisibility: $workspace.sidebarVisibility) {
@@ -40,8 +33,7 @@ struct MacWorkspaceView: View {
                     displayedSong: workspace.detail == .editor && !viewModel.showWelcome ? viewModel.currentProjectId : nil,
                     onOpenSong: { workspace.openSong(id: $0, in: viewModel) }
                 )
-                .frame(minWidth: detailLeadingInset.map { max(0, Self.detailMinWidth - $0) }, maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { detailLeadingInset = $0 }
+                .frame(minWidth: Self.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
                 // The writing ground under every page, as the Assistant, One Liners, Trash
                 // and the sheets have, so Paper is ruled across the whole window.
                 .background { AppWritingBackground() }

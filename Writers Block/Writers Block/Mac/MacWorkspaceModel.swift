@@ -66,6 +66,9 @@ final class MacWorkspaceModel: ObservableObject {
     /// open issues a new token, so it never matches and the lyrics take the focus.
     /// The editor pane clears it as it leaves, so only its first build keeps the list.
     var sidebarSelectedOpen: EditorViewModel.EditorOpen?
+    /// Bumped when a sidebar row selection opens a song so the sidebar takes
+    /// keyboard focus after any detail-pane swap finishes.
+    @Published var sidebarFocusToken = UUID()
 
     /// Shows the song in the editor pane, opening that stored row unless the editor
     /// was loaded from it. False when the open song could not be kept, so the view model stayed on it.
