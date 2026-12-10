@@ -33,7 +33,7 @@ struct MacRecordingsView: View {
         let title: String
         let items: [Item]
         /// No stored song has the recordings' song id.
-        var songDeleted: Bool { title == MacRecordingsView.deletedSongTitle }
+        let songDeleted: Bool
     }
 
     private struct UndoToast: Identifiable {
@@ -338,10 +338,12 @@ struct MacRecordingsView: View {
     /// newest take first. A song no longer stored is "Deleted song".
     static func folders(_ items: [Item], titles: [String: String]) -> [Folder] {
         Dictionary(grouping: items, by: \.projectId).map { projectId, songItems in
-            Folder(
+            let storedTitle = titles[projectId]
+            return Folder(
                 id: projectId,
-                title: titles[projectId] ?? deletedSongTitle,
-                items: songItems.sorted { $0.date > $1.date }
+                title: storedTitle ?? deletedSongTitle,
+                items: songItems.sorted { $0.date > $1.date },
+                songDeleted: storedTitle == nil
             )
         }
         .sorted { ($0.items.first?.date ?? .distantPast) > ($1.items.first?.date ?? .distantPast) }
@@ -355,7 +357,7 @@ struct MacRecordingsView: View {
         return folders.compactMap { folder in
             if folder.title.localizedCaseInsensitiveContains(query) { return folder }
             let items = folder.items.filter { displayLabel($0.displayName).localizedCaseInsensitiveContains(query) }
-            return items.isEmpty ? nil : Folder(id: folder.id, title: folder.title, items: items)
+            return items.isEmpty ? nil : Folder(id: folder.id, title: folder.title, items: items, songDeleted: folder.songDeleted)
         }
     }
 

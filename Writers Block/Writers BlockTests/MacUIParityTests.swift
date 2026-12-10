@@ -186,6 +186,12 @@ struct MacUIParityTests {
         #expect(folders.map(\.title) == ["Paper Moon", "Harbour", MacRecordingsView.deletedSongTitle])
         #expect(folders[1].items.map(\.displayName) == ["bridge.m4a", "verse.m4a"])
         #expect(folders[2].songDeleted && !folders[0].songDeleted)
+
+        let literalDeleted = MacRecordingsView.folders(
+            [item("take", song: "live", at: 40)],
+            titles: ["live": MacRecordingsView.deletedSongTitle]
+        )
+        #expect(literalDeleted.first?.songDeleted == false, "a real song titled 'Deleted song' keeps Open Song")
     }
 
     @Test
