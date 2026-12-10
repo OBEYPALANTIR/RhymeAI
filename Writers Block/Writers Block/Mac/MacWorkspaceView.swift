@@ -286,7 +286,7 @@ private struct MacEmptyState: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 Button("Templates") { viewModel.showTemplatesSheet = true }
-                Button("One Liners") { workspace.detail = .oneLiners }
+                Button("One Liners") { OneLinerRouter.shared.request(.open) }
             }
             .controlSize(.large)
         }
