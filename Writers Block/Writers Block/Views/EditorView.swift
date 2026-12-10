@@ -272,17 +272,17 @@ struct EditorView: View {
         trackingAssistantSheet(HStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
             // Editor column
             ZStack(alignment: .bottom) {
-                VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    topBar
-                    editorScrollView
-                }
-                .safeAreaInset(edge: .bottom, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    rewriteAccessoryBar
-                        .padding(.horizontal, RhymeAITokens.Spacing.md)
-                        .padding(.bottom, RhymeAITokens.Spacing.sm)
-                }
-                .allowsHitTesting(!assistantSheetIsActive)
-                .accessibilityHidden(assistantSheetIsActive)
+                editorScrollView
+                    .safeAreaInset(edge: .top, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                        topBar
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                        rewriteAccessoryBar
+                            .padding(.horizontal, RhymeAITokens.Spacing.md)
+                            .padding(.bottom, RhymeAITokens.Spacing.sm)
+                    }
+                    .allowsHitTesting(!assistantSheetIsActive)
+                    .accessibilityHidden(assistantSheetIsActive)
 
                 iPadEditorActions
                     // Scoped to the floating actions: on the row it also animated
@@ -324,14 +324,14 @@ struct EditorView: View {
         trackingAssistantSheet(ZStack(alignment: .bottom) {
             AppWritingBackground()
 
-            VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                topBar
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { topBarHeight = $0 }
-                editorScrollView
-                    .padding(.bottom, Self.viewportBottomPadding(keyboardVisible: keyboardIsVisible, keyboardHeight: keyboardHeight))
-            }
-            .allowsHitTesting(!assistantSheetIsActive)
-            .accessibilityHidden(assistantSheetIsActive)
+            editorScrollView
+                .padding(.bottom, Self.viewportBottomPadding(keyboardVisible: keyboardIsVisible, keyboardHeight: keyboardHeight))
+                .safeAreaInset(edge: .top, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                    topBar
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { topBarHeight = $0 }
+                }
+                .allowsHitTesting(!assistantSheetIsActive)
+                .accessibilityHidden(assistantSheetIsActive)
 
             rewriteAccessoryBar
                 // Bounds an error bar that can scroll to the space below the toolbar; other bars keep their layout.
@@ -693,15 +693,14 @@ struct EditorView: View {
                         .clipped()
                 }
             }
-            .foregroundStyle(appearance.palette.onAction)
+            .foregroundStyle(appearance.palette.primaryInk)
             .padding(.vertical, RhymeAITokens.Spacing.sm)
             .padding(.horizontal, RhymeAITokens.Spacing.md)
             .frame(
                 minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : unblockButtonWidth,
                 minHeight: RhymeAITokens.Touch.comfortable
             )
-            .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill)
-            .chromeShadow()
+            .frostedChromePill()
         }
         .buttonStyle(.rhymePress)
         .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
@@ -974,9 +973,7 @@ struct EditorView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.xs)
         .padding(.vertical, RhymeAITokens.Spacing.xs)
         .dynamicTypeSize(usesCompactControlChrome ? .large : dynamicTypeSize)
-        .overlay(
-            Divider(), alignment: .bottom
-        )
+        .frostedBarSurface()
     }
 
     private var topBarLeading: some View {
@@ -1881,7 +1878,7 @@ private struct ScribbleUnderline: View {
 
             context.stroke(
                 path,
-                with: .color(appearance.palette.onAction.opacity(EditorViewConstants.Scribble.strokeOpacity)),
+                with: .color(appearance.palette.primaryInk.opacity(EditorViewConstants.Scribble.strokeOpacity)),
                 style: StrokeStyle(lineWidth: EditorViewConstants.Scribble.strokeWidth, lineCap: .round, lineJoin: .round)
             )
         }

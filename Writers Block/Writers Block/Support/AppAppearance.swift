@@ -326,8 +326,6 @@ private struct AppearanceTexture: View, Equatable {
 
         ZStack {
             if appearance == .paper {
-                CachedAppearanceTextureShape(appearance: appearance, layer: .paperRules)
-                    .stroke(palette.primaryInk.opacity(0.055), lineWidth: 1)
                 // A faint edge vignette, like light falling off a sheet.
                 EllipticalGradient(
                     colors: [.clear, palette.primaryInk.opacity(0.02)],
@@ -361,7 +359,6 @@ private struct AppearanceTexture: View, Equatable {
 }
 
 enum AppearanceTextureLayer: Hashable {
-    case paperRules
     case grain
 }
 
@@ -442,24 +439,9 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
 
     private static func makePath(appearance: AppAppearanceStyle, layer: AppearanceTextureLayer, in rect: CGRect) -> CGPath {
         switch layer {
-        case .paperRules:
-            paperRulesPath(in: rect)
         case .grain:
             grainPath(appearance: appearance, in: rect)
         }
-    }
-
-    private static func paperRulesPath(in rect: CGRect) -> CGPath {
-        let path = CGMutablePath()
-        var y: CGFloat = 28
-
-        while y < rect.height {
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY + y))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + y))
-            y += 28
-        }
-
-        return path
     }
 
     /// Short diagonal marks, one per cell of a 16pt-row grid (22pt columns,

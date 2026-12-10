@@ -36,7 +36,7 @@ struct MacFrostTests {
         let cache = AppearanceTexturePathCache()
         let hotPanes: [(AppAppearanceStyle, AppearanceTextureLayer, CGRect)] = [
             (.ink, .grain, CGRect(x: 0, y: 0, width: 260, height: 900)),
-            (.paper, .paperRules, CGRect(x: 0, y: 0, width: 740, height: 900)),
+            (.paper, .grain, CGRect(x: 0, y: 0, width: 740, height: 900)),
             (.graphite, .grain, CGRect(x: 0, y: 0, width: 360, height: 900)),
         ]
         func readHotPanes() {
@@ -77,18 +77,18 @@ struct MacFrostTests {
     @Test
     func texturePathsReuseRoundedOriginsAndSizes() {
         let cache = AppearanceTexturePathCache()
-        let first = cache.path(for: .paper, layer: .paperRules,
+        let first = cache.path(for: .paper, layer: .grain,
                                in: CGRect(x: 0.1, y: -0.2, width: 393.1, height: 852.2))
-        let jittered = cache.path(for: .paper, layer: .paperRules,
+        let jittered = cache.path(for: .paper, layer: .grain,
                                   in: CGRect(x: 0.4, y: -0.4, width: 393.4, height: 852.4))
-        let portrait = cache.path(for: .paper, layer: .paperRules,
+        let portrait = cache.path(for: .paper, layer: .grain,
                                   in: CGRect(x: 0, y: 0, width: 393, height: 852))
         #expect(first == jittered && first == portrait)
         #expect(cache.generatedPathCount == 1)
 
-        let landscape = cache.path(for: .paper, layer: .paperRules,
+        let landscape = cache.path(for: .paper, layer: .grain,
                                    in: CGRect(x: 0, y: 0, width: 852, height: 393))
-        let shifted = cache.path(for: .paper, layer: .paperRules,
+        let shifted = cache.path(for: .paper, layer: .grain,
                                  in: CGRect(x: 1, y: 0, width: 393, height: 852))
         #expect(portrait != landscape && portrait != shifted)
         #expect(cache.generatedPathCount == 3)

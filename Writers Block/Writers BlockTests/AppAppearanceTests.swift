@@ -48,15 +48,15 @@ struct AppAppearanceTests {
         let cache = AppearanceTexturePathCache()
         let phoneSize = CGRect(x: 0, y: 0, width: 393, height: 852)
 
-        _ = cache.path(for: .paper, layer: .paperRules, in: phoneSize)
-        _ = cache.path(for: .paper, layer: .paperRules, in: phoneSize)
+        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
+        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
         #expect(cache.generatedPathCount == 1)
 
-        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
+        _ = cache.path(for: .ink, layer: .grain, in: phoneSize)
         _ = cache.path(for: .graphite, layer: .grain, in: phoneSize)
         _ = cache.path(
             for: .paper,
-            layer: .paperRules,
+            layer: .grain,
             in: CGRect(x: 0, y: 0, width: 852, height: 393)
         )
         #expect(cache.generatedPathCount == 4)

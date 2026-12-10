@@ -366,7 +366,7 @@ struct EmptyStateView: View {
     }
 }
 
-/// Policy for frosted bars over scrolled content.
+/// Policy for frosted bars and floating chrome pills over scrolled content.
 enum FrostedBarSurfacePolicy {
     static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
