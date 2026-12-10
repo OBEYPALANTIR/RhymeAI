@@ -603,10 +603,10 @@ struct VoiceMemoServiceTests {
         #expect(options.scale == 1.25)
     }
 
-    @Test func micPillVoiceGlowThemeMatchesActionSurfaceLuminance() async {
-        #expect(FloatingMicButton.voiceGlowTheme(for: .ink) == .dark)
-        #expect(FloatingMicButton.voiceGlowTheme(for: .paper) == .dark)
-        #expect(FloatingMicButton.voiceGlowTheme(for: .graphite) == .light)
+    @Test func micPillVoiceGlowThemeMatchesFrostedPillLuminance() async {
+        #expect(FloatingMicButton.voiceGlowTheme(for: .ink) == .light)
+        #expect(FloatingMicButton.voiceGlowTheme(for: .paper) == .light)
+        #expect(FloatingMicButton.voiceGlowTheme(for: .graphite) == .dark)
     }
 
     @Test func micPillVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {

@@ -63,10 +63,10 @@ struct FloatingMicButton: View {
         return options
     }()
 
-    /// Matches the VoiceGlow theme to the mic pill's own background luminance
-    /// (dark action ink on Ink/Paper, light chalk on Graphite).
+    /// Matches the VoiceGlow theme to the frosted mic pill's own background
+    /// luminance (light frosted canvas on Ink/Paper, dark frosted canvas on Graphite).
     static func voiceGlowTheme(for appearance: AppAppearanceStyle) -> VoiceGlowTheme {
-        appearance == .graphite ? .light : .dark
+        appearance == .graphite ? .dark : .light
     }
 
     /// Delay before unmounting VoiceGlow after recording stops so its 0.5 s
@@ -144,12 +144,11 @@ struct FloatingMicButton: View {
     var body: some View {
         ZStack(alignment: growsTowardTrailing ? .leading : .trailing) {
             // Background pill / circle — width interpolates with progress.
-            // Keep `.chromeShadow()` on the static surface underneath the glow
-            // overlay so animated frames do not re-rasterize the drop shadow.
+            // Keep `.frostedChromePill` outside the glow overlay so its
+            // `.background` shadow stays static while animated glow frames draw
+            // above the frost fill and underneath the crisp hairline border.
             Color.clear
                 .frame(width: interpolatedWidth, height: pillHeight)
-                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
-                .chromeShadow()
                 .overlay {
                     if glowMounted {
                         VoiceGlow(
@@ -171,8 +170,10 @@ struct FloatingMicButton: View {
                         ) {
                             Color.clear
                         }
+                        .clipShape(Capsule(style: .circular))
                     }
                 }
+                .frostedChromePill(isEnabled: !isRecordingElsewhere)
 
             // Content layer: idle glyph on the outer edge, recording controls
             // growing inward. Both are pinned to that edge so the pill expands
@@ -286,7 +287,7 @@ struct FloatingMicButton: View {
                 // Idle mic glyph
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.onAction)
+                    .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .opacity(Double(max(0, 1 - progress * 2.5)))
                     .scaleEffect(max(0.6, 1 - Double(progress) * 0.4))
 
@@ -350,7 +351,7 @@ struct FloatingMicButton: View {
     private var elapsedLabel: some View {
         Text(formattedElapsed)
             .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .foregroundStyle(appearance.palette.onAction)
+            .foregroundStyle(appearance.palette.primaryInk)
             .monospacedDigit()
             .fixedSize()
             .frame(minWidth: RhymeAITokens.Touch.minimum, alignment: growsTowardTrailing ? .trailing : .leading)
