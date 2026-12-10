@@ -824,6 +824,18 @@ The native Mac app (branch `feat/macos-native`) shares the iOS views, view model
   - Android testing pre-release: published `android-testing-2026-12-09-unified-editor-examples` targeting `47aeb422` (`assembleBenchmark` + `assembleDebug` with `-PincludeGeminiTestKey=false`, both APKs verified with `apksigner verify` and uploaded with `SHA256SUMS.txt`).
   - Remaining out-of-scope limits: iPad `AccessibilityAuditUITests` / large-font (`>= 1.5x`) visual captures, full non-Settings Android/iOS UI suites, macOS UI execution, and physical-device runs were not executed in this pass.
 
+## One Liners instant capture and Keyboard/Mic setting (2026-12-09)
+
+- **Behavior parity (iOS & Android):**
+  - Opening One Liners from any generic entry point (Welcome card, Songs drawer, Editor toolbar / Android overflow menu, widget body / bare `writersblock://one-liners` or `/open` link, and Mac quick capture) immediately opens the Quick Capture sheet in the writer's chosen instant mode.
+  - Default mode is **Keyboard** (`OneLinerInstantAction.keyboard` / `KEYBOARD`), opening Type capture with the text field focused and the keyboard up immediately. Switching to **Mic** (`mic` / `MIC`) opens Record capture listening right away (preserving busy-memo and denied-permission fallbacks).
+  - Explicit `Type` and `Record` controls (Welcome card pills, widget buttons, floating One Liners actions, shortcuts/tiles) continue to open their requested mode regardless of the setting. An already-open capture keeps its words/take when another open request arrives, and saving or closing capture leaves the writer on the One Liners list underneath.
+  - **Settings UI:** `Settings → Editor & Analysis` adds a `One Liners` group directly below `Dominant hand` (`oneLinerInstantActionPicker`, `Keyboard | Mic`) with a unified live `OneLinerInstantActionExampleBox` (`oneLinerInstantActionExample`) showing the keyboard caret prompt or listening dot + waveform, persisted immediately (`UserDefaults` key `oneLinerInstantAction` on Apple; DataStore key `one_liner_instant_action` on Android; unknown/missing values fall back to `Keyboard`).
+- **Verified evidence:**
+  - Android (`android/`): `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin` passed (884 unit tests passed, 0 failed, 8 skipped; 0 lint errors). `:app:connectedDebugAndroidTest` on `Pixel_10_Pro_XL_Android_17_API_37_2` (`emulator-5554`) passed 10/10 (`OneLinersFlowUiTest` 6/6 including IME visibility on Welcome/Drawer/Editor open and Mic setting persistence + recording, and `DominantHandUiTest` 4/4). Live emulator screenshots verified the instant capture sheet and both Keyboard and Mic Settings example boxes.
+  - iOS (`Writers Block/`): `xcodebuild test` on `iPhone 18 Pro` (`F5F8A1C5-095C-4F6D-9262-37A301F224C7`, `-parallel-testing-enabled NO`) passed `Writers BlockTests` (1,116 tests in 80 suites, 1 pre-existing known issue), `OneLinersUITests` (12/12 including default Keyboard focus from Welcome/Drawer/Editor/Open and Mic setting persistence + recording across relaunch), and `DominantHandUITests` (9/9).
+  - macOS: `Writers Block macOS Tests` built and passed the 11 tests in `OneLinerInstantActionTests` + `SettingsEditorExamplesTests`; Mac quick capture end-to-end UI execution and physical-device runs were not executed in this pass.
+
 ## Open parity checks
 
 - Local model live/inference path: Android has current emulator evidence for GGUF load and nonblank generation through `scripts/android-local-model-smoke.sh`; iOS local provider has a simulator/device smoke gate that passes when Apple Foundation Models either return text or surface an on-device availability reason.
