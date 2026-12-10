@@ -5,8 +5,8 @@ import SwiftUI
 /// iPad the take's own song shows it in the mic pill and everywhere else its Live
 /// Activity does, so this bar appears only when an interruption holds the take
 /// (Resume or Stop), or once one ended it (the notice). The Mac has no pill and no
-/// Live Activity: there the bar shows the take on its own song's page, and the
-/// toolbar and Song menu stop it from any other.
+/// Live Activity: there the bar shows every running take, on its own song's page
+/// and on any other, where it also offers Open Song.
 struct VoiceMemoRecordingBar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
@@ -15,6 +15,8 @@ struct VoiceMemoRecordingBar: View {
 
     /// The song this screen shows (the Mac's detail page), if any.
     var displayedSong: String?
+    /// Mac: opens the recording song from a page that is not its own.
+    var onOpenSong: ((String) -> Void)? = nil
 
     #if os(macOS)
     static let isMac = true
@@ -23,11 +25,15 @@ struct VoiceMemoRecordingBar: View {
     #endif
 
     /// Whether the bar shows the recording, rather than leaving it to the mic pill
-    /// and the Live Activity (or, on the Mac, to the toolbar off the take's song).
+    /// and the Live Activity. The Mac has neither, so there it shows every take.
     static func showsRecording(isRecording: Bool, isInterrupted: Bool, recordingProjectId: String?, displayedSong: String?, isMac: Bool = isMac) -> Bool {
         guard isRecording else { return false }
-        if isInterrupted { return true }
-        return isMac && displayedSong != nil && recordingProjectId == displayedSong
+        return isInterrupted || isMac
+    }
+
+    /// Mac: the bar offers Open Song when the page shows anything but the take's song.
+    static func offersOpenSong(recordingProjectId: String?, displayedSong: String?, isMac: Bool = isMac) -> Bool {
+        isMac && recordingProjectId != nil && recordingProjectId != displayedSong
     }
 
     /// The recording clock as the mic pill shows it, m:ss.
@@ -87,10 +93,10 @@ struct VoiceMemoRecordingBar: View {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: RhymeAITokens.Spacing.sm) {
                             Spacer(minLength: 0)
-                            recordingButtons(service: service, songTitle: songTitle)
+                            recordingButtons(service: service, projectId: projectId, songTitle: songTitle)
                         }
                         VStack(alignment: .trailing, spacing: RhymeAITokens.Spacing.xs) {
-                            recordingButtons(service: service, songTitle: songTitle)
+                            recordingButtons(service: service, projectId: projectId, songTitle: songTitle)
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -99,7 +105,7 @@ struct VoiceMemoRecordingBar: View {
             } else {
                 HStack(spacing: RhymeAITokens.Spacing.sm) {
                     recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 1)
-                    recordingButtons(service: service, songTitle: songTitle)
+                    recordingButtons(service: service, projectId: projectId, songTitle: songTitle)
                 }
             }
         }
@@ -151,7 +157,21 @@ struct VoiceMemoRecordingBar: View {
     }
 
     @ViewBuilder
-    private func recordingButtons(service: VoiceMemoService, songTitle: String) -> some View {
+    private func recordingButtons(service: VoiceMemoService, projectId: String, songTitle: String) -> some View {
+        if let onOpenSong, Self.offersOpenSong(recordingProjectId: projectId, displayedSong: displayedSong) {
+            Button {
+                onOpenSong(projectId)
+            } label: {
+                Text("Open Song")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+            }
+            .buttonStyle(.rhymePress)
+            .accessibilityHint("Opens \(songTitle)")
+            .accessibilityIdentifier("memoRecordingBarOpenSong")
+        }
         if service.isInterrupted {
             Button {
                 Task { await service.resumeRecording() }
@@ -207,10 +227,10 @@ struct VoiceMemoRecordingBar: View {
 
 extension View {
     /// The voice memo bar above this screen's content, while an interruption holds
-    /// a take (or one ended with a notice), and on the Mac while `displayedSong`
-    /// is the song recording.
-    func voiceMemoRecordingBar(displayedSong: String? = nil) -> some View {
-        modifier(VoiceMemoRecordingBarInset(displayedSong: displayedSong))
+    /// a take (or one ended with a notice), and on the Mac while any take runs,
+    /// with Open Song (`onOpenSong`) when `displayedSong` is not the take's song.
+    func voiceMemoRecordingBar(displayedSong: String? = nil, onOpenSong: ((String) -> Void)? = nil) -> some View {
+        modifier(VoiceMemoRecordingBarInset(displayedSong: displayedSong, onOpenSong: onOpenSong))
     }
 }
 
@@ -219,12 +239,13 @@ extension View {
 /// and goes. Reduce Motion snaps it.
 private struct VoiceMemoRecordingBarInset: ViewModifier {
     let displayedSong: String?
+    let onOpenSong: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var barHeight: CGFloat = 0
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
-            VoiceMemoRecordingBar(displayedSong: displayedSong)
+            VoiceMemoRecordingBar(displayedSong: displayedSong, onOpenSong: onOpenSong)
                 // Measured at its own height, whatever the frame below offers.
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in

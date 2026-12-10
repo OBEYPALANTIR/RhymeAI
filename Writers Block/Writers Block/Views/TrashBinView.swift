@@ -492,36 +492,8 @@ struct TrashBinView: View {
         // the palette's disabled ink keeps them readable until a row is selected.
         let enabled = activeSelectionCount > 0
         return layout {
-            #if os(macOS)
-            Button {
-                restoreSelected()
-            } label: {
-                Label("Restore", systemImage: "arrow.uturn.backward")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .disabled(!enabled)
-
-            Button(role: .destructive) {
-                confirmPermanentDelete = true
-            } label: {
-                Label("Delete Forever", systemImage: "trash")
-                    .font(.subheadline.weight(.semibold))
-                    // The prominent style draws white on the action fill,
-                    // which is warm white on Graphite.
-                    .foregroundStyle(appearance.palette.onAction)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(!enabled)
-            #else
-            // The safe action leads: Restore takes the action fill, and the
-            // irreversible Delete Forever sits on the surface with an outline in error ink.
+            // The safe action leads on every platform: Restore takes the action fill, and
+            // the irreversible Delete Forever sits on the surface with an outline in error ink.
             Button {
                 restoreSelected()
             } label: {
@@ -552,7 +524,6 @@ struct TrashBinView: View {
             }
             .buttonStyle(.rhymePress)
             .disabled(!enabled)
-            #endif
         }
         .padding(.horizontal, RhymeAITokens.Spacing.md)
         .padding(.top, RhymeAITokens.Spacing.sm)

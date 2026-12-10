@@ -1464,9 +1464,7 @@ struct RewriteAccessoryBar: View {
                         onSetUpModel: {
                             viewModel.dismissRewrite()
                             dismissKeyboard()
-                            #if os(macOS)
-                            UserDefaults.standard.set("ai", forKey: "macSettingsTab")
-                            #endif
+                            // The Mac window maps the destination to its AI & Models tab.
                             viewModel.openSettings(destination: .aiModels)
                         }
                     )
@@ -1494,6 +1492,58 @@ struct RewriteAccessoryBar: View {
         .onPreferenceChange(RewriteAccessoryHeightPreferenceKey.self) { newHeight in
             height = newHeight
         }
+    }
+}
+
+/// The size a song sheet opens at on the Mac, where a sheet takes its content's
+/// ideal size and otherwise opened tiny or clipped. iOS sizes sheets itself.
+enum MacSheetSize {
+    case export, notebook, recordings, wordInspector, oneLinerCapture, sendToSong
+
+    var minWidth: CGFloat {
+        switch self {
+        case .export, .sendToSong: 380
+        case .notebook, .recordings: 460
+        case .wordInspector, .oneLinerCapture: 440
+        }
+    }
+
+    var idealWidth: CGFloat {
+        switch self {
+        case .export, .sendToSong: 440
+        case .notebook, .recordings: 560
+        case .wordInspector, .oneLinerCapture: 520
+        }
+    }
+
+    var minHeight: CGFloat {
+        switch self {
+        case .export, .sendToSong: 320
+        case .oneLinerCapture: 360
+        case .notebook, .recordings, .wordInspector: 440
+        }
+    }
+
+    var idealHeight: CGFloat {
+        switch self {
+        case .export: 420
+        case .oneLinerCapture: 460
+        case .sendToSong: 480
+        case .notebook, .recordings: 620
+        case .wordInspector: 600
+        }
+    }
+}
+
+extension View {
+    /// The Mac sheet's size; nothing on iOS.
+    @ViewBuilder
+    func macSheetFrame(_ size: MacSheetSize) -> some View {
+        #if os(macOS)
+        frame(minWidth: size.minWidth, idealWidth: size.idealWidth, minHeight: size.minHeight, idealHeight: size.idealHeight)
+        #else
+        self
+        #endif
     }
 }
 
@@ -1558,12 +1608,15 @@ struct EditorSheetsModifier: ViewModifier {
                     },
                     onDismiss: { viewModel.showExportSheet = false }
                 )
+                .macSheetFrame(.export)
             }
             .sheet(isPresented: $viewModel.showNotebook) {
                 SongNotebookView()
+                    .macSheetFrame(.notebook)
             }
             .sheet(item: $recordingSong) { song in
                 SongRecordingsView(projectId: song.id, projectTitle: song.title)
+                    .macSheetFrame(.recordings)
             }
             .fileExporter(
                 isPresented: $fileExporterPresented,
@@ -1602,6 +1655,7 @@ struct EditorSheetsModifier: ViewModifier {
                         // large alone presents it as a centred form sheet there.
                         .presentationDetents(isRegularWidth ? [.large] : [.medium, .large])
                         .presentationDragIndicator(.visible)
+                        .macSheetFrame(.wordInspector)
                     } else {
                         WordInspectorSheetView(
                             word: word,

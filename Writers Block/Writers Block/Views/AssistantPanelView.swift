@@ -165,28 +165,18 @@ struct AssistantPanelView: View {
             .onChange(of: viewModel.suggestions.isEmpty) { _, isEmpty in
                 if !isEmpty { revealResults(scroll) }
             }
-            #if os(macOS)
-            .onChange(of: viewModel.errorMessage) { _, error in
-                if error != nil { revealResults(scroll) }
-            }
-            #else
             // Only a failed request scrolls; other editor errors share
             // errorMessage and must not move the panel off its top.
             .onChange(of: viewModel.suggestionsFailed) { _, failed in
                 if failed { revealResults(scroll) }
             }
-            #endif
         }
     }
 
-    /// iOS offers "Try again" only after a suggestions request failed; the Mac
-    /// keeps its rule of any error.
+    /// "Try again" only after a suggestions request failed: an export or save
+    /// error shares `errorMessage` but is no reason to ask for lines again.
     private var showsSuggestionsError: Bool {
-        #if os(macOS)
-        viewModel.errorMessage != nil
-        #else
         viewModel.suggestionsFailed
-        #endif
     }
 
     private func revealResults(_ scroll: ScrollViewProxy) {
@@ -510,8 +500,7 @@ struct AssistantPanelView: View {
                     Button {
                         #if os(macOS)
                         // The Mac shows Settings in its own window, on the tab for the model.
-                        UserDefaults.standard.set("ai", forKey: "macSettingsTab")
-                        viewModel.showSettingsSheet = true
+                        viewModel.openSettings(destination: .aiModels)
                         #else
                         showModelSetup = true
                         #endif
@@ -538,7 +527,7 @@ struct AssistantPanelView: View {
                         case .openSettings:
                             #if os(macOS)
                             // An API key or cloud provider: the Settings window opens on its tab.
-                            UserDefaults.standard.set("ai", forKey: "macSettingsTab")
+                            MacSettingsTab.select(.ai)
                             #endif
                             if let onOpenSettings {
                                 onOpenSettings()
@@ -549,8 +538,7 @@ struct AssistantPanelView: View {
                             #if os(macOS)
                             // As "Local model setup": the Mac's Settings tabs have no Done in a
                             // sheet, so the Settings window opens on the tab for the model.
-                            UserDefaults.standard.set("ai", forKey: "macSettingsTab")
-                            viewModel.showSettingsSheet = true
+                            viewModel.openSettings(destination: .aiModels)
                             #else
                             showModelSetup = true
                             #endif

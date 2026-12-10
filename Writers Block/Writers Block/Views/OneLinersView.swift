@@ -140,10 +140,12 @@ struct OneLinersView: View {
                 }
             }
             .environment(\.appAppearanceStyle, appearance)
+            .macSheetFrame(.oneLinerCapture)
         }
         .sheet(item: $sendingLine) { line in
             songPicker(for: line)
                 .environment(\.appAppearanceStyle, appearance)
+                .macSheetFrame(.sendToSong)
         }
     }
 
@@ -334,6 +336,8 @@ struct OneLinersView: View {
                     }
                     #if os(macOS)
                     .contextMenu {
+                        Button("Edit…") { openCapture(.edit(line)) }
+                        Divider()
                         Button("Send to Song…") { sendingLine = line }
                             .disabled(line.text.isEmpty)
                         Button("Move to Trash", role: .destructive) { trash(line) }
@@ -382,8 +386,8 @@ struct OneLinersView: View {
 
                 if isVoiceOnly {
                     let editHint = availability == .missing
-                        ? "\(PlatformWording.tap) to type the words."
-                        : "Transcribe or type the words first. \(PlatformWording.tap) to add them."
+                        ? "\(Self.editGesture) to type the words."
+                        : "Transcribe or type the words first. \(Self.editGesture) to add them."
                     Text(editHint)
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
@@ -418,7 +422,13 @@ struct OneLinersView: View {
                 .foregroundStyle(palette.secondaryInk)
             }
             .contentShape(Rectangle())
+            #if os(macOS)
+            // A click selects the row, for Delete and the menus, as Mac lists do; a
+            // double-click edits. Simultaneous, so the list still gets the first click.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { openCapture(.edit(line)) })
+            #else
             .onTapGesture { openCapture(.edit(line)) }
+            #endif
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Edits the words")
@@ -481,6 +491,16 @@ struct OneLinersView: View {
     static func swipeHint(layoutDirection: LayoutDirection) -> String {
         let rightToLeft = layoutDirection == .rightToLeft
         return "Swipe \(rightToLeft ? "left" : "right") to send to a song, swipe \(rightToLeft ? "right" : "left") to trash. Used lines stay."
+    }
+
+    /// How a row opens for editing: a tap on iOS, a double-click in the Mac's list,
+    /// where a single click selects the row.
+    static var editGesture: String {
+        #if os(macOS)
+        "Double-click"
+        #else
+        PlatformWording.tap
+        #endif
     }
 
     /// The Mac picks songs from its sidebar; iOS from the songs drawer.

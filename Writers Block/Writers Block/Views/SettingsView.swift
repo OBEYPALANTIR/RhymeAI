@@ -36,7 +36,7 @@ struct SettingsView: View {
     @State private var path: [SettingsDestination]
     #if os(macOS)
     /// The Settings window opens on the tab it last showed, as Mac apps do.
-    @AppStorage("macSettingsTab") var macSettingsTab = "general"
+    @AppStorage(MacSettingsTab.storageKey) var macSettingsTab: MacSettingsTab = .general
     @FocusState private var apiKeyFieldFocused: Bool
     @Environment(\.openSettings) var openSettingsWindow
     #endif

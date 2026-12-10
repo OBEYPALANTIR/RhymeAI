@@ -3,7 +3,7 @@ import SwiftUI
 import SwiftData
 
 /// The window's sidebar: New Song, the songs most recent first with the
-/// drawer's search, and the One Liners, Templates and Trash entries.
+/// drawer's search, and the One Liners, Recordings, Song Templates and Trash entries.
 struct MacSongSidebar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @EnvironmentObject private var workspace: MacWorkspaceModel
@@ -19,14 +19,20 @@ struct MacSongSidebar: View {
             Section {
                 Label("One Liners", systemImage: "text.quote")
                     .tag(SidebarItem.oneLiners)
+                    .accessibilityIdentifier("macSidebarOneLiners")
+                Label("Recordings", systemImage: "waveform")
+                    .tag(SidebarItem.recordings)
+                    .accessibilityIdentifier("macSidebarRecordings")
                 Button {
                     viewModel.showTemplatesSheet = true
                 } label: {
-                    Label("Templates", systemImage: "doc.on.doc")
+                    Label("Song Templates", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("macSidebarTemplates")
                 Label("Trash", systemImage: "trash")
                     .tag(SidebarItem.trash)
+                    .accessibilityIdentifier("macSidebarTrash")
             }
 
             Section("Songs") {
@@ -92,6 +98,7 @@ struct MacSongSidebar: View {
     private enum SidebarItem: Hashable {
         case song(PersistentIdentifier)
         case oneLiners
+        case recordings
         case trash
     }
 
@@ -102,6 +109,7 @@ struct MacSongSidebar: View {
             get: {
                 switch workspace.detail {
                 case .oneLiners: .oneLiners
+                case .recordings: .recordings
                 case .trash: .trash
                 case .editor: openRow.map { SidebarItem.song($0.persistentModelID) }
                 }
@@ -118,6 +126,8 @@ struct MacSongSidebar: View {
                 case .oneLiners:
                     guard workspace.detail != .oneLiners else { break }
                     OneLinerRouter.shared.request(.open)
+                case .recordings:
+                    workspace.detail = .recordings
                 case .trash:
                     workspace.detail = .trash
                 case nil:
