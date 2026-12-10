@@ -124,7 +124,8 @@ final class DominantHandUITests: XCTestCase {
     @MainActor
     private func launch(hand: String?, extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-in-memory-store"] + (hand.map { ["-dominantHand", $0] } ?? []) + extraArguments
+        app.launchArguments = ["--ui-test-in-memory-store", "-oneLinerInstantAction", "keyboard"]
+            + (hand.map { ["-dominantHand", $0] } ?? []) + extraArguments
         app.launch()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if newSong.waitForExistence(timeout: 5) { newSong.tap() }
@@ -203,6 +204,12 @@ final class DominantHandUITests: XCTestCase {
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), line: line)
         entry.tap()
+        // One Liners opens a new line first (Keyboard, pinned at launch); closing it shows the list.
+        let capture = app.staticTexts["New one liner"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 5), line: line)
+        let start = capture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 700)))
+        XCTAssertTrue(capture.waitForNonExistence(timeout: 5), line: line)
         if mirrored { assertLayoutIsMirrored(app, element: app.staticTexts["oneLinersTitle"], line: line) }
 
         let type = app.buttons["Type a one liner"]

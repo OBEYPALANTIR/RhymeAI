@@ -40,6 +40,17 @@ enum EditorExampleCopy {
         return EditorExampleState(stateLabel: hand.displayName, caption: caption)
     }
 
+    static let oneLinerCapturePrompt = "Say it or type it"
+    static let oneLinerListeningLabel = "Listening"
+
+    static func oneLinerInstantActionState(_ action: OneLinerInstantAction) -> EditorExampleState {
+        let caption: String = switch action {
+        case .keyboard: "Opens One Liners ready to type with the keyboard up."
+        case .mic: "Opens One Liners recording right away."
+        }
+        return EditorExampleState(stateLabel: action.displayName, caption: caption)
+    }
+
     static func syllableGuideState(enabled: Bool, rhymesEnabled: Bool) -> EditorExampleState {
         toggleState(
             enabled: enabled,
@@ -468,6 +479,85 @@ private struct HandClusterLayout: Layout {
     }
 }
 #endif
+
+/// A compact One Liners capture as it opens: a caret in an empty line with the keyboard up,
+/// or a take already listening. Android mirror: `OneLinerInstantActionExampleBox`.
+struct OneLinerInstantActionExampleBox: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let action: OneLinerInstantAction
+
+    /// Fixed bar heights (fractions of the tallest) so the waveform reads as speech, not noise.
+    private static let waveform: [CGFloat] = [0.35, 0.7, 0.5, 1, 0.6, 0.85, 0.4, 0.65, 0.3]
+    private static let waveformHeight: CGFloat = 16
+
+    var body: some View {
+        SettingsExampleBox(
+            state: EditorExampleCopy.oneLinerInstantActionState(action),
+            accessibilityTitle: "One Liners instant action example",
+            accessibilityIdentifier: "oneLinerInstantActionExample"
+        ) {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    switch action {
+                    case .keyboard: keyboardStage
+                    case .mic: micStage
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(action)
+                .transition(reduceMotion
+                    ? .opacity
+                    : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 6)),
+                        removal: .opacity.animation(RhymeAITokens.Motion.dismiss)
+                    ))
+            }
+            // The box's state animation cross-fades the two stages.
+        }
+    }
+
+    private var keyboardStage: some View {
+        HStack(spacing: RhymeAITokens.Spacing.sm) {
+            HStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(appearance.palette.primaryInk)
+                    .frame(width: 2, height: 18)
+                Text(EditorExampleCopy.oneLinerCapturePrompt)
+                    .font(EditorExampleCopy.serifSampleFont)
+                    .foregroundStyle(appearance.palette.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: RhymeAITokens.Spacing.xs)
+            Image(systemName: "keyboard")
+                .font(EditorExampleCopy.supportFont.weight(.semibold))
+                .foregroundStyle(appearance.palette.primaryInk)
+        }
+    }
+
+    private var micStage: some View {
+        HStack(spacing: RhymeAITokens.Spacing.sm) {
+            Circle()
+                .fill(appearance.palette.recording)
+                .frame(width: 10, height: 10)
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(Self.waveform.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(appearance.palette.primaryInk.opacity(0.7))
+                        .frame(width: 3, height: Self.waveformHeight * Self.waveform[index])
+                }
+            }
+            .frame(height: Self.waveformHeight)
+            Text(EditorExampleCopy.oneLinerListeningLabel)
+                .font(EditorExampleCopy.supportFont.weight(.medium))
+                .foregroundStyle(appearance.palette.primaryInk)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 18)
+    }
+}
 
 private struct SerifSampleLine: View {
     @Environment(\.appAppearanceStyle) private var appearance

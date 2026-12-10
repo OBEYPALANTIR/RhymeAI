@@ -14,6 +14,20 @@ struct SettingsEditorExamplesTests {
     }
 
     @Test
+    func oneLinerInstantActionStateReflectsSelectedAction() {
+        let keyboard = EditorExampleCopy.oneLinerInstantActionState(.keyboard)
+        let mic = EditorExampleCopy.oneLinerInstantActionState(.mic)
+
+        #expect(keyboard.stateLabel == "Keyboard")
+        #expect(keyboard.caption == "Opens One Liners ready to type with the keyboard up.")
+        #expect(mic.stateLabel == "Mic")
+        #expect(mic.caption == "Opens One Liners recording right away.")
+        #expect(mic.accessibilityValue == "Mic. Opens One Liners recording right away.")
+        // The keyboard stage shows the capture's own placeholder.
+        #expect(EditorExampleCopy.oneLinerCapturePrompt == "Say it or type it")
+    }
+
+    @Test
     func syllableGuideStateReflectsOnOffAndRhymeUnderlines() {
         let off = EditorExampleCopy.syllableGuideState(enabled: false, rhymesEnabled: false)
         let coloredWords = EditorExampleCopy.syllableGuideState(enabled: true, rhymesEnabled: false)
