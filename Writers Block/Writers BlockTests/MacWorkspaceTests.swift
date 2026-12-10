@@ -1286,25 +1286,29 @@ extension OneLinerRouterSuites {
             return (viewModel, workspace)
         }
 
-        /// The window's minimum width with this page shown, as AppKit sets it once the hosted
-        /// window has run its layout, and the widths of the sidebar and Assistant columns laid
-        /// out beside the page (0 when hidden).
-        private static func minimumWidth(of detail: MacWorkspaceModel.Detail, sidebar: NavigationSplitViewVisibility, opening song: SongProject? = nil, assistant: Bool = false, in container: ModelContainer) throws -> (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, songShown: Bool, settle: String) {
+        private struct DetailLayout: Equatable {
+            let minimum: CGFloat
+            let window: CGFloat
+            let sidebar: CGFloat
+            let assistant: CGFloat
+            let page: CGFloat
+        }
+
+        private static func layoutAtMinimum(of detail: MacWorkspaceModel.Detail, sidebar: NavigationSplitViewVisibility, opening song: SongProject? = nil, assistant: Bool = false, in container: ModelContainer) throws -> DetailLayout {
             let (viewModel, workspace) = Self.workspace(detail, sidebar: sidebar, opening: song, assistant: assistant, in: container)
-            let view = NSHostingView(rootView: MacWorkspaceView()
+            let host = NSHostingController(rootView: MacWorkspaceView()
                 .environmentObject(viewModel)
                 .environmentObject(workspace)
                 .environmentObject(AppPersistenceState(persistenceDegraded: false, cloudSyncStatus: .localOnlyFallback, usesCloudBackedStore: false))
                 .environmentObject(GGUFDownloadManager.shared)
                 .modelContainer(container))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            let view = host.view
+            let window = NSWindow(contentViewController: host)
             window.isReleasedWhenClosed = false
-            window.contentView = view
+            window.setContentSize(NSSize(width: 1160, height: 780))
             defer { window.close() }
             func splits(_ v: NSView) -> [NSSplitView] { ((v as? NSSplitView).map { [$0] } ?? []) + v.subviews.flatMap(splits) }
-            // One layout pass: the window's minimum, the shown sidebar and Assistant widths, and
-            // every split view's columns for the failure message.
-            func measure() throws -> (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, columns: String) {
+            func measure() throws -> DetailLayout {
                 view.layoutSubtreeIfNeeded()
                 // The outer split view holds the sidebar and the detail column; the detail's own
                 // split view holds the page and the Assistant.
@@ -1313,53 +1317,55 @@ extension OneLinerRouterSuites {
                 let inner = try #require(all.dropFirst().first, "the detail's split view is laid out").arrangedSubviews
                 let sidebarWidth = columns.count > 1 && !columns[0].isHidden ? columns[0].frame.width : 0
                 let assistantWidth = inner.count > 1 && !inner[1].isHidden ? inner[1].frame.width : 0
-                let layout = all.map { $0.arrangedSubviews.map { "\($0.isHidden ? "hidden" : "shown") \($0.frame.width)" }.joined(separator: ", ") }.joined(separator: " | ")
-                return (window.contentMinSize.width, sidebarWidth, assistantWidth, layout)
+                let page = try #require(inner.first)
+                return DetailLayout(
+                    minimum: window.contentMinSize.width,
+                    window: view.bounds.width,
+                    sidebar: sidebarWidth,
+                    assistant: assistantWidth,
+                    page: page.bounds.width - page.safeAreaInsets.left - page.safeAreaInsets.right
+                )
             }
-            // The page's floor follows the sidebar inset it reads back a pass or more later, which
-            // a fixed wait can miss on a busy machine: pump the run loop until the requested columns
-            // are in effect and the floor holds on two passes in a row, for up to 2 s. A timeout
-            // fails here, with both samples in the message.
-            func holds(_ m: (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, columns: String)) -> Bool {
-                (m.sidebar > 0) == (sidebar != .detailOnly) && (m.assistant > 0) == assistant
-                    && abs(m.window - m.sidebar - m.assistant - Self.pageFloor) <= 1
+            func settle(atMinimum: Bool = false) throws -> DetailLayout {
+                let deadline = ContinuousClock.now + .seconds(2)
+                var previous: DetailLayout?
+                var sample = try measure()
+                while ContinuousClock.now < deadline {
+                    if sample == previous, sample.minimum > 0,
+                       (sample.sidebar > 0) == (sidebar != .detailOnly),
+                       (sample.assistant > 0) == assistant,
+                       !atMinimum || abs(sample.window - sample.minimum) <= 1 {
+                        return sample
+                    }
+                    previous = sample
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                    sample = try measure()
+                }
+                Issue.record("Layout did not settle for \(detail), sidebar \(sidebar), Assistant \(assistant): \(sample)")
+                return sample
             }
-            let start = ContinuousClock.now
-            let first = try measure()
-            var last = first
-            var heldBefore = false
-            while !(heldBefore && holds(last)) && ContinuousClock.now - start < .seconds(2) {
-                heldBefore = holds(last)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-                last = try measure()
-            }
-            let settle = "after \(ContinuousClock.now - start): first min \(first.window) [\(first.columns)], last min \(last.window) [\(last.columns)]"
-            #expect(heldBefore && holds(last), "\(detail) \(sidebar) assistant=\(assistant) never settled \(settle)")
-            return (last.window, last.sidebar, last.assistant, workspace.songOpen(in: viewModel), settle)
+            let initial = try settle()
+            window.setContentSize(NSSize(width: initial.minimum, height: 780))
+            let smallest = try settle(atMinimum: true)
+            if song != nil { #expect(workspace.songOpen(in: viewModel), "Show the editor with a song open.") }
+            return smallest
         }
 
-        /// At the window's minimum every page keeps 440pt beside whatever sidebar and Assistant
-        /// are shown (with the floor on the page itself the sidebar counted twice: 960 for One
-        /// Liners in the real window, 728 here). This asserts that relation, not absolute widths:
-        /// the harness lays out a 144pt sidebar where the app shows 260 (700 there, and 1060 for
-        /// a song with the Assistant).
+        /// Measure the page's usable width after resizing to the AppKit minimum, since the
+        /// floating sidebar and inspector can overlap the page's frame.
         @Test
         func everyPageKeepsAReadingWidthAtTheWindowsMinimum() throws {
             let (container, song) = try Self.appLibrary()
-            var cases: [(String, (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, songShown: Bool, settle: String))] = []
             for sidebar in [NavigationSplitViewVisibility.all, .detailOnly] {
                 for detail in [MacWorkspaceModel.Detail.oneLiners, .trash] {
-                    cases.append(("\(detail) \(sidebar)", try Self.minimumWidth(of: detail, sidebar: sidebar, in: container)))
+                    let layout = try Self.layoutAtMinimum(of: detail, sidebar: sidebar, in: container)
+                    #expect(abs(layout.page - Self.pageFloor) <= 1, "\(detail) \(sidebar): \(layout)")
                 }
                 for assistant in [false, true] {
-                    cases.append(("song assistant=\(assistant) \(sidebar)", try Self.minimumWidth(of: .editor, sidebar: sidebar, opening: song, assistant: assistant, in: container)))
+                    let layout = try Self.layoutAtMinimum(of: .editor, sidebar: sidebar, opening: song, assistant: assistant, in: container)
+                    #expect(abs(layout.page - Self.pageFloor) <= 1, "Song \(sidebar), Assistant \(assistant): \(layout)")
                 }
             }
-            for (name, m) in cases {
-                #expect(abs(m.window - m.sidebar - m.assistant - Self.pageFloor) <= 1, "\(name): \(m)")
-            }
-            #expect(cases.filter { $0.0.hasPrefix("song") }.allSatisfy { $0.1.songShown }, "the editor, not the welcome screen")
-            #expect(cases.contains { $0.1.sidebar > 0 } && cases.contains { $0.1.assistant > 0 }, "the sidebar and the Assistant are each laid out somewhere")
         }
 
         /// Written out rather than read from MacWorkspaceView, so changing the floor fails here.

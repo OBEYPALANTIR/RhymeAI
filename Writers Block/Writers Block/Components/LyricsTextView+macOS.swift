@@ -14,6 +14,38 @@ final class LyricsNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     /// A new width rewraps the lines, so drawn highlight rects and underlines go stale.
     var onWidthChange: (() -> Void)?
+    private(set) var isUpdatingMarkedText = false
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        updateMarkedText { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if hasMarkedText() {
+            updateMarkedText { super.insertText(string, replacementRange: replacementRange) }
+        } else {
+            super.insertText(string, replacementRange: replacementRange)
+        }
+    }
+
+    override func unmarkText() {
+        if hasMarkedText() {
+            updateMarkedText { super.unmarkText() }
+        } else {
+            super.unmarkText()
+        }
+    }
+
+    private func updateMarkedText(_ update: () -> Void) {
+        let wasUpdating = isUpdatingMarkedText
+        isUpdatingMarkedText = true
+        update()
+        isUpdatingMarkedText = wasUpdating
+        // AppKit can notify before its marked range reflects the completed operation.
+        if !wasUpdating, let coordinator = delegate as? LyricsTextView.Coordinator {
+            coordinator.markedTextDidUpdate(in: self)
+        }
+    }
 
     /// ⌘Z and ⇧⌘Z drive the app's one lyric history (the toolbar's undo and
     /// redo), so "Use line", rewrites and toolbar steps are undone in the
@@ -86,6 +118,7 @@ final class LyricsNSTextView: NSTextView {
 struct LyricsTextView: NSViewRepresentable {
     @Environment(\.appAppearanceStyle) private var appearance
     @EnvironmentObject private var viewModel: EditorViewModel
+    @AppStorage(MacEditorFontScale.storageKey) private var fontSize = Double(MacEditorFontScale.defaultSize)
 
     @Binding var text: String
     var selection: NSRange? = nil
@@ -102,7 +135,9 @@ struct LyricsTextView: NSViewRepresentable {
     var placeholder: String = "Start writing your lyrics here\u{2026}"
     var resumesEditingOnCreate: Bool = false
 
-    static let lyricsFont = NSFont.systemFont(ofSize: 16, weight: .regular)
+    private var lyricsFont: NSFont {
+        .systemFont(ofSize: MacEditorFontScale.clamped(CGFloat(fontSize)), weight: .regular)
+    }
 
     /// The editor's text view with ⌘Z and ⇧⌘Z on the lyric history and AppKit's own undo off.
     static func makeTextView(history viewModel: EditorViewModel, isEditable: @escaping () -> Bool) -> LyricsNSTextView {
@@ -125,7 +160,7 @@ struct LyricsTextView: NSViewRepresentable {
             coordinator?.refreshRewriteHighlight()
             coordinator?.refreshUnderlines(animated: false)
         }
-        textView.font = Self.lyricsFont
+        textView.font = lyricsFont
         textView.isRichText = false
         textView.importsGraphics = false
         textView.drawsBackground = false
@@ -152,6 +187,8 @@ struct LyricsTextView: NSViewRepresentable {
 
     func updateNSView(_ textView: LyricsNSTextView, context: Context) {
         context.coordinator.parent = self
+        guard !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
+        let fontChanged = context.coordinator.applyFont(to: textView)
         let currentRenderedText = renderedText
         let textChanged = context.coordinator.shouldApplyText(currentRenderedText) && textView.string != currentRenderedText
         if textChanged {
@@ -184,7 +221,9 @@ struct LyricsTextView: NSViewRepresentable {
         ) {
             context.coordinator.updatePlaceholder(textView, text: currentRenderedText)
         }
-        if context.coordinator.shouldUpdateRewriteHighlight(textChanged: textChanged, highlight: activeHighlight) {
+        if context.coordinator.shouldUpdateRewriteHighlight(
+            layoutChanged: textChanged || fontChanged, highlight: activeHighlight, appearance: appearance
+        ) {
             context.coordinator.updateRewriteHighlight(
                 textView,
                 highlight: activeHighlight,
@@ -192,7 +231,7 @@ struct LyricsTextView: NSViewRepresentable {
             )
         }
         if context.coordinator.shouldKeepCursorVisible(
-            textChanged: textChanged,
+            textChanged: textChanged || fontChanged,
             selection: selection,
             bottomOverlayHeight: bottomOverlayHeight
         ) {
@@ -217,7 +256,7 @@ struct LyricsTextView: NSViewRepresentable {
         if textView.frame.width > 0, textView.frame.width != width {
             container.size = laidOutSize
         }
-        let lineHeight = (textView.font ?? Self.lyricsFont).boundingRectForFont.height
+        let lineHeight = (textView.font ?? lyricsFont).boundingRectForFont.height
         let placeholderHeight = context.coordinator.placeholderHeight(forWidth: width)
         // Fill an offered height, like the UITextView, so a click below the
         // last line still lands in the editor.
@@ -257,6 +296,7 @@ struct LyricsTextView: NSViewRepresentable {
         private var lastPlaceholderAppearance: AppAppearanceStyle?
         private var lastPlaceholder: String?
         private var lastRewriteHighlight: LyricsRewriteHighlight?
+        private var lastHighlightAppearance: AppAppearanceStyle?
         private var lastSelection: NSRange?
         private var lastRequestedText: String?
         private var lastPublishedText: String?
@@ -339,6 +379,7 @@ struct LyricsTextView: NSViewRepresentable {
         }
 
         func updateRenderedText(_ renderedText: String, in textView: NSTextView, selection: NSRange? = nil) {
+            guard !textView.hasMarkedText() else { return }
             isApplyingProgrammaticUpdate = true
             defer { isApplyingProgrammaticUpdate = false }
             let selectedRange = selection ?? textView.selectedRange()
@@ -377,11 +418,28 @@ struct LyricsTextView: NSViewRepresentable {
             return changed
         }
 
-        func shouldUpdateRewriteHighlight(textChanged: Bool, highlight: LyricsRewriteHighlight?) -> Bool {
-            let changed = textChanged || lastRewriteHighlight != highlight
+        func shouldUpdateRewriteHighlight(layoutChanged: Bool, highlight: LyricsRewriteHighlight?, appearance: AppAppearanceStyle) -> Bool {
+            let changed = layoutChanged || lastRewriteHighlight != highlight
+                || (highlight != nil && lastHighlightAppearance != appearance)
             clearedInsertionHighlight = LyricsTextView.fadesOnClear(previous: lastRewriteHighlight, next: highlight)
             lastRewriteHighlight = highlight
+            lastHighlightAppearance = appearance
             return changed
+        }
+
+        @discardableResult
+        func applyFont(to textView: NSTextView) -> Bool {
+            let font = parent.lyricsFont
+            guard textView.font != font else { return false }
+            textView.font = font
+            textView.typingAttributes[.font] = font
+            placeholderLabel?.font = font
+            // Changing storage font can invalidate TextKit 2's rendering attributes.
+            if appliedColorText == textView.string, let appliedForeground {
+                installColors(appliedColorSpans, for: textView.string, on: textView, foreground: appliedForeground, animated: false)
+            }
+            textView.invalidateIntrinsicContentSize()
+            return true
         }
 
         func shouldKeepCursorVisible(textChanged: Bool, selection: NSRange?, bottomOverlayHeight: CGFloat) -> Bool {
@@ -473,7 +531,7 @@ struct LyricsTextView: NSViewRepresentable {
                     for: appliedColorSpans,
                     layout: textView.textLayoutManager,
                     storage: textView.textStorage,
-                    font: textView.font ?? LyricsTextView.lyricsFont,
+                    font: textView.font ?? parent.lyricsFont,
                     origin: textView.textContainerOrigin
                 ),
                 movedLocations: movedSpans,
@@ -526,7 +584,30 @@ struct LyricsTextView: NSViewRepresentable {
         // MARK: NSTextViewDelegate
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView, !isApplyingProgrammaticUpdate else { return }
+            guard let textView = notification.object as? LyricsNSTextView,
+                  !isApplyingProgrammaticUpdate, !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
+            publishEdit(in: textView)
+        }
+
+        func markedTextDidUpdate(in textView: LyricsNSTextView) {
+            if textView.hasMarkedText() {
+                colorTask?.cancel()
+                colorRequest = nil
+                updatePlaceholder(textView, text: textView.string)
+                textView.invalidateIntrinsicContentSize()
+                return
+            }
+            if textView.string == parent.text {
+                pendingColorEdit = nil
+            } else {
+                publishEdit(in: textView)
+            }
+            if applyFont(to: textView) { scheduleKeepCursorVisible() }
+            updateColors(textView)
+            refreshRewriteHighlight()
+        }
+
+        private func publishEdit(in textView: NSTextView) {
             reconcileColorsAfterEdit(textView)
             let selectedRange = textView.selectedRange()
             lastPublishedSelection = selectedRange
@@ -551,9 +632,9 @@ struct LyricsTextView: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             // AppKit also posts this for programmatic resets. Only the writer's
             // own moves may change the app-level cursor.
-            guard let textView = notification.object as? NSTextView,
+            guard let textView = notification.object as? LyricsNSTextView,
                   textView.window?.firstResponder === textView,
-                  !isApplyingProgrammaticUpdate else { return }
+                  !isApplyingProgrammaticUpdate, !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
             let selectedRange = textView.selectedRange()
             lastPublishedSelection = selectedRange
             parent.onCursorChange(selectedRange.location)
