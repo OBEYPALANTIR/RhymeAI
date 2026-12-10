@@ -1353,17 +1353,27 @@ extension OneLinerRouterSuites {
 
         /// Measure the page's usable width after resizing to the AppKit minimum, since the
         /// floating sidebar and inspector can overlap the page's frame.
+        ///
+        /// Every page must keep at least the 440pt reading-width floor (never squeezed to 296pt).
+        /// When the sidebar is hidden the page equals 440pt; when the sidebar is shown, newer
+        /// macOS releases keep 440pt directly while earlier macOS 26 builds add the floating
+        /// sidebar width once (`440 + sidebar`).
         @Test
         func everyPageKeepsAReadingWidthAtTheWindowsMinimum() throws {
             let (container, song) = try Self.appLibrary()
+            func matchesFloor(_ layout: DetailLayout, sidebar: NavigationSplitViewVisibility) -> Bool {
+                guard layout.page >= Self.pageFloor - 1 else { return false }
+                if abs(layout.page - Self.pageFloor) <= 1 { return true }
+                return sidebar != .detailOnly && abs(layout.page - (Self.pageFloor + layout.sidebar)) <= 1
+            }
             for sidebar in [NavigationSplitViewVisibility.all, .detailOnly] {
                 for detail in [MacWorkspaceModel.Detail.oneLiners, .recordings, .trash] {
                     let layout = try Self.layoutAtMinimum(of: detail, sidebar: sidebar, in: container)
-                    #expect(abs(layout.page - Self.pageFloor) <= 1, "\(detail) \(sidebar): \(layout)")
+                    #expect(matchesFloor(layout, sidebar: sidebar), "\(detail) \(sidebar): \(layout)")
                 }
                 for assistant in [false, true] {
                     let layout = try Self.layoutAtMinimum(of: .editor, sidebar: sidebar, opening: song, assistant: assistant, in: container)
-                    #expect(abs(layout.page - Self.pageFloor) <= 1, "Song \(sidebar), Assistant \(assistant): \(layout)")
+                    #expect(matchesFloor(layout, sidebar: sidebar), "Song \(sidebar), Assistant \(assistant): \(layout)")
                 }
             }
         }
