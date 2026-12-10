@@ -40,7 +40,6 @@ enum MacEditorFontScale {
     static let minSize: CGFloat = 12
     static let maxSize: CGFloat = 32
     static let step: CGFloat = 2
-    static let didChange = Notification.Name("macEditorFontSizeDidChange")
 
     static func clamped(_ size: CGFloat) -> CGFloat {
         size.isNaN ? defaultSize : min(max(size, minSize), maxSize)
@@ -53,9 +52,7 @@ enum MacEditorFontScale {
         }
         set {
             let size = clamped(newValue)
-            let changed = size != currentSize
             UserDefaults.standard.set(Double(size), forKey: storageKey)
-            if changed { NotificationCenter.default.post(name: didChange, object: nil) }
         }
     }
 

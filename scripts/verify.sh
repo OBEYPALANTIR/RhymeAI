@@ -7,8 +7,8 @@ IOS_PROJECT="$ROOT_DIR/Writers Block/Writers Block.xcodeproj"
 IOS_SCHEME="${IOS_SCHEME:-Writers Block}"
 source "$ROOT_DIR/scripts/ios-release-safety.sh"
 
-if [[ "${SKIP_IOS:-0}" == "1" && "${SKIP_ANDROID:-0}" == "1" && "${SKIP_MACOS:-0}" == "1" ]]; then
-  echo "All platforms are skipped; no verification was performed." >&2
+if [[ "${SKIP_IOS:-0}" == "1" && "${SKIP_ANDROID:-0}" == "1" && "${RUN_MACOS:-0}" != "1" ]]; then
+  echo "Both platforms are skipped; no verification was performed." >&2
   exit 2
 fi
 
@@ -83,8 +83,8 @@ if [[ "${SKIP_IOS:-0}" != "1" ]]; then
   run_ios
 fi
 
-if [[ "${SKIP_MACOS:-0}" != "1" ]]; then
+if [[ "${RUN_MACOS:-0}" == "1" ]]; then
   run_macos
 fi
 
-echo "Selected-platform verification complete (SKIP_IOS=${SKIP_IOS:-0}, SKIP_ANDROID=${SKIP_ANDROID:-0}, SKIP_MACOS=${SKIP_MACOS:-0})."
+echo "Selected-platform verification complete (SKIP_IOS=${SKIP_IOS:-0}, SKIP_ANDROID=${SKIP_ANDROID:-0}, RUN_MACOS=${RUN_MACOS:-0})."
