@@ -3,8 +3,8 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The Mac window: songs in the sidebar, the open song (or One Liners, or
-/// Trash) in the detail pane, and the assistant as a trailing inspector.
+/// The Mac window: songs in the sidebar, the open song (or One Liners,
+/// Recordings or Trash) in the detail pane, and the assistant as a trailing inspector.
 /// The song, its AI and its sheets are the iOS editor's, through the shared
 /// view model and the shared editor pieces.
 struct MacWorkspaceView: View {
@@ -34,12 +34,17 @@ struct MacWorkspaceView: View {
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             detailPane
-                // The Mac has no mic pill: the bar shows the take on its own song's page;
-                // elsewhere the toolbar and Song menu keep Stop Recording.
-                .voiceMemoRecordingBar(displayedSong: workspace.detail == .editor && !viewModel.showWelcome ? viewModel.currentProjectId : nil)
+                // The Mac has no mic pill or Live Activity: the bar shows every running
+                // take, and off the take's own song it offers Open Song.
+                .voiceMemoRecordingBar(
+                    displayedSong: workspace.detail == .editor && !viewModel.showWelcome ? viewModel.currentProjectId : nil,
+                    onOpenSong: { workspace.openSong(id: $0, in: viewModel) }
+                )
                 .frame(minWidth: detailLeadingInset.map { max(0, Self.detailMinWidth - $0) }, maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { detailLeadingInset = $0 }
-                .background(appearance.palette.canvas)
+                // The writing ground under every page, as the Assistant, One Liners, Trash
+                // and the sheets have, so Paper is ruled across the whole window.
+                .background { AppWritingBackground() }
                 .inspector(isPresented: assistantPresented) {
                     // No close button in the panel: the toolbar and View menu show and hide it.
                     AssistantPanelView(isInline: true)
@@ -122,8 +127,8 @@ struct MacWorkspaceView: View {
         // through the iOS sheet flag.
         .onChange(of: viewModel.showSettingsSheet, initial: true) { _, show in
             guard show else { return }
-            if viewModel.settingsInitialDestination == .aiModels {
-                UserDefaults.standard.set("ai", forKey: "macSettingsTab")
+            if let destination = viewModel.settingsInitialDestination {
+                MacSettingsTab.select(MacSettingsTab(destination))
             }
             viewModel.settingsInitialDestination = nil
             viewModel.showSettingsSheet = false
@@ -184,15 +189,25 @@ struct MacWorkspaceView: View {
             }
         case .oneLiners:
             OneLinersView(takesRequests: true)
+        case .recordings:
+            MacRecordingsView()
         case .trash:
             TrashBinView(onDismiss: { workspace.detail = .editor })
         }
     }
 
-    /// The open song's name, as a Mac document window shows it.
+    /// The open song's name, as a Mac document window shows it, or the page's.
     private var windowTitle: String {
-        guard workspace.detail == .editor, !viewModel.showWelcome else { return "Writers Block" }
-        return viewModel.title.isEmpty ? "Untitled Song" : viewModel.title
+        Self.windowTitle(detail: workspace.detail, songOpen: !viewModel.showWelcome, songTitle: viewModel.title)
+    }
+
+    static func windowTitle(detail: MacWorkspaceModel.Detail, songOpen: Bool, songTitle: String) -> String {
+        switch detail {
+        case .editor: songOpen ? (songTitle.isEmpty ? "Untitled Song" : songTitle) : "Writers Block"
+        case .oneLiners: "One Liners"
+        case .recordings: "Recordings"
+        case .trash: "Trash"
+        }
     }
 
     /// Shown while a song is open, the writer wants it, and Focus is off.
@@ -267,26 +282,62 @@ struct MacEditorDetail: View {
     }
 }
 
-/// No song open: the welcome cards' three ways in.
+/// No song open: the welcome cards' ways in, Continue first while there is a
+/// song to go back to.
 private struct MacEmptyState: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @EnvironmentObject private var workspace: MacWorkspaceModel
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \SongProject.updatedAt, order: .reverse) private var projects: [SongProject]
 
     var body: some View {
+        // Welcome's rule: the row last open, else the newest song, never one a deletion is removing.
+        let continueSong = viewModel.continueSong(in: projects, context: modelContext)
         ContentUnavailableView {
             Label("No Song Open", systemImage: "square.and.pencil")
                 .foregroundStyle(appearance.palette.primaryInk)
         } description: {
-            Text("Start a new song, begin from a template, or catch a line in One Liners.")
+            Text(continueSong == nil
+                ? "Start a new song, begin from a song template, or catch a line in One Liners."
+                : "Pick up where you left off, start a new song, or catch a line in One Liners.")
                 .foregroundStyle(appearance.palette.secondaryInk)
         } actions: {
-            HStack(spacing: RhymeAITokens.Spacing.sm) {
-                Button("New Song") { viewModel.newProject() }
+            VStack(spacing: RhymeAITokens.Spacing.sm) {
+                if let song = continueSong {
+                    Button {
+                        workspace.openSong(song, in: viewModel)
+                    } label: {
+                        Text("Continue \u{201c}\(song.title.isEmpty ? "Untitled Song" : song.title)\u{201d}")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                Button("Templates") { viewModel.showTemplatesSheet = true }
-                Button("One Liners") { OneLinerRouter.shared.request(.open) }
+                    .accessibilityIdentifier("macContinueSong")
+                }
+                HStack(spacing: RhymeAITokens.Spacing.sm) {
+                    if continueSong == nil {
+                        Button("New Song") { viewModel.newProject() }
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut(.defaultAction)
+                            .accessibilityIdentifier("macEmptyNewSong")
+                    } else {
+                        Button("New Song") { viewModel.newProject() }
+                            .accessibilityIdentifier("macEmptyNewSong")
+                    }
+                    Button("Song Templates") { viewModel.showTemplatesSheet = true }
+                        .accessibilityIdentifier("macEmptyTemplates")
+                    // One Liners opens the writer's instant capture; the menu picks Type or Record.
+                    Menu("One Liners") {
+                        Button("Type a Line") { OneLinerRouter.shared.request(.type) }
+                        Button("Record a Line") { OneLinerRouter.shared.request(.record) }
+                    } primaryAction: {
+                        OneLinerRouter.shared.request(.open)
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("macEmptyOneLiners")
+                }
             }
             .controlSize(.large)
         }
@@ -319,12 +370,15 @@ private struct MacWorkspaceToolbar: ToolbarContent {
         // In place of the split view's own toggle, which draws a glass circle.
         Button { workspace.toggleSidebar() } label: { Label("Sidebar", systemImage: "sidebar.leading") }
             .help(workspace.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+            .accessibilityIdentifier("macToolbarSidebar")
         Button { viewModel.undoLyrics() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
             .help("Undo")
             .disabled(!state.canUndo)
+            .accessibilityIdentifier("macToolbarUndo")
         Button { viewModel.redoLyrics() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
             .help("Redo")
             .disabled(!state.canRedo)
+            .accessibilityIdentifier("macToolbarRedo")
         MacSaveFailedButton()
     }
 
@@ -338,10 +392,12 @@ private struct MacWorkspaceToolbar: ToolbarContent {
         }
         .help("Display")
         .disabled(!songOpen)
+        .accessibilityIdentifier("macToolbarDisplay")
 
-        Button { viewModel.showNotebook = true } label: { Label("Notebook", systemImage: "book.closed") }
-            .help("Notebook")
+        Button { viewModel.showNotebook = true } label: { Label("Song Notebook", systemImage: "book.closed") }
+            .help("Song Notebook")
             .disabled(!songOpen)
+            .accessibilityIdentifier("macToolbarNotebook")
 
         Menu {
             MacRecordingItems()
@@ -351,14 +407,17 @@ private struct MacWorkspaceToolbar: ToolbarContent {
         .help("Recordings")
         // Stop stays reachable while a recording runs, wherever the window is.
         .disabled(!songOpen && !viewModel.voiceMemoService.isRecording)
+        .accessibilityIdentifier("macToolbarRecordings")
 
         Button { viewModel.showExportSheet = true } label: { Label("Export", systemImage: "square.and.arrow.up") }
             .help("Export")
             .disabled(!state.canExport)
+            .accessibilityIdentifier("macToolbarExport")
 
         Button { workspace.toggleAssistant() } label: { Label("Assistant", systemImage: "sidebar.trailing") }
             .help(workspace.assistantVisible ? "Hide Assistant" : "Show Assistant")
             .disabled(!songOpen)
+            .accessibilityIdentifier("macToolbarAssistant")
     }
 }
 
@@ -421,7 +480,7 @@ struct MacRecordingItems: View {
             }
             .disabled(!songOpen)
         }
-        Button("Show Recordings") { workspace.showRecordings(for: viewModel) }
+        Button("Show Song Recordings") { workspace.showRecordings(for: viewModel) }
             .disabled(!songOpen)
         Button("Import Audio…") { workspace.audioImporterPresented = true }
             .disabled(!songOpen)

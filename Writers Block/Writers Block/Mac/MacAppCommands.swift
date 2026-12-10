@@ -23,6 +23,11 @@ struct MacAppCommands: Commands {
                 OneLinerRouter.shared.request(.type)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Record One Liner") {
+                showEditorWindow()
+                OneLinerRouter.shared.request(.record)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .saveItem) {
             // Replacing this group drops the system Close, so it is put back: the same
@@ -74,8 +79,24 @@ struct MacAppCommands: Commands {
                 set: { viewModel.saveIsSyllableColoringEnabled($0) }
             ))
             .disabled(!state.songOpen)
+            // Not ⌥⌘F, the Edit › Find menu's Find and Replace.
             Toggle("Focus", isOn: $workspace.isFocusMode)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
+            Divider()
+            // The sidebar's pages, in its order.
+            Button("Song") { show(.editor) }
+                .keyboardShortcut("1")
+            Button("One Liners") {
+                showEditorWindow()
+                // The sidebar's path: One Liners opens on the writer's instant capture.
+                if workspace.detail != .oneLiners { OneLinerRouter.shared.request(.open) }
+            }
+            .keyboardShortcut("2")
+            Button("Recordings") { show(.recordings) }
+                .keyboardShortcut("3")
+            Button("Trash") { show(.trash) }
+                .keyboardShortcut("4")
             Divider()
         }
 
@@ -101,12 +122,22 @@ struct MacAppCommands: Commands {
             Button("Word Inspector") { viewModel.openInspectorForSelection() }
                 .keyboardShortcut("i", modifiers: [.command, .control])
                 .disabled(!state.canInspectWord)
-            Button("Notebook") { viewModel.showNotebook = true }
+            // The iOS song menu's: the selected lines go to the Song Notebook.
+            Button("Keep Selection") { viewModel.keepAlternate(viewModel.selectedLyrics) }
+                .disabled(!state.canKeepSelection)
+            Divider()
+            Button("Song Notebook") { viewModel.showNotebook = true }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
-            Button("Recordings") { workspace.showRecordings(for: viewModel) }
+            Button("Song Recordings") { workspace.showRecordings(for: viewModel) }
                 .disabled(!state.songOpen)
             MacStopRecordingCommand(voiceMemoService: viewModel.voiceMemoService)
         }
+    }
+
+    private func show(_ detail: MacWorkspaceModel.Detail) {
+        showEditorWindow()
+        workspace.detail = detail
     }
 
     private func showEditorWindow() {

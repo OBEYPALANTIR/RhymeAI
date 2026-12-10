@@ -12,7 +12,7 @@ struct MacQuickCaptureView: View {
     @Environment(\.openWindow) private var openWindow
     let container: ModelContainer?
     @State private var text = ""
-    @State private var status: String?
+    @State private var status: (message: String, saved: Bool)?
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -28,9 +28,18 @@ struct MacQuickCaptureView: View {
                 .disabled(container == nil)
                 .accessibilityIdentifier("quickCaptureField")
             if let status {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
+                Label {
+                    Text(status.message)
+                } icon: {
+                    // A subtle tick on a save, as the One Liners toast shows; a failure has none.
+                    if status.saved {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(palette.success)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(palette.secondaryInk)
+                .accessibilityIdentifier("quickCaptureStatus")
             }
             HStack {
                 Button {
@@ -59,9 +68,9 @@ struct MacQuickCaptureView: View {
         do {
             try OneLinersStore(context: container.mainContext).add(text: line)
             text = ""
-            status = "Saved to One Liners"
+            status = ("Saved to One Liners", true)
         } catch {
-            status = "Couldn't save the line. Try again."
+            status = ("Couldn't save the line. Try again.", false)
         }
     }
 }
@@ -74,10 +83,8 @@ struct MenuBarCaptureSetting: View {
     var body: some View {
         // A card like Appearance above it.
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
-            Label("Menu Bar", systemImage: "menubar.rectangle")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(appearance.palette.secondaryInk)
-                .textCase(.uppercase)
+            // The heading every Settings tab's sections use.
+            SettingsSectionTitle("Menu Bar", systemImage: "menubar.rectangle")
             Toggle("Show quick capture in the menu bar", isOn: $shown)
                 .font(SettingsMetrics.rowFont)
                 .foregroundStyle(appearance.palette.primaryInk)
