@@ -221,8 +221,12 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 OneLinerInstantAction.MIC -> CaptureMode.Record
             }
         }
-        // An open capture is never replaced, it says so instead.
-        if (captures.current == null) openCapture(mode) else captures.open(mode)
+        // An open capture is never replaced; explicit Record/Type notices it, while a generic Open stays quiet (matching iOS).
+        if (captures.current == null) {
+            openCapture(mode)
+        } else if (action != OneLinerAction.OPEN) {
+            captures.open(mode)
+        }
     }
 
     fun trash(line: OneLiner) {

@@ -116,7 +116,8 @@ struct MacSongSidebar: View {
                         listFocused = true
                     }
                 case .oneLiners:
-                    workspace.detail = .oneLiners
+                    guard workspace.detail != .oneLiners else { break }
+                    OneLinerRouter.shared.request(.open)
                 case .trash:
                     workspace.detail = .trash
                 case nil:
