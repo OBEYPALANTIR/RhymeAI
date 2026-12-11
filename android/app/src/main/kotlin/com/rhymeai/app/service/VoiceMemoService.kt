@@ -166,8 +166,15 @@ class VoiceMemoService(private val context: Context) {
         return normalizeAmplitude(raw)
     }
 
-    /** Shows the recording UI without a recorder; [take] stands in for a finished staged take. */
-    internal fun seedRecordingForTesting(take: File? = null, projectId: String? = take?.parentFile?.name) {
+    /**
+     * Shows the recording UI without a recorder; [take] stands in for a finished staged take
+     * and [level] is the 0..1 mic level [currentAmplitude] reports.
+     */
+    internal fun seedRecordingForTesting(
+        take: File? = null,
+        projectId: String? = take?.parentFile?.name,
+        level: Float = 0.55f
+    ) {
         check(BuildConfig.DEBUG || BuildConfig.BENCHMARK) {
             "Recording test seeding requires a debug or benchmark build"
         }
@@ -175,7 +182,7 @@ class VoiceMemoService(private val context: Context) {
         recordingElapsedMs = 3_000L
         recordingStartMs = System.currentTimeMillis() - 3_000L
         recordingProjectId = projectId
-        seededAmplitude = 0.55f
+        seededAmplitude = level.coerceIn(0f, 1f)
         isRecording = true
     }
 
