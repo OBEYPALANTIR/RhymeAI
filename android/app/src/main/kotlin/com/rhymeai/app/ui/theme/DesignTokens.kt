@@ -78,19 +78,16 @@ object DesignTokens {
 
     object EditorChrome {
         val saveStatusStrokeWidth = 2.dp
-        val fabSize = Rhythm.primary
-        val micRecordingWidth = 216.dp
-        val micRecordingRestWidth = fabSize
+        val fabSize = 56.dp
+        val micCornerRadius = fabSize / 2
         val unBlockExtendedWidth = 144.dp
         val unBlockScribbleWidth = 68.dp
         val unBlockHorizontalPadding = Rhythm.standard
-        val recordingContentStartPadding = 16.dp
         val recordingIconSize = 24.dp
-        val recordingElapsedFontSize = 12.sp
+        val recordingElapsedMinFontSize = 8.sp
+        val recordingElapsedFontSize = 14.sp
         val unBlockIconSize = 18.dp
         val unBlockWordmarkGap = 8.dp
-        const val recordingBarsFadeStart = 0.55f
-        const val recordingBarsFadeDistance = 0.30f
     }
 
     object Sheet {

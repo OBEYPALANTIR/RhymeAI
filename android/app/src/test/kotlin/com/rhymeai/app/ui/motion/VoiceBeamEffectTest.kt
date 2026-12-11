@@ -1,5 +1,7 @@
 package com.rhymeai.app.ui.motion
 
+import androidx.compose.ui.unit.dp
+import com.rhymeai.app.ui.theme.DesignTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,11 +17,18 @@ class VoiceBeamEffectTest {
     }
 
     @Test
+    fun voiceBeamCornerRadiusMatchesTheCircularMicHost() {
+        val chrome = DesignTokens.EditorChrome
+        assertEquals(56.dp, chrome.fabSize)
+        assertEquals(chrome.fabSize, chrome.micCornerRadius * 2)
+    }
+
+    @Test
     fun configAppliesScaleToGeometryAndPreservesThemeDefaults() {
         val darkConfig = VoiceBeamConfig(
             options = MicPillVoiceBeamOptions,
             dark = true,
-            cornerRadiusDp = 28.0,
+            cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
             reducedMotion = false
         )
         assertEquals(0.39, darkConfig.strength, 1e-9)
@@ -31,7 +40,7 @@ class VoiceBeamEffectTest {
         val lightConfig = VoiceBeamConfig(
             options = MicPillVoiceBeamOptions,
             dark = false,
-            cornerRadiusDp = 28.0,
+            cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
             reducedMotion = false
         )
         assertEquals(0.39, lightConfig.strength, 1e-9)

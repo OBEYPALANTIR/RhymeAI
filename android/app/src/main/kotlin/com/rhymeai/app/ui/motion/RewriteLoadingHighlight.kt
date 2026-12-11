@@ -4,6 +4,8 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,11 +25,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.PI
@@ -37,8 +41,13 @@ import kotlin.math.sin
 data class RewriteHighlightState(
     val range: TextRange?,
     val isLoading: Boolean = false,
-    val isError: Boolean = false
-)
+    val isError: Boolean = false,
+    val isPunchUp: Boolean = false,
+    val hasPreview: Boolean = false
+) {
+    internal val showsGradientFloor: Boolean
+        get() = range != null && isLoading && !isError && !isPunchUp
+}
 
 data class RewriteHighlightColors(
     val fill: Color,
@@ -165,6 +174,209 @@ object RewriteGradientFloorMath {
     }
 }
 
+object PunchUpPlasmaMath {
+    const val CONSUME_SECONDS = 0.38f
+    const val EMERGE_SECONDS = 0.72f
+    const val LOOP_SECONDS = 2.4f
+    private val tau = (2 * PI).toFloat()
+
+    enum class Phase { IDLE, CONSUME, EMERGE }
+
+    data class Frame(
+        val coverage: Float,
+        val reveal: Float,
+        val opacity: Float,
+        val angle: Float
+    )
+
+    fun phase(previous: Phase, state: RewriteHighlightState): Phase = when {
+        state.range == null || state.isError || !state.isPunchUp -> Phase.IDLE
+        state.isLoading -> Phase.CONSUME
+        state.hasPreview && previous != Phase.IDLE -> Phase.EMERGE
+        else -> Phase.IDLE
+    }
+
+    fun frame(phase: Phase, elapsed: Float, churn: Float, reducedMotion: Boolean): Frame? {
+        if (phase == Phase.IDLE) return null
+        if (reducedMotion) {
+            return if (phase == Phase.CONSUME) Frame(1f, 0f, 0.44f, tau * 0.2f) else null
+        }
+        val angle = tau * ((churn % LOOP_SECONDS) / LOOP_SECONDS)
+        if (phase == Phase.CONSUME) {
+            val remaining = 1f - (elapsed / CONSUME_SECONDS).coerceIn(0f, 1f)
+            val coverage = 1f - remaining * remaining * remaining
+            return Frame(coverage, 0f, coverage, angle)
+        }
+
+        // Hold the replacement behind the plasma briefly, then open from its center.
+        val t = (elapsed / EMERGE_SECONDS).coerceIn(0f, 1f)
+        val parting = ((t - 0.10f) / 0.90f).coerceIn(0f, 1f)
+        val reveal = parting * parting * (3f - 2f * parting)
+        return Frame(1f, reveal, 1f - parting * parting, angle)
+    }
+}
+
+@Composable
+internal fun rememberPunchUpPlasmaPhase(state: RewriteHighlightState): PunchUpPlasmaMath.Phase {
+    val previous = remember { mutableStateOf(PunchUpPlasmaMath.Phase.IDLE) }
+    val phase = PunchUpPlasmaMath.phase(previous.value, state)
+    SideEffect { previous.value = phase }
+    return phase
+}
+
+@Composable
+internal fun rememberPunchUpPlasmaFrame(
+    phase: PunchUpPlasmaMath.Phase,
+    animationsEnabled: Boolean,
+    layoutReady: Boolean
+): State<PunchUpPlasmaMath.Frame?> {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val started = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val animating = animationsEnabled && started
+    val elapsed = remember(phase) { mutableFloatStateOf(0f) }
+    val churn = remember { mutableFloatStateOf(0f) }
+    val frame = remember(phase, animating) {
+        val initial = PunchUpPlasmaMath.frame(phase, elapsed.floatValue, churn.floatValue, reducedMotion = !animating)
+        mutableStateOf(initial?.takeUnless { phase == PunchUpPlasmaMath.Phase.EMERGE && it.opacity == 0f })
+    }
+    LaunchedEffect(phase, animating, layoutReady) {
+        if (!animating && phase == PunchUpPlasmaMath.Phase.EMERGE) {
+            elapsed.floatValue = PunchUpPlasmaMath.EMERGE_SECONDS
+        }
+        if (!animating || !layoutReady || phase == PunchUpPlasmaMath.Phase.IDLE) return@LaunchedEffect
+        if (phase == PunchUpPlasmaMath.Phase.CONSUME && elapsed.floatValue == 0f) {
+            churn.floatValue = 0f
+        }
+        var lastNanos = withFrameNanos { it }
+        while (true) {
+            if (phase == PunchUpPlasmaMath.Phase.EMERGE && elapsed.floatValue >= PunchUpPlasmaMath.EMERGE_SECONDS) {
+                frame.value = null
+                break
+            }
+            withFrameNanos { now ->
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                val duration = if (phase == PunchUpPlasmaMath.Phase.CONSUME) {
+                    PunchUpPlasmaMath.CONSUME_SECONDS
+                } else {
+                    PunchUpPlasmaMath.EMERGE_SECONDS
+                }
+                elapsed.floatValue = (elapsed.floatValue + dt).coerceAtMost(duration)
+                churn.floatValue = (churn.floatValue + dt) % PunchUpPlasmaMath.LOOP_SECONDS
+                frame.value = PunchUpPlasmaMath.frame(phase, elapsed.floatValue, churn.floatValue, reducedMotion = false)
+                lastNanos = now
+            }
+        }
+    }
+    return frame
+}
+
+private const val PUNCH_UP_PLASMA_AGSL = """
+uniform float4 uRect;
+uniform float4 uFrame;
+uniform float uDark;
+
+half3 rainbow(float t) {
+    half3 cyan = half3(0.0, 0.8314, 1.0);
+    half3 blue = half3(0.1608, 0.4745, 1.0);
+    half3 violet = half3(0.6157, 0.3059, 0.8667);
+    half3 pink = half3(1.0, 0.0, 0.4314);
+    half3 coral = half3(1.0, 0.4667, 0.0);
+    half3 gold = half3(1.0, 0.8196, 0.4);
+    if (t < 1.0) return mix(cyan, blue, half(t));
+    if (t < 2.0) return mix(blue, violet, half(t - 1.0));
+    if (t < 3.0) return mix(violet, pink, half(t - 2.0));
+    if (t < 4.0) return mix(pink, coral, half(t - 3.0));
+    if (t < 5.0) return mix(coral, gold, half(t - 4.0));
+    return mix(gold, cyan, half(t - 5.0));
+}
+
+half4 main(float2 xy) {
+    float2 uv = (xy - uRect.xy) / max(uRect.zw, float2(1.0));
+    float angle = uFrame.w;
+    float fold = sin(uv.x * 11.0 + uv.y * 5.0 - angle);
+    float billow = cos(uv.y * 8.0 - uv.x * 7.0 + 2.0 * angle + fold);
+    float distance = abs(uv.x - 0.5) * 2.0;
+    float edge = distance + 0.10 * fold * (1.0 - uFrame.x);
+    float consume = 1.0 - smoothstep(uFrame.x - 0.14, uFrame.x, edge);
+    consume = mix(consume, 1.0, smoothstep(0.88, 1.0, uFrame.x));
+    float gap = uFrame.y * 1.20;
+    float rim = distance - gap + 0.11 * billow * uFrame.y;
+    float parting = mix(1.0, smoothstep(-0.08, 0.15, rim), smoothstep(0.0, 0.16, uFrame.y));
+    float wisps = exp(-abs(rim) * 21.0) * pow(0.5 + 0.5 * fold, 4.0) * uFrame.y;
+    float hue = fract(uv.x + 0.15 * uv.y + fold * 0.16 + billow * 0.13 + sin(angle) * 0.13);
+    half3 rgb = rainbow(hue * 6.0);
+    rgb *= half(mix(0.83, 1.0, uDark));
+    rgb = mix(rgb, half3(1.0), half(max(wisps, 0.15 * pow(0.5 + 0.5 * billow, 4.0))));
+    float alpha = clamp(consume * (parting + wisps * 0.55) * uFrame.z, 0.0, 1.0);
+    return half4(rgb * half(alpha), half(alpha));
+}
+"""
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class PunchUpPlasmaShader {
+    private val shader = RuntimeShader(PUNCH_UP_PLASMA_AGSL)
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    fun draw(canvas: android.graphics.Canvas, rect: Rect, corner: Float, frame: PunchUpPlasmaMath.Frame, dark: Boolean) {
+        shader.setFloatUniform("uRect", rect.left, rect.top, rect.width, rect.height)
+        shader.setFloatUniform("uFrame", frame.coverage, frame.reveal, frame.opacity, frame.angle)
+        shader.setFloatUniform("uDark", if (dark) 1f else 0f)
+        paint.shader = shader
+        canvas.drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, corner, corner, paint)
+    }
+}
+
+private val punchUpPalette = listOf(
+    Color(0xFF00D4FF), Color(0xFF2979FF), Color(0xFF9D4EDD),
+    Color(0xFFFF006E), Color(0xFFFF7700), Color(0xFFFFD166)
+)
+
+private fun DrawScope.drawCanvasPunchUpPlasma(
+    rect: Rect,
+    path: Path,
+    frame: PunchUpPlasmaMath.Frame,
+    dark: Boolean
+) {
+    val radius = rect.width * frame.coverage / 2f
+    val gap = rect.width * frame.reveal * 0.58f
+    val colorGain = if (dark) 1f else 0.83f
+    val wash = Brush.horizontalGradient(
+        colors = listOf(punchUpPalette[1], punchUpPalette[2], punchUpPalette[4]).map {
+            Color(it.red * colorGain, it.green * colorGain, it.blue * colorGain)
+        },
+        startX = rect.left,
+        endX = rect.right
+    )
+    clipPath(path) {
+        for (direction in listOf(-1, 1)) {
+            val outerEdge = rect.center.x + direction * radius
+            val innerEdge = rect.center.x + direction * gap
+            if (gap >= radius) continue
+            clipRect(minOf(outerEdge, innerEdge), rect.top, maxOf(outerEdge, innerEdge), rect.bottom) {
+                drawRect(wash, rect.topLeft, rect.size, alpha = frame.opacity)
+                for (index in punchUpPalette.indices) {
+                    val phase = frame.angle + index * 1.7f
+                    val x = (index + 0.5f) / punchUpPalette.size - 0.5f
+                    val centerX = 0.5f + x + 0.14f * sin(phase) + direction * frame.reveal * 0.26f
+                    val lobe = RewriteGradientFloorMath.FloorLobe(
+                        centerX = centerX,
+                        centerY = 0.5f + 0.36f * cos(phase),
+                        radiusX = 0.24f - 0.12f * frame.reveal,
+                        radiusY = 0.73f - 0.37f * frame.reveal
+                    )
+                    val color = punchUpPalette[index]
+                    drawEllipticalLobe(
+                        rect, lobe,
+                        innerColor = color.copy(alpha = frame.opacity * 0.85f),
+                        midColor = color.copy(alpha = frame.opacity * 0.44f),
+                        outerColor = color.copy(alpha = 0f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 private const val GRADIENT_FLOOR_AGSL = """
 uniform float4 uRect;
 uniform float4 uLobe1;
@@ -250,7 +462,8 @@ fun Modifier.rewriteLoadingHighlight(
     textLayoutResult: TextLayoutResult?,
     state: RewriteHighlightState,
     colors: RewriteHighlightColors,
-    progressState: State<Float>? = null
+    progressState: State<Float>? = null,
+    plasmaState: State<PunchUpPlasmaMath.Frame?>? = null
 ): Modifier {
     val range = state.range ?: return this
 
@@ -274,7 +487,14 @@ fun Modifier.rewriteLoadingHighlight(
             // Allocate per-line RuntimeShaders only while actively loading so plain
             // pending selections never compile shaders, and multi-line loading boxes
             // never alias uRect uniforms inside a single RecordingCanvas.
-            val showFloor = state.isLoading && !state.isError
+            val showFloor = state.showsGradientFloor
+            val plasmaShaders = if (state.isPunchUp && !state.isError && plasmaState != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                List(rects.size) { lazy(LazyThreadSafetyMode.NONE) { PunchUpPlasmaShader() } }
+            } else {
+                emptyList()
+            }
             val lineShaders = if (showFloor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 List(rects.size) { RuntimeShader(GRADIENT_FLOOR_AGSL) }
             } else {
@@ -359,6 +579,20 @@ fun Modifier.rewriteLoadingHighlight(
                     )
                 }
                 drawContent()
+
+                val plasma = if (state.isPunchUp && !state.isError) plasmaState?.value else null
+                if (plasma != null && plasma.opacity > 0f) {
+                    val canvas = drawContext.canvas.nativeCanvas
+                    for (index in rects.indices) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            canvas.isHardwareAccelerated && index < plasmaShaders.size
+                        ) {
+                            plasmaShaders[index].value.draw(canvas, rects[index], cornerPx, plasma, colors.isDark)
+                        } else {
+                            drawCanvasPunchUpPlasma(rects[index], clipPaths[index], plasma, colors.isDark)
+                        }
+                    }
+                }
             }
         }
     }
