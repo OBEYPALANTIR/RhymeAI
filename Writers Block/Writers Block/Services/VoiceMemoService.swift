@@ -24,18 +24,22 @@ nonisolated final class VoiceMemoAudioSessionTransitions: @unchecked Sendable {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
             try session.setActive(true)
+            VoicePositionMonitor.configureBuiltInStereoIfCurrentInput(session)
             #endif
         },
         activatePlayback: {
             #if os(iOS)
             let session = AVAudioSession.sharedInstance()
+            VoicePositionMonitor.restoreBuiltInInputPreferenceIfNeeded(session)
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
             #endif
         },
         deactivate: {
             #if os(iOS)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            let session = AVAudioSession.sharedInstance()
+            VoicePositionMonitor.restoreBuiltInInputPreferenceIfNeeded(session)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
             #endif
         }
     )
@@ -84,6 +88,18 @@ nonisolated final class VoiceMemoAudioSessionTransitions: @unchecked Sendable {
 
 typealias VoiceMemoPlaybackUpdate = @MainActor @Sendable () -> Void
 typealias VoiceMemoPlaybackDelivery = @Sendable (@escaping VoiceMemoPlaybackUpdate) -> Void
+
+@MainActor
+protocol VoicePositionTracking: AnyObject {
+    var isKitAvailable: Bool { get }
+    var pan: Double? { get }
+    var distanceBelief: Double? { get }
+    var soundsFar: Bool { get }
+    func start() async
+    func stop()
+}
+
+extension VoicePositionMonitor: VoicePositionTracking {}
 
 // VoiceMemoService owns the full record/play/delete lifecycle for per-song
 // voice memos. One instance per EditorViewModel — its lifetime matches the
@@ -231,9 +247,9 @@ final class VoiceMemoService {
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
     /// Optional stereo voice-position tracker (iOS iPhone only when local
     /// `VoicePositionKit` is installed; no-op stub otherwise).
-    @ObservationIgnored let voicePosition = VoicePositionMonitor()
+    @ObservationIgnored let voicePosition: any VoicePositionTracking
     @ObservationIgnored private var voicePositionStartTask: Task<Void, Never>?
-    @ObservationIgnored private let usesHardwareMicrophone: Bool
+    @ObservationIgnored private let shouldTrackVoicePosition: Bool
 
     @ObservationIgnored let stagingRoot: URL
 
@@ -250,6 +266,7 @@ final class VoiceMemoService {
         },
         requestRecordingPermission: (@MainActor () async -> Bool)? = nil,
         makeRecorder: (@Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?)? = nil,
+        voicePosition: (any VoicePositionTracking)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.sessionTransitions = sessionTransitions
@@ -257,7 +274,8 @@ final class VoiceMemoService {
         self.makePlaybackPlayer = makePlaybackPlayer
         self.deliverPlaybackUpdate = deliverPlaybackUpdate
         self.requestRecordingPermission = requestRecordingPermission
-        self.usesHardwareMicrophone = makeRecorder == nil
+        self.voicePosition = voicePosition ?? VoicePositionMonitor()
+        self.shouldTrackVoicePosition = voicePosition != nil || makeRecorder == nil
         self.makeRecorder = makeRecorder ?? { url, delegate in Self.startRecorder(url: url, delegate: delegate) }
         self.now = now
         refreshPendingTakes()
@@ -671,9 +689,8 @@ final class VoiceMemoService {
         #if DEBUG
         if UITestFlags.isEnabled(UITestFlags.fakeVoiceRecording) { return }
         #endif
-        guard usesHardwareMicrophone, voicePosition.isKitAvailable else { return }
+        guard shouldTrackVoicePosition, voicePosition.isKitAvailable else { return }
         voicePositionStartTask?.cancel()
-        voicePosition.readsDistance = !isPlaying
         voicePositionStartTask = Task { @MainActor [weak self] in
             guard let self, self.isRecording, !self.isInterrupted else { return }
             await self.voicePosition.start()

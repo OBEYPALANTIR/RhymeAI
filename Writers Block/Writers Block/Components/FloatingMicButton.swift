@@ -87,13 +87,14 @@ struct FloatingMicButton: View {
     ) -> VoiceGlowMotion {
         guard !reduceMotion else { return .rest }
         let clampedPan = pan.map { min(max($0, -1), 1) } ?? 0
-        let farFactor: Double = {
+        let rawFar: Double = {
             if let belief = distanceBelief {
-                let clamped = min(max(belief, 0), 1)
-                return soundsFar ? max(0.35, clamped) : clamped * 0.25
+                return min(max(belief, 0), 1)
             }
             return soundsFar ? 0.65 : 0
         }()
+        // Smoothstep avoids any discontinuity as distance belief crosses the far threshold.
+        let farFactor = rawFar * rawFar * (3 - 2 * rawFar)
         guard abs(clampedPan) > 0.001 || farFactor > 0.001 else { return .rest }
         return VoiceGlowMotion(
             gather: farFactor * 0.35,

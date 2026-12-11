@@ -1,31 +1,19 @@
+import AVFoundation
 import Foundation
+import os
 #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
 import VoicePositionKit
 #endif
 
-/// Committed horizontal direction of the user's voice relative to the iPhone.
-public enum VoicePositionSide: String, Equatable, Sendable {
-    case left
-    case ahead
-    case right
-}
-
-/// Estimated voice distance from the iPhone (available for the desk pose when
-/// `VoicePosition.mfxl` is bundled).
-public enum VoicePositionDistance: String, Equatable, Sendable {
-    case small
-    case large
-}
-
-/// Device pose sensed for the direction/distance classifier.
-public enum VoicePositionPose: String, Equatable, Sendable {
-    case hand
-    case desk
-}
-
 /// Thin wrapper around Libraries.dev's `VoicePositionKit` (iOS 17+, iPhone).
 /// Compiles to a zero-overhead no-op on macOS or when the gitignored local kit
 /// is absent (e.g. CI or a fresh public clone).
+///
+/// Audio session ownership stays with the host app's serial queue: call
+/// `configureBuiltInStereoIfCurrentInput(_:)` right after activating a recording
+/// session (before starting `AVAudioRecorder`) and
+/// `restoreBuiltInInputPreferenceIfNeeded(_:)` when deactivating or switching
+/// to playback. `start()` and `stop()` never mutate `AVAudioSession`.
 @MainActor
 public final class VoicePositionMonitor {
     #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
@@ -33,10 +21,11 @@ public final class VoicePositionMonitor {
     // computes `ownsMeter = self.meter == nil && !meter.isRunning` and retains
     // `self.meter` across `stop()`, which would skip `meter.stop()` on reuse.
     private var voice: VoicePosition?
-    private var storedReadsDistance = true
     private var isRunning = false
-    private var isStarting = false
     private var runGeneration: UInt64 = 0
+    private var activeStartTask: Task<Void, Never>?
+
+    private static let sessionPreferenceLock = OSAllocatedUnfairLock(initialState: false)
     #endif
 
     public init() {}
@@ -53,7 +42,7 @@ public final class VoicePositionMonitor {
     /// True when `VoicePosition.mfxl` was found and loaded from `Bundle.main`.
     public var isModelLoaded: Bool {
         #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        return (voice ?? VoicePosition()).isModelLoaded
+        return PositionModelFile.bundled != nil
         #else
         return false
         #endif
@@ -63,31 +52,6 @@ public final class VoicePositionMonitor {
     public var pan: Double? {
         #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
         return isRunning ? voice?.pan : nil
-        #else
-        return nil
-        #endif
-    }
-
-    public var side: VoicePositionSide? {
-        #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        guard isRunning, let side = voice?.side else { return nil }
-        switch side {
-        case .left: return .left
-        case .ahead: return .ahead
-        case .right: return .right
-        }
-        #else
-        return nil
-        #endif
-    }
-
-    public var distance: VoicePositionDistance? {
-        #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        guard isRunning, let distance = voice?.distance else { return nil }
-        switch distance {
-        case .small: return .small
-        case .large: return .large
-        }
         #else
         return nil
         #endif
@@ -111,70 +75,81 @@ public final class VoicePositionMonitor {
         #endif
     }
 
-    public var pose: VoicePositionPose {
-        #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        switch voice?.pose {
-        case .desk: return .desk
-        case .hand, .none: return .hand
+    #if os(iOS)
+    /// Configures the built-in mic's stereo polar pattern ONLY when `.builtInMic`
+    /// is already the active route input. Never calls `setPreferredInput`, so
+    /// wired headset, USB, and Bluetooth microphones remain untouched.
+    /// Must run on the host's audio-session serial queue before `AVAudioRecorder` starts.
+    public nonisolated static func configureBuiltInStereoIfCurrentInput(_ session: AVAudioSession) {
+        #if VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
+        guard session.currentRoute.inputs.first?.portType == .builtInMic,
+              let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+        else { return }
+        let stereoSources = builtIn.dataSources?.filter {
+            $0.supportedPolarPatterns?.contains(.stereo) == true
+        } ?? []
+        guard let source = stereoSources.first(where: { $0.orientation == .front }) ?? stereoSources.first else {
+            return
         }
-        #else
-        return .hand
+        try? source.setPreferredPolarPattern(.stereo)
+        try? builtIn.setPreferredDataSource(source)
+        try? session.setPreferredInputOrientation(.portrait)
+        sessionPreferenceLock.withLock { $0 = true }
         #endif
     }
 
-    public var level: Double {
-        #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        return isRunning ? (voice?.level ?? 0) : 0
-        #else
-        return 0
-        #endif
-    }
-
-    /// Set false while the app plays its own audio so the distance model holds
-    /// instead of reading speaker output.
-    public var readsDistance: Bool {
-        get {
-            #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-            return storedReadsDistance
-            #else
+    /// Restores the built-in mic's preferred data source when a previous recording
+    /// configured stereo capture. Safe to call unconditionally on teardown.
+    public nonisolated static func restoreBuiltInInputPreferenceIfNeeded(_ session: AVAudioSession) {
+        #if VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
+        let shouldRestore = sessionPreferenceLock.withLock { configured -> Bool in
+            guard configured else { return false }
+            configured = false
             return true
-            #endif
         }
-        set {
-            #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-            storedReadsDistance = newValue
-            voice?.readsDistance = newValue
-            #endif
-        }
+        guard shouldRestore,
+              let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+        else { return }
+        try? builtIn.setPreferredDataSource(nil)
+        #endif
     }
+    #endif
 
     /// Starts stereo voice-position sensing if `VoicePositionKit` is linked.
-    /// Errors (mono mic, denied permission, simulator) are ignored so memo
-    /// recording never fails when stereo direction sensing is unavailable.
+    /// Serializes against any cancelled in-flight start so a rapid stop -> start
+    /// or interruption -> resume never drops the replacement start.
     public func start() async {
         #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
-        guard !isRunning && !isStarting else { return }
-        isStarting = true
+        guard !isRunning else { return }
+        let previousTask = activeStartTask
         runGeneration &+= 1
         let generation = runGeneration
-        let instance = VoicePosition()
-        instance.readsDistance = storedReadsDistance
-        voice = instance
-        do {
-            try await instance.start()
-            isStarting = false
-            if generation == runGeneration && !Task.isCancelled {
-                isRunning = true
-            } else {
-                instance.stop()
-                if voice === instance { voice = nil }
-                isRunning = false
+        let task = Task { @MainActor [weak self] in
+            if let previousTask {
+                await previousTask.value
             }
-        } catch {
-            instance.stop()
-            if voice === instance { voice = nil }
-            isStarting = false
-            isRunning = false
+            guard let self, self.runGeneration == generation, !Task.isCancelled else { return }
+            let instance = VoicePosition()
+            self.voice = instance
+            do {
+                try await instance.start()
+                if self.runGeneration == generation && !Task.isCancelled {
+                    self.isRunning = true
+                } else {
+                    instance.stop()
+                    if self.voice === instance { self.voice = nil }
+                    self.isRunning = false
+                }
+            } catch {
+                instance.stop()
+                if self.voice === instance { self.voice = nil }
+                self.isRunning = false
+            }
+        }
+        activeStartTask = task
+        await task.value
+        if runGeneration == generation {
+            activeStartTask = nil
         }
         #endif
     }
@@ -182,6 +157,7 @@ public final class VoicePositionMonitor {
     public func stop() {
         #if os(iOS) && VOICE_POSITION_KIT_AVAILABLE && canImport(VoicePositionKit)
         runGeneration &+= 1
+        activeStartTask?.cancel()
         let active = voice
         voice = nil
         isRunning = false
