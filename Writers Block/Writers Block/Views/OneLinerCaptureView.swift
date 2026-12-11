@@ -148,7 +148,6 @@ struct OneLinerCaptureView: View {
         .background(palette.surface)
         #if os(macOS)
         .background(MacSheetEscapeHandler(onCancel: cancel))
-        .onExitCommand(perform: cancel)
         #endif
         .presentationDetents([.fraction(0.62), .large])
         .presentationDragIndicator(.visible)
@@ -317,7 +316,6 @@ struct OneLinerCaptureView: View {
             }
             .buttonStyle(.rhymePress)
             .disabled(!canSave)
-            .accessibilityIdentifier("oneLinerCaptureSave")
         }
     }
 
@@ -484,8 +482,15 @@ struct MacSheetEscapeHandler: NSViewRepresentable {
         func attach(to view: NSView) {
             self.view = view
             guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                self?.handle(event) ?? event
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: makeMonitorCallback())
+        }
+
+        /// The exact handler passed to `NSEvent.addLocalMonitorForEvents`: returns `nil`
+        /// when Escape is consumed, and passes the event through once deallocated.
+        func makeMonitorCallback() -> (NSEvent) -> NSEvent? {
+            { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
             }
         }
 
