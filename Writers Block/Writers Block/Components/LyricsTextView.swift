@@ -185,6 +185,8 @@ struct LyricsTextView: UIViewRepresentable {
         var parent: LyricsTextView
         private var placeholderLabel: UILabel?
         private var rewriteHighlightView: RewriteHighlightOverlayView?
+        /// Above the text, so the Punch Up plasma can consume the selected word.
+        private(set) var punchUpPlasmaView: PunchUpPlasmaOverlayView?
         private weak var textView: UITextView?
         private var isObservingKeyboard = false
         private var keyboardFrameInScreen: CGRect = .zero
@@ -260,6 +262,19 @@ struct LyricsTextView: UIViewRepresentable {
                     view.bottomAnchor.constraint(equalTo: textView.bottomAnchor)
                 ])
                 rewriteHighlightView = view
+            }
+            if punchUpPlasmaView == nil {
+                let view = PunchUpPlasmaOverlayView()
+                view.translatesAutoresizingMaskIntoConstraints = false
+                // Above the text container: the plasma covers the word while it loads.
+                textView.addSubview(view)
+                NSLayoutConstraint.activate([
+                    view.topAnchor.constraint(equalTo: textView.topAnchor),
+                    view.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+                    view.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
+                    view.bottomAnchor.constraint(equalTo: textView.bottomAnchor)
+                ])
+                punchUpPlasmaView = view
             }
             if underlineView == nil {
                 let view = SyllableUnderlineView()
@@ -585,17 +600,32 @@ struct LyricsTextView: UIViewRepresentable {
             guard let rewriteHighlightView else { return }
             guard let highlight, highlight.range.length > 0 else {
                 rewriteHighlightView.clear(animation: clearedInsertionHighlight ? animation : nil)
+                punchUpPlasmaView?.clear()
                 return
             }
 
             DispatchQueue.main.async { [weak textView, weak rewriteHighlightView] in
                 guard let textView, let rewriteHighlightView, self.lastRewriteHighlight == highlight else { return }
                 let rects = self.highlightRects(in: textView, range: highlight.range)
+                let palette = self.parent.appearance.palette
                 rewriteHighlightView.configure(
                     rects: rects,
-                    isLoading: highlight.isLoading,
-                    colors: RewriteHighlightColors.forHighlight(highlight, palette: self.parent.appearance.palette)
+                    // Punch Up swaps Gradient Floor for the plasma above the text.
+                    isLoading: highlight.isLoading && !highlight.isPunchUp,
+                    colors: RewriteHighlightColors.forHighlight(highlight, palette: palette)
                 )
+                if let plasma = self.punchUpPlasmaView {
+                    // The text view can add its own subviews later; keep the plasma on top.
+                    textView.bringSubviewToFront(plasma)
+                    plasma.configure(
+                        rects: rects,
+                        isLoading: highlight.isLoading,
+                        isPunchUp: highlight.isPunchUp,
+                        isError: highlight.isError,
+                        revealID: highlight.revealID,
+                        isDark: palette.isDark
+                    )
+                }
             }
         }
 
@@ -905,6 +935,169 @@ final class RewriteHighlightOverlayView: UIView {
             isLoading: isLoading,
             progress: reduceMotionProvider() ? RewriteGradientFloorMotion.stableProgress : progress,
             intensity: intensity
+        )
+    }
+}
+
+/// Draws the Punch Up rainbow plasma above the lyric text: it engulfs the
+/// selected word while the rewrite loads and parts as the replacement emerges.
+/// It never takes touches, runs a display link only while the plasma moves, and
+/// clears at once on error, cancel, apply, or Focus mode. Reduce Motion shows a
+/// static tint while loading and reveals the word instantly.
+final class PunchUpPlasmaOverlayView: UIView {
+    private(set) var rects: [CGRect] = []
+    private(set) var timeline = PunchUpPlasmaMotion.Timeline()
+    private(set) var isDark = false
+
+    /// Injectable for deterministic Reduce Motion tests.
+    var reduceMotionProvider: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    /// True while a display link is advancing the plasma.
+    var isAnimating: Bool { displayLink != nil }
+
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var dirtyBounds: CGRect = .null
+    private var lastApplied: (isLoading: Bool, isPunchUp: Bool, isError: Bool, revealID: Int)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reapply()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDisplayLink()
+    }
+
+    func configure(
+        rects: [CGRect],
+        isLoading: Bool,
+        isPunchUp: Bool,
+        isError: Bool,
+        revealID: Int,
+        isDark: Bool
+    ) {
+        let previousBounds = dirtyBounds
+        self.rects = rects
+        self.isDark = isDark
+        dirtyBounds = Self.dirtyBounds(of: rects)
+        lastApplied = (isLoading, isPunchUp, isError, revealID)
+        timeline.apply(
+            isLoading: isLoading,
+            isPunchUp: isPunchUp,
+            isError: isError,
+            revealID: revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncDisplayLink()
+        invalidate(previousBounds.union(dirtyBounds))
+    }
+
+    /// Drops the plasma in one frame and stops the display link.
+    func clear() {
+        let previousBounds = dirtyBounds
+        rects = []
+        dirtyBounds = .null
+        lastApplied = nil
+        timeline.reset()
+        stopDisplayLink()
+        invalidate(previousBounds)
+    }
+
+    private static func dirtyBounds(of rects: [CGRect]) -> CGRect {
+        let margin = PunchUpPlasmaMotion.wispOutset + 4
+        return rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin)
+    }
+
+    private func invalidate(_ bounds: CGRect) {
+        if bounds.isNull {
+            setNeedsDisplay()
+        } else {
+            setNeedsDisplay(bounds)
+        }
+    }
+
+    private func reapply() {
+        guard let applied = lastApplied else { return }
+        timeline.apply(
+            isLoading: applied.isLoading,
+            isPunchUp: applied.isPunchUp,
+            isError: applied.isError,
+            revealID: applied.revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncDisplayLink()
+        invalidate(dirtyBounds)
+    }
+
+    private func syncDisplayLink() {
+        if timeline.isAnimating, !rects.isEmpty, window != nil {
+            guard displayLink == nil else { return }
+            lastTimestamp = nil
+            let proxy = WeakDisplayLinkProxy { [weak self] link in
+                self?.step(link)
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            stopDisplayLink()
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = nil
+    }
+
+    private func step(_ link: CADisplayLink) {
+        if let last = lastTimestamp {
+            timeline.advance(by: min(max(link.timestamp - last, 0), 0.1))
+        }
+        lastTimestamp = link.timestamp
+        if !timeline.isAnimating {
+            // The emerge finished: draw the last (empty) frame and stop ticking.
+            stopDisplayLink()
+        }
+        invalidate(dirtyBounds)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext(), !rects.isEmpty, let frame = timeline.frame else { return }
+        PunchUpPlasmaRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            frame: frame,
+            isDark: isDark
         )
     }
 }

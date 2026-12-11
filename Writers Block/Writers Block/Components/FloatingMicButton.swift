@@ -3,23 +3,24 @@ import SwiftUI
 import VoiceGlowKit
 import VoicePositionBridge
 
-// IDLE STATE  — circular mic icon (56 pt, matches pill corner-radius family).
+// IDLE STATE  — circular mic icon (56 pt, the frosted chrome circle).
 //
-// ON RECORD PRESS — single animatable `progress` (0 → 1) drives everything
-// in one spring so nothing can desync:
-//   • Pill width:    comfortable (56) → recordingPillWidth (~220 pt)
-//   • Glyph:        mic.fill crossfades to stop.fill (the press stops and saves the take)
-//   • Glow / timer: VoiceGlow blooms along the bottom edge; timer fades in once progress > 0.55
+// ON RECORD PRESS — the button stays the same 56 pt circle; a single animatable
+// `progress` (0 → 1) crossfades the glyph in one spring so nothing can desync:
+//   • Glyph / timer: mic.fill scales and fades out while the live elapsed timer
+//                    (monospaced, tabular) scales and fades in at the centre.
+//   • Glow:          the colourful VoiceGlow blooms inside the circle, clipped to it.
+//   • Tap:           stops and saves the take.
 //
-// ON STOP PRESS — progress reverses (1 → 0), timer fades out first, VoiceGlow
-// fades out smoothly, then pill contracts back to circle, glyph reverts.
+// ON STOP PRESS — progress reverses (1 → 0), the timer fades out, VoiceGlow fades
+// out smoothly and unmounts, and the mic glyph returns.
 //
 // `accessibilityReduceMotion` collapses all transitions to instant swaps.
 //
-// The pill shows only a take recording for the song it sits in. While a take
-// records for another song, the mic stays a quiet circle with a recording dot;
-// a tap asks the editor to name that song and offer Open and Stop (the take's
-// Live Activity does the same off the editor).
+// The circle shows a take only for the song it sits in. While a take records for
+// another song, the mic stays a quiet circle with a recording dot; a tap asks the
+// editor to name that song and offer Open and Stop (the take's Live Activity does
+// the same off the editor).
 //
 enum RecordingElsewhereToastPolicy {
     /// Keep Open/Stop/Dismiss reachable when VoiceOver is speaking.
@@ -75,6 +76,39 @@ struct FloatingMicButton: View {
         reduceMotion ? 0 : 600_000_000
     }
 
+    /// The mic is one fixed circle in every state; recording never widens it.
+    static let diameter: CGFloat = RhymeAITokens.Touch.comfortable
+
+    /// The mic glyph leaves first while the timer takes its place at the centre.
+    static func glyphOpacity(progress: CGFloat) -> Double {
+        Double(max(0, min(1, 1 - progress * 2.5)))
+    }
+
+    static func glyphScale(progress: CGFloat) -> Double {
+        max(0.6, 1 - Double(progress) * 0.4)
+    }
+
+    static func timerOpacity(progress: CGFloat) -> Double {
+        Double(max(0, min(1, progress * 2.5 - 1.5)))
+    }
+
+    static func timerScale(progress: CGFloat) -> Double {
+        max(0.6, min(1, Double(progress) * 0.4 + 0.6))
+    }
+
+    /// Only a take recording into this song shows the live timer.
+    static func showsTimer(_ state: RecordingState) -> Bool {
+        state == .recordingHere
+    }
+
+    static func accessibilityLabel(for state: RecordingState) -> String {
+        switch state {
+        case .idle: "Record voice memo"
+        case .recordingHere: "Stop recording"
+        case .recordingElsewhere: "Recording in another song"
+        }
+    }
+
     /// Maps live VoicePosition readings (iPhone stereo pan + desk distance)
     /// into a `VoiceGlowMotion` so the recording beam leans toward the speaker
     /// and subtly gathers when the voice sounds far. Returns `.rest` when
@@ -113,10 +147,6 @@ struct FloatingMicButton: View {
     let projectId: String?
     /// The title of the song a take is recording for, for the disabled mic's value.
     var recordingSongTitle: (String) -> String = { _ in "another song" }
-    /// The cluster sits on the leading edge (left hand in a left-to-right
-    /// layout, right hand in a right-to-left one): the stop button stays at the
-    /// leading edge and the pill grows toward the trailing side, the centre.
-    var growsTowardTrailing = false
     /// Called at record time to obtain (or lazily create) the project for this recording.
     let ensureProjectId: () -> String?
     /// A tap while another song's take records: the editor names that song and offers Open and Stop.
@@ -124,123 +154,93 @@ struct FloatingMicButton: View {
 
     // MARK: - Animation state
 
-    // Single progress value: 0 = fully idle, 1 = fully recording.
+    // Single progress value: 0 = idle glyph, 1 = live timer.
     // Driven by `isRecordingHere` via onChange below.
     @State private var progress: CGFloat = 0
     // Mounts VoiceGlow only while recording or finishing its 0.5 s fade-out so
     // upstream VoiceGlow's TimelineView does not keep ticking on an idle editor.
     @State private var glowMounted = false
 
-    // MARK: - Layout constants
-
-    // Idle circle diameter — matches Touch.comfortable token.
-    private let idleSize: CGFloat = RhymeAITokens.Touch.comfortable          // 56
-    private let recordingPillWidth: CGFloat = 220
-    // Height stays constant — same as the idle circle.
-    private let pillHeight: CGFloat = RhymeAITokens.Touch.comfortable         // 56
-
     // MARK: - Body
 
     var body: some View {
-        ZStack(alignment: growsTowardTrailing ? .leading : .trailing) {
-            // Background pill / circle — width interpolates with progress.
-            // Keep `.frostedChromePill` outside the glow overlay so its
-            // `.background` shadow stays static while animated glow frames draw
-            // above the frost fill and underneath the crisp hairline border.
-            Color.clear
-                .frame(width: interpolatedWidth, height: pillHeight)
-                .overlay {
-                    if glowMounted {
-                        VoiceGlow(
-                            type: .standard,
-                            levelProvider: { Double(service.averagePowerNormalized) },
-                            motion: {
-                                Self.voiceGlowMotion(
-                                    pan: service.voicePosition.pan,
-                                    soundsFar: service.voicePosition.soundsFar,
-                                    distanceBelief: service.voicePosition.distanceBelief,
-                                    reduceMotion: reduceMotion
-                                )
-                            },
-                            active: isRecordingHere,
-                            colorVariant: .colorful,
-                            theme: Self.voiceGlowTheme(for: appearance),
-                            cornerRadius: Double(RhymeAITokens.Radius.pill),
-                            options: Self.voiceGlowOptions
-                        ) {
-                            Color.clear
+        stopButton
+            .background {
+                // Keep `.frostedChromePill` outside the glow overlay so its
+                // `.background` shadow stays static while animated glow frames draw
+                // above the frost fill and underneath the crisp hairline border.
+                Color.clear
+                    .overlay {
+                        if glowMounted {
+                            VoiceGlow(
+                                type: .standard,
+                                levelProvider: { Double(service.averagePowerNormalized) },
+                                motion: {
+                                    Self.voiceGlowMotion(
+                                        pan: service.voicePosition.pan,
+                                        soundsFar: service.voicePosition.soundsFar,
+                                        distanceBelief: service.voicePosition.distanceBelief,
+                                        reduceMotion: reduceMotion
+                                    )
+                                },
+                                active: isRecordingHere,
+                                colorVariant: .colorful,
+                                theme: Self.voiceGlowTheme(for: appearance),
+                                cornerRadius: Double(Self.diameter / 2),
+                                options: Self.voiceGlowOptions
+                            ) {
+                                Color.clear
+                            }
+                            .clipShape(Circle())
                         }
-                        .clipShape(Capsule(style: .circular))
                     }
-                }
-                .frostedChromePill(isEnabled: !isRecordingElsewhere)
-
-            // Content layer: idle glyph on the outer edge, recording controls
-            // growing inward. Both are pinned to that edge so the pill expands
-            // toward the centre while the stop button stays where it always was.
-            HStack(spacing: 0) {
-                if growsTowardTrailing {
-                    stopButton
-                    Spacer(minLength: 0)
-                    recordingRegion
-                } else {
-                    recordingRegion
-                    Spacer(minLength: 0)
-                    stopButton
+                    .frostedChromePill(isEnabled: !isRecordingElsewhere)
+            }
+            .frame(width: Self.diameter, height: Self.diameter)
+            // Shown mid-take (the cluster reappearing), the circle starts where the
+            // take is rather than animating from idle.
+            .onAppear {
+                progress = isRecordingHere ? 1 : 0
+                glowMounted = isRecordingHere
+            }
+            // Unmount VoiceGlow after its 0.5 s fade-out completes so its internal
+            // TimelineView pauses completely when idle.
+            .task(id: isRecordingHere) {
+                if isRecordingHere {
+                    glowMounted = true
+                } else if glowMounted {
+                    let delay = Self.glowUnmountDelayNanoseconds(reduceMotion: reduceMotion)
+                    if delay > 0 {
+                        try? await Task.sleep(nanoseconds: delay)
+                    }
+                    guard !Task.isCancelled, !isRecordingHere else { return }
+                    glowMounted = false
                 }
             }
-            .frame(width: interpolatedWidth, height: pillHeight)
-            .clipShape(Capsule())
-        }
-        .frame(width: interpolatedWidth, height: pillHeight)
-        // Shown mid-take (the cluster reappearing), the pill starts where the
-        // take is rather than animating from idle.
-        .onAppear {
-            progress = isRecordingHere ? 1 : 0
-            glowMounted = isRecordingHere
-        }
-        // Unmount VoiceGlow after its 0.5 s fade-out completes so its internal
-        // TimelineView pauses completely when idle.
-        .task(id: isRecordingHere) {
-            if isRecordingHere {
-                glowMounted = true
-            } else if glowMounted {
-                let delay = Self.glowUnmountDelayNanoseconds(reduceMotion: reduceMotion)
-                if delay > 0 {
-                    try? await Task.sleep(nanoseconds: delay)
+            // React to this song's take with a spring animation. Switching songs
+            // mid-take flips it too, so the timer folds back into the mic glyph.
+            .onChange(of: isRecordingHere) { _, isRecording in
+                withAnimation(reduceMotion ? nil : RhymeAITokens.Motion.recording) {
+                    progress = isRecording ? 1 : 0
                 }
-                guard !Task.isCancelled, !isRecordingHere else { return }
-                glowMounted = false
             }
-        }
-        // React to this song's take with a spring animation. Switching songs
-        // mid-take flips it too, so the pill folds back into the idle circle.
-        .onChange(of: isRecordingHere) { _, isRecording in
-            // Starting, the pill waits out UnBlock's wordmark fade (EditorView),
-            // so UnBlock narrows as the pill widens and the pair never outgrows
-            // the row; stopping, both springs already run together.
-            let spring = RhymeAITokens.Motion.recording
-            withAnimation(reduceMotion ? nil : (isRecording ? spring.delay(RhymeAITokens.Motion.feedbackDuration) : spring)) {
-                progress = isRecording ? 1 : 0
-            }
-        }
-        // Permission denied alert lives here so the mic button is self-contained.
-        .alert("Microphone Access Denied", isPresented: Bindable(service).permissionDenied) {
-            Button("Open Settings") {
-                #if canImport(UIKit)
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+            // Permission denied alert lives here so the mic button is self-contained.
+            .alert("Microphone Access Denied", isPresented: Bindable(service).permissionDenied) {
+                Button("Open Settings") {
+                    #if canImport(UIKit)
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                    #else
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                        NSWorkspace.shared.open(url)
+                    }
+                    #endif
                 }
-                #else
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                    NSWorkspace.shared.open(url)
-                }
-                #endif
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Allow microphone access in Settings to record voice memos.")
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Allow microphone access in Settings to record voice memos.")
-        }
     }
 
     // MARK: - Recording state
@@ -270,8 +270,8 @@ struct FloatingMicButton: View {
 
     // MARK: - Pieces
 
-    /// The 44-point control stays centred in the fixed outer slot while the
-    /// recording content expands beside it.
+    /// The whole 56 pt circle is the control: the mic glyph while idle, the live
+    /// timer while this song records. A press while recording stops and saves the take.
     private var stopButton: some View {
         Button {
             if isRecordingHere {
@@ -288,28 +288,17 @@ struct FloatingMicButton: View {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(isRecordingElsewhere ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
-                    .opacity(Double(max(0, 1 - progress * 2.5)))
-                    .scaleEffect(max(0.6, 1 - Double(progress) * 0.4))
+                    .opacity(Self.glyphOpacity(progress: progress))
+                    .scaleEffect(Self.glyphScale(progress: progress))
 
-                // Stop glyph: the press stops the take and saves it, like every other stop control.
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(appearance.palette.onAction)
-                    .opacity(Double(max(0, progress * 2.5 - 1.5)))
-                    .scaleEffect(max(0.6, Double(progress) * 0.9 + 0.1))
-                    .background(
-                        Circle()
-                            .fill(appearance.palette.recording.opacity(min(0.85, Double(progress))))
-                            .frame(
-                                width: RhymeAITokens.Touch.minimum,
-                                height: RhymeAITokens.Touch.minimum
-                            )
-                    )
+                // Live timer, centred in the circle; the press stops the take.
+                if progress > 0 || isRecordingHere {
+                    elapsedLabel
+                        .opacity(Self.timerOpacity(progress: progress))
+                        .scaleEffect(Self.timerScale(progress: progress))
+                }
             }
-            .frame(
-                width: RhymeAITokens.Touch.minimum,
-                height: RhymeAITokens.Touch.minimum
-            )
+            .frame(width: Self.diameter, height: Self.diameter)
             // Busy, not dead: a small recording dot says a take is running elsewhere.
             .overlay(alignment: .topTrailing) {
                 if isRecordingElsewhere {
@@ -319,55 +308,29 @@ struct FloatingMicButton: View {
                         .padding(RhymeAITokens.Spacing.xs)
                 }
             }
-            .contentShape(Rectangle())
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .frame(width: idleSize, height: pillHeight)
-        .accessibilityLabel(isRecordingHere ? "Stop recording" : isRecordingElsewhere ? "Recording in another song" : "Record voice memo")
-        .accessibilityValue(elsewhereStatus)
+        .frame(width: Self.diameter, height: Self.diameter)
+        .accessibilityLabel(Self.accessibilityLabel(for: recordingState))
+        // The timer is the button's value: VoiceOver reads it on focus without a
+        // new announcement every second.
+        .accessibilityValue(isRecordingHere ? formattedElapsed : elsewhereStatus)
         .accessibilityHint(isRecordingElsewhere ? "Shows options to open or stop that recording." : "")
         .accessibilityIdentifier("micButton")
     }
 
-    // Recording region — timer anchored away from the stop button so the
-    // VoiceGlow beam has unobstructed breathing room across the pill centre.
-    // Fades in once the pill is mostly stretched (progress > 0.55).
-    @ViewBuilder
-    private var recordingRegion: some View {
-        if progress > 0.01 {
-            HStack(spacing: 0) {
-                if growsTowardTrailing { Spacer(minLength: 0) }
-                elapsedLabel
-                if !growsTowardTrailing { Spacer(minLength: 0) }
-            }
-            .padding(growsTowardTrailing ? .trailing : .leading, RhymeAITokens.Spacing.md)
-            .opacity(recordingContentOpacity)
-            .frame(width: max(0, interpolatedWidth - idleSize), alignment: growsTowardTrailing ? .trailing : .leading)
-            .clipped()
-            .transition(.opacity)
-        }
-    }
-
+    /// Tabular monospaced digits keep the centred timer from jittering each
+    /// second; it shrinks slightly so `10:00` and longer still fit the circle.
     private var elapsedLabel: some View {
         Text(formattedElapsed)
-            .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .foregroundStyle(appearance.palette.primaryInk)
+            .font(.system(.footnote, design: .monospaced).weight(.semibold))
             .monospacedDigit()
-            .fixedSize()
-            .frame(minWidth: RhymeAITokens.Touch.minimum, alignment: growsTowardTrailing ? .trailing : .leading)
-    }
-
-    // MARK: - Interpolated layout
-
-    private var interpolatedWidth: CGFloat {
-        idleSize + (recordingPillWidth - idleSize) * progress
-    }
-
-    // Recording content (timer) fades in after the pill is ~60% stretched.
-    private var recordingContentOpacity: Double {
-        let fadeStart = 0.55
-        let fadeEnd   = 0.85
-        return max(0, min(1, (Double(progress) - fadeStart) / (fadeEnd - fadeStart)))
+            .foregroundStyle(appearance.palette.primaryInk)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, RhymeAITokens.Spacing.xs)
+            .frame(width: Self.diameter, height: Self.diameter)
     }
 
     // MARK: - Time formatter
