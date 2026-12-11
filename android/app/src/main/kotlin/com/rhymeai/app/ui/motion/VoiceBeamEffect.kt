@@ -73,20 +73,29 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Hand-tuned Libraries.dev Studio VoiceBeam options for the editor mic pill.
- * Matches iOS `FloatingMicButton.voiceGlowOptions` and the web `<VoiceBeam>` spec.
+ * Libraries.dev VoiceBeam options for the 56dp circular editor mic: the library's
+ * `pill` type preset (tuned for a ~150x44 recording chip, so all seven rainbow lobes
+ * fit inside the circle and the glow climbs from the bottom edge as the voice rises),
+ * with the theme's own strength. Two documented knobs are retuned for a mic level:
+ * a quick 0.095 s attack, and a 0.3 noise gate (about -42 dB on the -60..0 dB level
+ * both platforms feed in) so room noise reads as silence and speech clearly swells.
+ * Matches iOS `FloatingMicButton.voiceGlowType` / `voiceGlowOptions`.
  */
 internal val MicPillVoiceBeamOptions = VoiceBeamOptions(
-    attack = 0.095,
-    strength = 0.39,
-    scale = 1.25
+    type = VoiceBeamType.PILL,
+    threshold = 0.3,
+    attack = 0.095
 )
+
+/** Host presets from Libraries.dev `voice-glow` (`VoiceGlowType`); `mobile` is not ported. */
+internal enum class VoiceBeamType { STANDARD, PILL }
 
 internal data class VoiceBeamColor(val r: Double, val g: Double, val b: Double)
 
 internal data class VoiceBeamLobe(val x: Double, val w: Double, val h: Double, val band: Int)
 
 internal data class VoiceBeamOptions(
+    val type: VoiceBeamType = VoiceBeamType.STANDARD,
     val sensitivity: Double = 3.1,
     val threshold: Double = 0.015,
     val attack: Double = 0.325,
@@ -257,6 +266,43 @@ internal object VoiceBeamStyle {
 
     fun colorfulPalette(dark: Boolean): List<VoiceBeamColor> = if (dark) colorfulDark else colorfulLight
 
+    fun resolveGeometry(type: VoiceBeamType, dark: Boolean): VoiceBeamGeometry = when (type) {
+        VoiceBeamType.STANDARD -> resolveStandardGeometry(dark)
+        VoiceBeamType.PILL -> resolvePillGeometry(dark)
+    }
+
+    /** `VoiceGeometry.resolve(.pill, dark:)` from VoiceGlowKit, value for value. */
+    fun resolvePillGeometry(dark: Boolean): VoiceBeamGeometry = VoiceBeamGeometry(
+        coreLight = if (dark) 0.0 else 1.8,
+        scale = 0.45,
+        glowSize = 0.95,
+        strokeOpacity = 1.2,
+        innerOpacity = 0.85,
+        reach = 1.35,
+        spread = 1.1,
+        flow = 0.0,
+        bend = 23.0,
+        bandStrength = if (dark) 1.55 else 2.0,
+        bandWidth = 1.85,
+        bandCurve = 1.95,
+        bandSpread = 0.38,
+        bandOffset = -16.0,
+        bandTail = 0.0,
+        glowWidth = 0.65,
+        glowHeight = 0.95,
+        lobeSpacing = 0.45,
+        rangeWidth = 0.8,
+        rangeHeight = 0.7,
+        softness = 0.88,
+        coreSize = 0.25,
+        strokeScale = 1.25,
+        innerScale = 0.95,
+        bloomScale = 1.05,
+        bloomHeight = 2.25,
+        brightness = if (dark) 1.35 else null,
+        saturation = if (dark) 1.5 else null
+    )
+
     fun resolveStandardGeometry(dark: Boolean): VoiceBeamGeometry =
         if (dark) {
             VoiceBeamGeometry(brightness = 1.15)
@@ -333,7 +379,7 @@ internal class VoiceBeamConfig(
     val baseColors: List<VoiceBeamColor> = VoiceBeamStyle.colorfulPalette(dark)
 
     init {
-        val base = VoiceBeamStyle.resolveStandardGeometry(dark)
+        val base = VoiceBeamStyle.resolveGeometry(options.type, dark)
         val sc = max(0.05, options.scale ?: base.scale)
         g = base.copy(
             scale = sc,

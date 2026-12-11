@@ -86,6 +86,14 @@ object DesignTokens {
         val recordingIconSize = 24.dp
         val recordingElapsedMinFontSize = 8.sp
         val recordingElapsedFontSize = 14.sp
+
+        /**
+         * The live timer sits on a tight capsule behind its digits only, so the rainbow
+         * VoiceBeam stays visible around it; 85% surface keeps the digits above 4.5:1
+         * over any glow colour. Matches iOS `FloatingMicButton.timerBackingOpacity`.
+         */
+        const val recordingTimerBackingAlpha = 0.85f
+        val recordingTimerBackingVerticalPadding = 2.dp
         val unBlockIconSize = 18.dp
         val unBlockWordmarkGap = 8.dp
     }

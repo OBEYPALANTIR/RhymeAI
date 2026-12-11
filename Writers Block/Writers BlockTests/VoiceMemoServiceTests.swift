@@ -596,11 +596,15 @@ struct VoiceMemoServiceTests {
 
     // MARK: - Mic pill VoiceGlow contract
 
-    @Test func micPillVoiceGlowPinsHandTunedStudioConfig() async {
+    @Test func micVoiceGlowUsesThePillPresetWithAQuickAttackAndARoomNoiseGate() async {
+        #expect(FloatingMicButton.voiceGlowType == .pill)
         let options = FloatingMicButton.voiceGlowOptions
         #expect(options.attack == 0.095)
-        #expect(options.strength == 0.39)
-        #expect(options.scale == 1.25)
+        // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60...0 dB mic level.
+        #expect(options.threshold == 0.3)
+        // Geometry and strength come from the pill and theme presets, not overrides.
+        #expect(options.scale == nil)
+        #expect(options.strength == nil)
     }
 
     @Test func micPillVoiceGlowThemeMatchesFrostedPillLuminance() async {
