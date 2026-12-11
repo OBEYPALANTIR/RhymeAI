@@ -1549,5 +1549,194 @@ extension OneLinerRouterSuites {
             }
         }
     }
+
+    /// Opening One Liners on the Mac immediately opens the modal capture sheet; the writer
+    /// must always be able to exit it via Cancel or Escape (even while the text field has focus)
+    /// and leave the One Liners page cleanly without saving a blank line.
+    @MainActor
+    struct OneLinerCaptureDismissTests {
+        private static func wait(until condition: () -> Bool, in view: NSView, timeout: TimeInterval = 3.0) -> Bool {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                view.layoutSubtreeIfNeeded()
+                if condition() { return true }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            return condition()
+        }
+
+        private static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+
+        private static func hostWorkspace() throws -> (EditorViewModel, MacWorkspaceModel, ModelContainer, NSView, NSWindow) {
+            let schema = try #require(ModelContainerBootstrap.shared.container?.schema)
+            let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+            let song = SongProject(id: "s1", title: "Harbour Lights", lyrics: "ropes", theme: "")
+            container.mainContext.insert(song)
+            try container.mainContext.save()
+            let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
+            viewModel.modelContext = container.mainContext
+            let workspace = MacWorkspaceModel()
+            workspace.windowOpen = true
+            let view = NSHostingView(rootView: MacWorkspaceView()
+                .environmentObject(viewModel)
+                .environmentObject(workspace)
+                .environmentObject(AppPersistenceState(persistenceDegraded: false, cloudSyncStatus: .localOnlyFallback, usesCloudBackedStore: false))
+                .environmentObject(GGUFDownloadManager.shared)
+                .modelContainer(container))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            window.makeKeyAndOrderFront(nil)
+            return (viewModel, workspace, container, view, window)
+        }
+
+        @Test
+        func cancelActionDismissesOneLinerCaptureSheetAndAllowsLeavingTab() throws {
+            let previousAction = UserDefaults.standard.string(forKey: OneLinerInstantAction.storageKey)
+            UserDefaults.standard.set(OneLinerInstantAction.keyboard.rawValue, forKey: OneLinerInstantAction.storageKey)
+            defer {
+                if let previousAction {
+                    UserDefaults.standard.set(previousAction, forKey: OneLinerInstantAction.storageKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: OneLinerInstantAction.storageKey)
+                }
+                _ = OneLinerRouter.shared.take(Set(OneLinerPendingAction.allCases))
+            }
+
+            let (viewModel, workspace, container, view, window) = try Self.hostWorkspace()
+            defer {
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
+                window.close()
+            }
+
+            // When: opening One Liners triggers the instant capture modal sheet
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let sheet = try #require(window.attachedSheet)
+
+            // Then: Cancel's .cancelAction shortcut is wired on the sheet and dismisses it even while empty
+            let cancelKey = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(sheet.performKeyEquivalent(with: cancelKey))
+
+            // Then: the modal sheet closes, no line is saved, quit guard is clear, and leaving One Liners works
+            #expect(Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            #expect(workspace.detail == .oneLiners)
+            #expect(try container.mainContext.fetch(FetchDescriptor<OneLiner>()).isEmpty)
+            #expect(MacOneLinerQuitGuard.shared.allowQuit(ask: { _ in false }))
+
+            let song = try #require(try container.mainContext.fetch(FetchDescriptor<SongProject>()).first)
+            #expect(workspace.openSong(song, in: viewModel))
+            #expect(workspace.detail == .editor)
+
+            // And: reopening One Liners still opens capture cleanly and can be cancelled again
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let secondSheet = try #require(window.attachedSheet)
+            let secondCancelKey = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: secondSheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(secondSheet.performKeyEquivalent(with: secondCancelKey))
+            #expect(Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+        }
+
+        @Test
+        func escapeDismissesOneLinerCaptureSheetEvenWhenFieldIsFocused() throws {
+            let previousAction = UserDefaults.standard.string(forKey: OneLinerInstantAction.storageKey)
+            UserDefaults.standard.set(OneLinerInstantAction.keyboard.rawValue, forKey: OneLinerInstantAction.storageKey)
+            defer {
+                if let previousAction {
+                    UserDefaults.standard.set(previousAction, forKey: OneLinerInstantAction.storageKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: OneLinerInstantAction.storageKey)
+                }
+                _ = OneLinerRouter.shared.take(Set(OneLinerPendingAction.allCases))
+            }
+
+            let (_, workspace, container, view, window) = try Self.hostWorkspace()
+            defer {
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
+                window.close()
+            }
+
+            // When: opening One Liners focuses the capture field inside the sheet
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let sheet = try #require(window.attachedSheet)
+            let sheetContent = try #require(sheet.contentView)
+            // Wait for the multiline field's NSTextView to take focus and the Escape handler to attach.
+            let textViewFocused = Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.5)
+            let escapeHost = try #require(Self.views(MacSheetEscapeHandler.HostView.self, in: sheetContent).first)
+            let coordinator = try #require(escapeHost.coordinator)
+
+            let escapeEvent = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            // Modified Escape and events for other windows are ignored.
+            let modifiedEscape = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(coordinator.handle(modifiedEscape) === modifiedEscape)
+            #expect(!MacSheetEscapeHandler.shouldCancel(escapeEvent, in: window))
+
+            // While IME marked text is active, Escape stays with the text input instead of closing the sheet.
+            if textViewFocused, let textView = sheet.firstResponder as? NSTextView {
+                textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+                #expect(textView.hasMarkedText())
+                #expect(coordinator.handle(escapeEvent) === escapeEvent)
+                #expect(window.attachedSheet != nil)
+                textView.unmarkText()
+            }
+
+            // And: unmodified Escape dismisses the sheet cleanly even with the field focused.
+            #expect(coordinator.handle(escapeEvent) == nil)
+
+            // Then: the sheet dismisses without saving and leaves the writer on One Liners.
+            let dismissed = Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view, timeout: 2.0)
+            #expect(dismissed, "attachedSheet=\(String(describing: window.attachedSheet)) openCaptures=\(OneLinerRouter.shared.openCaptures.count) pending=\(String(describing: OneLinerRouter.shared.pending)) detail=\(workspace.detail)")
+            #expect(workspace.detail == .oneLiners)
+            #expect(try container.mainContext.fetch(FetchDescriptor<OneLiner>()).isEmpty)
+            #expect(MacOneLinerQuitGuard.shared.allowQuit(ask: { _ in false }))
+        }
+    }
 }
 #endif
