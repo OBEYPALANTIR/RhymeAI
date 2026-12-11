@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import VoicePositionBridge
 import os
 #if canImport(UIKit)
 import UIKit
@@ -228,6 +229,11 @@ final class VoiceMemoService {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let makeRecorder: @Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
+    /// Optional stereo voice-position tracker (iOS iPhone only when local
+    /// `VoicePositionKit` is installed; no-op stub otherwise).
+    @ObservationIgnored let voicePosition = VoicePositionMonitor()
+    @ObservationIgnored private var voicePositionStartTask: Task<Void, Never>?
+    @ObservationIgnored private let usesHardwareMicrophone: Bool
 
     @ObservationIgnored let stagingRoot: URL
 
@@ -251,6 +257,7 @@ final class VoiceMemoService {
         self.makePlaybackPlayer = makePlaybackPlayer
         self.deliverPlaybackUpdate = deliverPlaybackUpdate
         self.requestRecordingPermission = requestRecordingPermission
+        self.usesHardwareMicrophone = makeRecorder == nil
         self.makeRecorder = makeRecorder ?? { url, delegate in Self.startRecorder(url: url, delegate: delegate) }
         self.now = now
         refreshPendingTakes()
@@ -657,6 +664,29 @@ final class VoiceMemoService {
                 self.averagePowerNormalized = Float(clamped)
             }
         }
+        startVoicePositionIfAvailable()
+    }
+
+    private func startVoicePositionIfAvailable() {
+        #if DEBUG
+        if UITestFlags.isEnabled(UITestFlags.fakeVoiceRecording) { return }
+        #endif
+        guard usesHardwareMicrophone, voicePosition.isKitAvailable else { return }
+        voicePositionStartTask?.cancel()
+        voicePosition.readsDistance = !isPlaying
+        voicePositionStartTask = Task { @MainActor [weak self] in
+            guard let self, self.isRecording, !self.isInterrupted else { return }
+            await self.voicePosition.start()
+            if !self.isRecording || self.isInterrupted {
+                self.voicePosition.stop()
+            }
+        }
+    }
+
+    private func stopVoicePosition() {
+        voicePositionStartTask?.cancel()
+        voicePositionStartTask = nil
+        voicePosition.stop()
     }
 
     /// An AAC recorder already recording into `url`, or nil when it could not start.
@@ -695,6 +725,7 @@ final class VoiceMemoService {
         audioRecorder = nil
         currentTake = nil
         finishing?.recorder.stop()
+        stopVoicePosition()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         meteringTimer?.invalidate()
@@ -715,6 +746,7 @@ final class VoiceMemoService {
     private func failToStartRecording() {
         audioRecorder?.stop()
         audioRecorder = nil
+        stopVoicePosition()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         meteringTimer?.invalidate()
@@ -751,6 +783,7 @@ final class VoiceMemoService {
         // The system has paused it already; this makes sure no audio is added
         // while the take shows as paused.
         audioRecorder?.pause()
+        stopVoicePosition()
     }
 
     /// The interruption is over. With the system's "should resume" the same take
@@ -783,6 +816,7 @@ final class VoiceMemoService {
         }
         currentTake?.resume(at: now())
         refreshElapsed()
+        startVoicePositionIfAvailable()
     }
 
     /// Ends the take where it is, keeps it (it is published like any stopped take),
@@ -1187,6 +1221,7 @@ final class VoiceMemoService {
     deinit {
         elapsedTimer?.invalidate()
         meteringTimer?.invalidate()
+        voicePositionStartTask?.cancel()
         for observer in systemObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }

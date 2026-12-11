@@ -1,6 +1,7 @@
 import AVFoundation
 import SwiftUI
 import VoiceGlowKit
+import VoicePositionBridge
 
 // IDLE STATE  — circular mic icon (56 pt, matches pill corner-radius family).
 //
@@ -74,6 +75,35 @@ struct FloatingMicButton: View {
         reduceMotion ? 0 : 600_000_000
     }
 
+    /// Maps live VoicePosition readings (iPhone stereo pan + desk distance)
+    /// into a `VoiceGlowMotion` so the recording beam leans toward the speaker
+    /// and subtly gathers when the voice sounds far. Returns `.rest` when
+    /// quiet, mono, unavailable, or under Reduce Motion.
+    static func voiceGlowMotion(
+        pan: Double?,
+        soundsFar: Bool,
+        distanceBelief: Double?,
+        reduceMotion: Bool
+    ) -> VoiceGlowMotion {
+        guard !reduceMotion else { return .rest }
+        let clampedPan = pan.map { min(max($0, -1), 1) } ?? 0
+        let farFactor: Double = {
+            if let belief = distanceBelief {
+                let clamped = min(max(belief, 0), 1)
+                return soundsFar ? max(0.35, clamped) : clamped * 0.25
+            }
+            return soundsFar ? 0.65 : 0
+        }()
+        guard abs(clampedPan) > 0.001 || farFactor > 0.001 else { return .rest }
+        return VoiceGlowMotion(
+            gather: farFactor * 0.35,
+            offset: clampedPan * 0.42,
+            stretch: farFactor * 0.25,
+            heldLevel: farFactor * 0.22,
+            cornerFollow: 0
+        )
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
 
@@ -124,6 +154,14 @@ struct FloatingMicButton: View {
                         VoiceGlow(
                             type: .standard,
                             levelProvider: { Double(service.averagePowerNormalized) },
+                            motion: {
+                                Self.voiceGlowMotion(
+                                    pan: service.voicePosition.pan,
+                                    soundsFar: service.voicePosition.soundsFar,
+                                    distanceBelief: service.voicePosition.distanceBelief,
+                                    reduceMotion: reduceMotion
+                                )
+                            },
                             active: isRecordingHere,
                             colorVariant: .colorful,
                             theme: Self.voiceGlowTheme(for: appearance),
