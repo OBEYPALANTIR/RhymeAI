@@ -774,6 +774,7 @@ final class RewriteHighlightOverlayView: NSView {
     private var animationTimer: Timer?
     private var lastTick: CFTimeInterval?
     private var reduceMotionObserver: NSObjectProtocol?
+    private var rectsDirtyBounds: CGRect = .null
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -791,7 +792,7 @@ final class RewriteHighlightOverlayView: NSView {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncTimer()
-                self?.needsDisplay = true
+                self?.invalidateHighlightBounds()
             }
         }
     }
@@ -819,15 +820,22 @@ final class RewriteHighlightOverlayView: NSView {
     func configure(rects: [CGRect], isLoading: Bool, colors: RewriteHighlightColors?) {
         generation += 1
         alphaValue = 1
+        let previousBounds = rectsDirtyBounds
         let wasLoading = self.isLoading
         self.rects = rects
+        self.rectsDirtyBounds = rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -2, dy: -2)
         self.isLoading = isLoading
         self.colors = colors
         if !isLoading || !wasLoading {
             progress = RewriteGradientFloorMotion.stableProgress
         }
         syncTimer()
-        needsDisplay = true
+        let combined = previousBounds.union(rectsDirtyBounds)
+        if combined.isNull {
+            needsDisplay = true
+        } else {
+            setNeedsDisplay(combined)
+        }
     }
 
     /// Clears the mark in one frame, or fades it on the transaction's
@@ -837,6 +845,7 @@ final class RewriteHighlightOverlayView: NSView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        isLoading = false
         stopTimer()
         generation += 1
         let fading = generation
@@ -874,6 +883,12 @@ final class RewriteHighlightOverlayView: NSView {
         lastTick = nil
     }
 
+    private func invalidateHighlightBounds() {
+        if !rectsDirtyBounds.isNull {
+            setNeedsDisplay(rectsDirtyBounds)
+        }
+    }
+
     private func stepTimer() {
         let now = CACurrentMediaTime()
         if let last = lastTick {
@@ -881,7 +896,7 @@ final class RewriteHighlightOverlayView: NSView {
             progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
         }
         lastTick = now
-        needsDisplay = true
+        invalidateHighlightBounds()
     }
 
     override func draw(_ dirtyRect: NSRect) {
