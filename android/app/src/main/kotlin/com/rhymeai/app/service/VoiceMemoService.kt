@@ -163,11 +163,7 @@ class VoiceMemoService(private val context: Context) {
             return if (isRecording) (seededAmplitude ?: 0f) else 0f
         }
         val raw = activeRecorder.maxAmplitude
-        if (raw <= 0) return 0f
-
-        val amplitude = raw / 32767f
-        val db = 20.0 * log10(amplitude.toDouble())
-        return (((db + 60.0) / 60.0).toFloat()).coerceIn(0f, 1f)
+        return normalizeAmplitude(raw)
     }
 
     /** Shows the recording UI without a recorder; [take] stands in for a finished staged take. */
@@ -1275,6 +1271,17 @@ class VoiceMemoService(private val context: Context) {
         private const val STATE_RECORDING = "recording"
         private const val STATE_FINISHED = "finished"
         private const val STATE_FAILED = "failed"
+
+        /**
+         * Maps MediaRecorder's linear peak (0..32767) through decibels over -60..0 dB
+         * into a perceptual 0..1 level for the mic pill VoiceBeam.
+         */
+        fun normalizeAmplitude(raw: Int): Float {
+            if (raw <= 0) return 0f
+            val amplitude = raw / 32767f
+            val db = 20.0 * log10(amplitude.toDouble())
+            return (((db + 60.0) / 60.0).toFloat()).coerceIn(0f, 1f)
+        }
 
         /** Splits a trashed file name `<deletedAt>__<original>`; null when it is not one. */
         internal fun parseTrashedName(name: String): Pair<Long, String>? {

@@ -607,6 +607,11 @@ struct VoiceMemoServiceTests {
         #expect(FloatingMicButton.voiceGlowTheme(for: .paper) == .dark)
         #expect(FloatingMicButton.voiceGlowTheme(for: .graphite) == .light)
     }
+
+    @Test func micPillVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
+        #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
+        #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: true) == 0)
+    }
 }
 
 /// Finished takes whose publication failed stay recoverable (A27/A31).
