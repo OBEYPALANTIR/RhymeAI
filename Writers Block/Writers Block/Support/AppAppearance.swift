@@ -181,6 +181,7 @@ struct AppAppearancePalette {
     let recording: Color
     /// Shadow tint: the ink on the light appearances; black on Graphite, where a cream shadow would read as a glow.
     let shadowInk: Color
+    let isDark: Bool
 
     /// Toggle tint: the switch track on iOS; the Mac's checkboxes keep the action colour.
     var toggleTint: Color {
@@ -215,7 +216,8 @@ struct AppAppearancePalette {
         warning: Color(hex: AppAppearanceStyle.ink.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.ink.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.ink.statusRecordingHexValue),
-        shadowInk: Color(hex: 0x050505)
+        shadowInk: Color(hex: 0x050505),
+        isDark: false
     )
 
     fileprivate static let paper = AppAppearancePalette(
@@ -242,7 +244,8 @@ struct AppAppearancePalette {
         warning: Color(hex: AppAppearanceStyle.paper.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.paper.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.paper.statusRecordingHexValue),
-        shadowInk: Color(hex: 0x302E2A)
+        shadowInk: Color(hex: 0x302E2A),
+        isDark: false
     )
 
     fileprivate static let graphite = AppAppearancePalette(
@@ -269,7 +272,8 @@ struct AppAppearancePalette {
         warning: Color(hex: AppAppearanceStyle.graphite.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.graphite.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.graphite.statusRecordingHexValue),
-        shadowInk: Color.black
+        shadowInk: Color.black,
+        isDark: true
     )
 }
 

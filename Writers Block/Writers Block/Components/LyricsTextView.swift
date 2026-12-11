@@ -250,7 +250,9 @@ struct LyricsTextView: UIViewRepresentable {
                 view.backgroundColor = .clear
                 view.isUserInteractionEnabled = false
                 view.translatesAutoresizingMaskIntoConstraints = false
-                textView.addSubview(view)
+                // Behind the text container so the Gradient Floor loading glow never
+                // washes out the selected lyric glyphs.
+                textView.insertSubview(view, at: 0)
                 NSLayoutConstraint.activate([
                     view.topAnchor.constraint(equalTo: textView.topAnchor),
                     view.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
@@ -751,6 +753,17 @@ final class RewriteHighlightOverlayView: UIView {
     private(set) var rects: [CGRect] = []
     private(set) var isLoading = false
     private(set) var colors: RewriteHighlightColors?
+    private(set) var progress: CGFloat = RewriteGradientFloorMotion.stableProgress
+
+    /// Injectable for deterministic Reduce Motion tests.
+    var reduceMotionProvider: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    /// True while a display link is actively advancing the Gradient Floor loop.
+    var isAnimatingFloor: Bool { displayLink != nil }
+
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -763,14 +776,54 @@ final class RewriteHighlightOverlayView: UIView {
         UIView.animate(animation, changes: changes, completion: completion)
     }
 
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncDisplayLink()
+                self?.setNeedsDisplay()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDisplayLink()
+    }
+
     func configure(rects: [CGRect], isLoading: Bool, colors: RewriteHighlightColors?) {
         // A new highlight cancels a fade in progress.
         generation += 1
         layer.removeAllAnimations()
         alpha = 1
+        let wasLoading = self.isLoading
         self.rects = rects
         self.isLoading = isLoading
         self.colors = colors
+        if !isLoading {
+            progress = RewriteGradientFloorMotion.stableProgress
+        } else if !wasLoading {
+            progress = RewriteGradientFloorMotion.stableProgress
+        }
+        syncDisplayLink()
         setNeedsDisplay()
     }
 
@@ -782,6 +835,7 @@ final class RewriteHighlightOverlayView: UIView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        stopDisplayLink()
         generation += 1
         let fading = generation
         fadeDriver(animation, { [weak self] in
@@ -792,18 +846,65 @@ final class RewriteHighlightOverlayView: UIView {
         })
     }
 
+    private func syncDisplayLink() {
+        let shouldAnimate = isLoading && !rects.isEmpty && window != nil && !reduceMotionProvider()
+        if shouldAnimate {
+            guard displayLink == nil else { return }
+            lastTimestamp = nil
+            let proxy = WeakDisplayLinkProxy { [weak self] link in
+                self?.stepDisplayLink(link)
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            stopDisplayLink()
+            if isLoading {
+                progress = RewriteGradientFloorMotion.stableProgress
+            }
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = nil
+    }
+
+    private func stepDisplayLink(_ link: CADisplayLink) {
+        if let last = lastTimestamp {
+            let dt = min(max(link.timestamp - last, 0), 0.1)
+            progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
+        }
+        lastTimestamp = link.timestamp
+        setNeedsDisplay()
+    }
+
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(), let colors, !rects.isEmpty else { return }
+        let intensity = RewriteGradientFloorMotion.intensity(isDark: colors.isDark, overlaysText: false)
+        RewriteGradientFloorRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            fill: colors.fill.cgColor,
+            stroke: colors.stroke.cgColor,
+            isLoading: isLoading,
+            progress: reduceMotionProvider() ? RewriteGradientFloorMotion.stableProgress : progress,
+            intensity: intensity
+        )
+    }
+}
 
-        context.setFillColor(colors.fill.cgColor)
-        context.setStrokeColor(colors.stroke.cgColor)
-        context.setLineWidth(1.0)
+private final class WeakDisplayLinkProxy: NSObject {
+    private let handler: @MainActor (CADisplayLink) -> Void
 
-        for highlightRect in rects {
-            let path = UIBezierPath(roundedRect: highlightRect, cornerRadius: RhymeAITokens.Radius.xs)
-            context.addPath(path.cgPath)
-            context.drawPath(using: .fillStroke)
-        }
+    init(handler: @escaping @MainActor (CADisplayLink) -> Void) {
+        self.handler = handler
+    }
+
+    @objc @MainActor func tick(_ link: CADisplayLink) {
+        handler(link)
     }
 }
 
