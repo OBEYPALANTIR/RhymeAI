@@ -26,7 +26,7 @@ struct PunchUpPlasmaTests {
     @Test func timingsMatchTheSpec() {
         #expect(Motion.loopDuration == 2.4)
         #expect(Motion.consumeDuration == 0.38)
-        #expect(Motion.emergeDuration == 0.72)
+        #expect(Motion.emergeDuration == 0.48)
     }
 
     @Test func churnLoopEndpointsMatch() {
@@ -80,11 +80,11 @@ struct PunchUpPlasmaTests {
         #expect(timeline.phase == .emerging)
         #expect(timeline.emergeProgress == 0)
 
-        timeline.advance(by: 0.36)
+        timeline.advance(by: Motion.emergeDuration / 2)
         #expect(abs(timeline.emergeProgress - 0.5) < 0.001)
         #expect(timeline.isAnimating)
 
-        timeline.advance(by: 0.4)
+        timeline.advance(by: Motion.emergeDuration / 2 + 0.04)
         #expect(timeline.phase == .settled)
         #expect(timeline.frame == nil)
         #expect(!timeline.isAnimating)
@@ -192,6 +192,7 @@ struct PunchUpPlasmaTests {
         #expect(timeline.frame == before)
         #expect(timeline.frame?.coverage == 1)
         #expect(timeline.frame?.emerge == 0)
+        #expect(timeline.frame?.alpha == Motion.reduceMotionAlpha)
     }
 
     @Test func reduceMotionRevealsTheWordInstantly() {

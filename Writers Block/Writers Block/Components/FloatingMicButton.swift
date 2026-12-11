@@ -321,16 +321,24 @@ struct FloatingMicButton: View {
     }
 
     /// Tabular monospaced digits keep the centred timer from jittering each
-    /// second; it shrinks slightly so `10:00` and longer still fit the circle.
+    /// second; it clamps Dynamic Type and shrinks slightly so `10:00` and longer
+    /// still fit the fixed 56 pt circle on both iPhone and iPad, over a soft
+    /// circular scrim that preserves contrast against the colourful VoiceGlow.
     private var elapsedLabel: some View {
         Text(formattedElapsed)
             .font(.system(.footnote, design: .monospaced).weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(appearance.palette.primaryInk)
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            .minimumScaleFactor(0.70)
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .padding(.horizontal, RhymeAITokens.Spacing.xs)
             .frame(width: Self.diameter, height: Self.diameter)
+            .background {
+                Circle()
+                    .fill(appearance.palette.canvas.opacity(0.46))
+                    .padding(RhymeAITokens.Spacing.xxs)
+            }
     }
 
     // MARK: - Time formatter

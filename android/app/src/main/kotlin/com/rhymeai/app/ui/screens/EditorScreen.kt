@@ -1175,32 +1175,39 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 scaleY = scaleX
                                             }
                                     )
-                                    BasicText(
-                                        text = com.rhymeai.app.service.VoiceMemoService.formatDuration(
-                                            memoService.recordingElapsedMs
-                                        ),
-                                        style = LocalTextStyle.current.merge(TabularDigits).copy(
-                                            color = colorScheme.onSurface,
-                                            fontWeight = FontWeight.SemiBold,
-                                            letterSpacing = 0.sp
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        autoSize = TextAutoSize.StepBased(
-                                            minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
-                                            maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
-                                        ),
+                                    Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .padding(horizontal = DesignTokens.Spacing.xs)
+                                            .fillMaxSize()
+                                            .padding(4.dp)
                                             .graphicsLayer {
                                                 val progress = if (recordingOtherSong == null) recProgress.value else 0f
                                                 alpha = progress
                                                 scaleX = 0.84f + 0.16f * progress
                                                 scaleY = scaleX
                                             }
+                                            .background(colorScheme.surface.copy(alpha = 0.46f), CircleShape)
                                             .clearAndSetSemantics { }
-                                    )
+                                    ) {
+                                        BasicText(
+                                            text = com.rhymeai.app.service.VoiceMemoService.formatDuration(
+                                                memoService.recordingElapsedMs
+                                            ),
+                                            style = LocalTextStyle.current.merge(TabularDigits).copy(
+                                                color = colorScheme.onSurface,
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = 0.sp
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            autoSize = TextAutoSize.StepBased(
+                                                minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
+                                                maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
+                                            ),
+                                            modifier = Modifier.padding(horizontal = DesignTokens.Spacing.xs)
+                                        )
+                                    }
                                 }
                             }
 
@@ -1620,7 +1627,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         )
                                     },
                                     progressState = rewriteFloorProgress,
-                                    plasmaState = plasmaFrame.takeIf { plasmaActive }
+                                    plasmaState = plasmaFrame.takeIf { plasmaActive },
+                                    fallbackTextLayoutResult = lyricsTextLayout.takeIf { plasmaActive }
                                 )
                                 .onFocusChanged { lyricsFocused = it.isFocused },
                             decorationBox = { innerTextField ->
