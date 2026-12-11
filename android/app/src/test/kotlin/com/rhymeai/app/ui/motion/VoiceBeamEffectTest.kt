@@ -135,4 +135,33 @@ class VoiceBeamEffectTest {
         assertTrue(VoiceBeamEngine.edgeEnvelope(0.0, span) == 1.0)
         assertTrue(VoiceBeamEngine.edgeEnvelope(span / 2.0, span) < 0.1)
     }
+
+    @Test
+    fun startStopRestartLifecycleResetsAndResumesCleanly() {
+        val config = VoiceBeamConfig(
+            options = MicPillVoiceBeamOptions,
+            dark = true,
+            cornerRadiusDp = 28.0,
+            reducedMotion = false
+        )
+        val engine = VoiceBeamEngine()
+        assertFalse(engine.isVisible)
+
+        var t = 0.0
+        repeat(20) {
+            t += 1.0 / 60.0
+            engine.step(timeSeconds = t, rawInputLevel = 0.7, active = true, config = config)
+        }
+        assertTrue(engine.isVisible)
+        assertTrue(engine.frame.presence > 0.5)
+
+        engine.reset()
+        assertFalse(engine.isVisible)
+        assertEquals(0.0, engine.frame.presence, 1e-9)
+        assertEquals(0.0, engine.frame.level, 1e-9)
+
+        t += 1.0 / 60.0
+        engine.step(timeSeconds = t, rawInputLevel = 0.8, active = true, config = config)
+        assertTrue(engine.isVisible)
+    }
 }

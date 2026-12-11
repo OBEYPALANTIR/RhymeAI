@@ -1,3 +1,29 @@
+/*
+ * Port of `voice-glow` / `VoiceGlowKit` from Libraries.dev
+ * (https://github.com/Jakubantalik/Libraries.dev @ 9194b0e215390773abbc753da506b35a081ad501).
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 Jakub Antalik
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 package com.rhymeai.app.ui.motion
 
 import android.graphics.BlurMaskFilter
@@ -875,8 +901,9 @@ private fun drawBandAndCoreWash(
         val midStop = ((40.0 + 25.0 * b1 + 15.0 * b2) / 100.0).toFloat()
         val midAlpha = min(1.0, 0.55 + 0.35 * b1 + 0.1 * b2)
         val endStop = ((72.0 + 14.0 * b1 + 8.0 * b2) / 100.0).toFloat()
-        // Follows presence and glow but not strength, matching VoiceGlowKit / voice-glow.
-        val washOpacity = frame.presence * min(1.0, frame.glow * min(1.0, coreLight) * (1.6 + 1.4 * boost))
+        // Matches iOS VoiceGlowLayers.swift, where VoiceGlowBand applies
+        // `.opacity(f.presence * c.strength)` across both the band and core wash.
+        val washOpacity = frame.presence * min(1.0, frame.glow * min(1.0, coreLight) * (1.6 + 1.4 * boost)) * config.strength
         val rxPx = (120.0 * g.coreLightWidth * grow * g.scale * frame.w * density).toFloat()
         val ryPx = ((70.0 * g.coreLightHeight * grow * g.scale * frame.h + frame.lift) * density).toFloat()
         if (washOpacity > 0.005 && rxPx > 1f && ryPx > 1f) {

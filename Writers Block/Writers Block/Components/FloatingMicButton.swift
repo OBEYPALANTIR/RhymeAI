@@ -68,6 +68,12 @@ struct FloatingMicButton: View {
         appearance == .graphite ? .light : .dark
     }
 
+    /// Delay before unmounting VoiceGlow after recording stops so its 0.5 s
+    /// fade-out finishes without leaving its internal TimelineView ticking idle.
+    static func glowUnmountDelayNanoseconds(reduceMotion: Bool) -> UInt64 {
+        reduceMotion ? 0 : 600_000_000
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
 
@@ -90,6 +96,9 @@ struct FloatingMicButton: View {
     // Single progress value: 0 = fully idle, 1 = fully recording.
     // Driven by `isRecordingHere` via onChange below.
     @State private var progress: CGFloat = 0
+    // Mounts VoiceGlow only while recording or finishing its 0.5 s fade-out so
+    // upstream VoiceGlow's TimelineView does not keep ticking on an idle editor.
+    @State private var glowMounted = false
 
     // MARK: - Layout constants
 
@@ -103,23 +112,28 @@ struct FloatingMicButton: View {
 
     var body: some View {
         ZStack(alignment: growsTowardTrailing ? .leading : .trailing) {
-            // Background pill / circle — width interpolates with progress,
-            // wrapped in VoiceGlow so the reactive beam blooms along the bottom
-            // edge while recording for this song.
-            VoiceGlow(
-                type: .standard,
-                levelProvider: { Double(service.averagePowerNormalized) },
-                active: isRecordingHere,
-                colorVariant: .colorful,
-                theme: Self.voiceGlowTheme(for: appearance),
-                cornerRadius: Double(RhymeAITokens.Radius.pill),
-                options: Self.voiceGlowOptions
-            ) {
-                Color.clear
-                    .frame(width: interpolatedWidth, height: pillHeight)
-                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
-            }
-            .chromeShadow()
+            // Background pill / circle — width interpolates with progress.
+            // Keep `.chromeShadow()` on the static surface underneath the glow
+            // overlay so animated frames do not re-rasterize the drop shadow.
+            Color.clear
+                .frame(width: interpolatedWidth, height: pillHeight)
+                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
+                .chromeShadow()
+                .overlay {
+                    if glowMounted {
+                        VoiceGlow(
+                            type: .standard,
+                            levelProvider: { Double(service.averagePowerNormalized) },
+                            active: isRecordingHere,
+                            colorVariant: .colorful,
+                            theme: Self.voiceGlowTheme(for: appearance),
+                            cornerRadius: Double(RhymeAITokens.Radius.pill),
+                            options: Self.voiceGlowOptions
+                        ) {
+                            Color.clear
+                        }
+                    }
+                }
 
             // Content layer: idle glyph on the outer edge, recording controls
             // growing inward. Both are pinned to that edge so the pill expands
@@ -141,7 +155,24 @@ struct FloatingMicButton: View {
         .frame(width: interpolatedWidth, height: pillHeight)
         // Shown mid-take (the cluster reappearing), the pill starts where the
         // take is rather than animating from idle.
-        .onAppear { progress = isRecordingHere ? 1 : 0 }
+        .onAppear {
+            progress = isRecordingHere ? 1 : 0
+            glowMounted = isRecordingHere
+        }
+        // Unmount VoiceGlow after its 0.5 s fade-out completes so its internal
+        // TimelineView pauses completely when idle.
+        .task(id: isRecordingHere) {
+            if isRecordingHere {
+                glowMounted = true
+            } else if glowMounted {
+                let delay = Self.glowUnmountDelayNanoseconds(reduceMotion: reduceMotion)
+                if delay > 0 {
+                    try? await Task.sleep(nanoseconds: delay)
+                }
+                guard !Task.isCancelled, !isRecordingHere else { return }
+                glowMounted = false
+            }
+        }
         // React to this song's take with a spring animation. Switching songs
         // mid-take flips it too, so the pill folds back into the idle circle.
         .onChange(of: isRecordingHere) { _, isRecording in

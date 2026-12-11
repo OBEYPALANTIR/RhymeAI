@@ -117,6 +117,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -146,6 +147,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -1372,15 +1375,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 ) {
                 // Live amplitude polled at ~30 Hz into a plain array so VoiceBeam
                 // samples fresh mic levels each frame without triggering recomposition.
+                // Pauses when the floating chrome hides or the activity leaves RESUMED.
                 val liveAmplitude = remember { floatArrayOf(0f) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+                val isResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
                 val isRecordingHere = VoiceMemoSession.isRecordingHere(memoService.isRecording, recordingOtherSong)
-                LaunchedEffect(isRecordingHere) {
-                    if (!isRecordingHere) {
+                val voiceBeamActive = isRecordingHere && floatingChromeVisible && isResumed
+                LaunchedEffect(voiceBeamActive) {
+                    if (!voiceBeamActive) {
                         liveAmplitude[0] = 0f
                         return@LaunchedEffect
                     }
-                    while (isRecordingHere) {
+                    while (voiceBeamActive) {
                         liveAmplitude[0] = memoService.currentAmplitude()
                         delay(33L)
                     }
@@ -1607,7 +1615,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     ) {
                         // VoiceBeam glow along the bottom edge of the clipped recording pill.
                         VoiceBeamOverlay(
-                            active = isRecordingHere,
+                            active = voiceBeamActive,
                             levelProvider = { liveAmplitude[0].toDouble() },
                             dark = appAppearance.isDark,
                             cornerRadius = DesignTokens.Radius.pill,
