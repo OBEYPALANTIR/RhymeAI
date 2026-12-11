@@ -589,6 +589,9 @@ final class EditorViewModel: ObservableObject {
     @Published var rewriteAction: RewriteAction?
     @Published var rewriteLoading: Bool = false
     @Published var rewritePreview: String?
+    /// Counts rewrites whose replacement arrived, so the Punch Up plasma knows a
+    /// load ended in a word (not an error or a cancel) and emerges over it.
+    @Published private(set) var rewriteRevealCount = 0
     @Published var rewriteOriginal: String?
     @Published var rewriteError: String?
     private var rewriteRange: NSRange?
@@ -1574,6 +1577,7 @@ final class EditorViewModel: ObservableObject {
                 )
                 guard !Task.isCancelled, rewriteRequestID == requestID else { return }
                 rewritePreview = result
+                rewriteRevealCount += 1
             } catch {
                 guard !Task.isCancelled, rewriteRequestID == requestID else { return }
                 rewriteError = error.localizedDescription

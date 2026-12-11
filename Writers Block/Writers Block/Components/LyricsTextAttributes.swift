@@ -23,6 +23,11 @@ struct LyricsRewriteHighlight: Equatable {
     let isLoading: Bool
     let isError: Bool
     var isInsertion: Bool = false
+    /// A Punch Up rewrite: the rainbow plasma overlay stands in for Gradient Floor.
+    var isPunchUp: Bool = false
+    /// Counts rewrites that delivered a word; a rise while Punch Up loads ends
+    /// in the plasma emerging over the new word.
+    var revealID: Int = 0
 }
 
 extension LyricsTextView {

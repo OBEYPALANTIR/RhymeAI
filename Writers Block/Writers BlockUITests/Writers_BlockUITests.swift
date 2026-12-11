@@ -655,7 +655,7 @@ final class Writers_BlockUITests: XCTestCase {
                 XCTAssertFalse(unblock.frame.intersects(mic.frame))
                 XCTAssertGreaterThan(lyricViewport.frame.maxY, unblock.frame.minY)
                 XCTAssertGreaterThan(lyricViewport.frame.maxY, mic.frame.minY)
-                XCTAssertEqual(mic.frame.width, 44, accuracy: 1)
+                XCTAssertEqual(mic.frame.width, 56, accuracy: 1)
                 if configuration.name == "accessibility-xxxl" {
                     XCTAssertGreaterThan(unblock.frame.width, 180, "UnBlock must have room for its full wordmark")
                 }

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The floating chrome follows Settings > Editor > Dominant hand: the round
-/// button sits outermost at that hand's physical edge, the wide pill inside it,
+/// mic circle sits outermost at that hand's physical edge, UnBlock inside it,
 /// in left-to-right and right-to-left layouts alike.
 final class DominantHandUITests: XCTestCase {
     /// Both flags: the writing direction alone does not mirror an iOS layout.
@@ -89,34 +89,46 @@ final class DominantHandUITests: XCTestCase {
     }
 
     @MainActor
-    func testLeftHandedRecordingPillGrowsTowardTheCentreOnScreen() throws {
-        try assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: [])
+    func testLeftHandedRecordingMicStaysACircleAtTheEdgeOnScreen() throws {
+        try assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: [])
     }
 
     @MainActor
-    func testLeftHandedRecordingPillGrowsTowardTheCentreInRightToLeftLayout() throws {
-        try assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: Self.forceRightToLeft, mirrored: true)
+    func testLeftHandedRecordingMicStaysACircleAtTheEdgeInRightToLeftLayout() throws {
+        try assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: Self.forceRightToLeft, mirrored: true)
     }
 
     // MARK: - Helpers
 
     @MainActor
-    private func assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: [String], mirrored: Bool = false) throws {
+    private func assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: [String], mirrored: Bool = false) throws {
         let app = launch(hand: "left", extraArguments: ["--ui-test-fake-voice-recording"] + extraArguments)
         if mirrored { assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"]) }
         let mic = app.buttons["micButton"]
         XCTAssertTrue(mic.waitForExistence(timeout: 5))
-        mic.tap()
-        XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 5))
+        let unblock = app.buttons["unblockButton"]
+        let idleSize = mic.frame.size
+        let unblockWidth = unblock.frame.width
+        XCTAssertEqual(idleSize.width, 56, accuracy: 1)
+        XCTAssertEqual(idleSize.height, 56, accuracy: 1)
 
-        let timer = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+:[0-9]{2}$")).firstMatch
-        XCTAssertTrue(timer.waitForExistence(timeout: 5), "The recording timer should show")
-        Thread.sleep(forTimeInterval: 1)  // the pill finishes stretching
+        mic.tap()
+        let stop = app.buttons["Stop recording"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+
+        // The mic stays a 56 pt circle with the live timer as its value; it neither widens
+        // into a pill nor pushes UnBlock aside.
+        Thread.sleep(forTimeInterval: 1)
         let width = app.frame.width
-        assertEdgeGap(mic.frame.minX - editorColumn(in: app).minX, "The stop button should stay at the left edge")
-        XCTAssertGreaterThan(timer.frame.minX, mic.frame.maxX - 1, "The pill should grow right, toward the centre")
-        XCTAssertLessThanOrEqual(timer.frame.maxX, width, "The recording pill ran off screen")
-        XCTAssertLessThanOrEqual(app.buttons["unblockButton"].frame.maxX, width, "UnBlock was pushed off screen")
+        let timer = stop.value as? String ?? ""
+        XCTAssertNotNil(timer.range(of: "^[0-9]+:[0-9]{2}$", options: .regularExpression), "The recording timer should show, got \(timer)")
+        XCTAssertEqual(stop.frame.width, 56, accuracy: 1, "The recording mic should stay a circle")
+        XCTAssertEqual(stop.frame.height, 56, accuracy: 1)
+        assertEdgeGap(stop.frame.minX - editorColumn(in: app).minX, "The mic should stay at the left edge")
+        XCTAssertEqual(stop.frame.minX, mic.frame.minX, accuracy: 1)
+        XCTAssertEqual(unblock.frame.width, unblockWidth, accuracy: 1, "UnBlock should not collapse while recording")
+        XCTAssertGreaterThan(unblock.frame.minX, stop.frame.maxX - 1, "UnBlock should stay inside the mic")
+        XCTAssertLessThanOrEqual(unblock.frame.maxX, width, "UnBlock was pushed off screen")
 
         app.buttons["Stop recording"].tap()
     }

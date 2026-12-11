@@ -16,9 +16,6 @@ enum EditorViewConstants {
     enum UnBlockChrome {
         static let expandedButtonWidth: CGFloat = 136
         static let expandedWordmarkWidth: CGFloat = 76
-        static let collapsedWordmarkWidth: CGFloat = 0
-        static let visibleWordmarkOpacity: Double = 1
-        static let hiddenWordmarkOpacity: Double = 0
         static let transitionScale: CGFloat = 0.92
         static let surfaceFallbackOpacity: Double = 0.35
     }
@@ -158,11 +155,6 @@ struct EditorView: View {
     @State private var focusedNewSongOpen: EditorViewModel.EditorOpen?
     @State private var rewriteAccessoryHeight: CGFloat = EditorViewConstants.EditorLayout.noAccessoryHeight
     @State private var topBarHeight: CGFloat = EditorViewConstants.RewriteReview.noTopInset
-    // UnBlock collapses into a pencil circle while the mic is recording.
-    @State private var unblockWordmarkOpacity: Double = EditorViewConstants.UnBlockChrome.visibleWordmarkOpacity
-    @State private var unblockButtonWidth: CGFloat = EditorViewConstants.UnBlockChrome.expandedButtonWidth
-    @State private var unblockWordmarkWidth: CGFloat = EditorViewConstants.UnBlockChrome.expandedWordmarkWidth
-    @State private var unblockCollapsed: Bool = false
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var inlineAssistantVisible = true
@@ -219,48 +211,6 @@ struct EditorView: View {
             viewModel.modelContext = modelContext
             if viewModel.showAssistantSheet {
                 assistantSheetDragOffset = EditorViewConstants.AssistantSheet.restingOffset
-            }
-            // Reopened mid-take, the mic pill starts expanded (FloatingMicButton.onAppear),
-            // so UnBlock starts collapsed too; onChange below only sees later changes.
-            if isRecordingCurrentSong {
-                let chrome = EditorViewConstants.UnBlockChrome.self
-                unblockWordmarkOpacity = chrome.hiddenWordmarkOpacity
-                unblockButtonWidth = RhymeAITokens.Touch.comfortable
-                unblockWordmarkWidth = chrome.collapsedWordmarkWidth
-                unblockCollapsed = true
-            }
-        }
-        // Another song's take leaves the mic an idle circle, so UnBlock stays expanded.
-        .onChange(of: isRecordingCurrentSong) { _, isRecording in
-            let chrome = EditorViewConstants.UnBlockChrome.self
-            let wordmarkOpacity = isRecording ? chrome.hiddenWordmarkOpacity : chrome.visibleWordmarkOpacity
-            let resize = {
-                unblockButtonWidth = isRecording ? RhymeAITokens.Touch.comfortable : chrome.expandedButtonWidth
-                unblockWordmarkWidth = isRecording ? chrome.collapsedWordmarkWidth : chrome.expandedWordmarkWidth
-                unblockCollapsed = isRecording
-            }
-            guard !reduceMotion else {
-                unblockWordmarkOpacity = wordmarkOpacity
-                resize()
-                return
-            }
-            // The width clip must never cut a visible wordmark, so the two run in
-            // turn: collapsing fades the wordmark out before the width springs in,
-            // expanding springs the width open before the wordmark fades back.
-            if isRecording {
-                withAnimation(RhymeAITokens.Motion.feedback) {
-                    unblockWordmarkOpacity = wordmarkOpacity
-                } completion: {
-                    guard isRecordingCurrentSong else { return }
-                    withAnimation(RhymeAITokens.Motion.recording, resize)
-                }
-            } else {
-                withAnimation(RhymeAITokens.Motion.recording, resize) {
-                    guard !isRecordingCurrentSong else { return }
-                    withAnimation(RhymeAITokens.Motion.feedback) {
-                        unblockWordmarkOpacity = wordmarkOpacity
-                    }
-                }
             }
         }
         .modifier(EditorSheetsModifier(recordingSong: $recordingSong))
@@ -568,7 +518,6 @@ struct EditorView: View {
             service: viewModel.voiceMemoService,
             projectId: viewModel.currentProjectId,
             recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
-            growsTowardTrailing: clusterOnLeadingEdge,
             ensureProjectId: { viewModel.ensureProjectForRecording() },
             onRecordingElsewhereTap: {
                 guard viewModel.voiceMemoService.isRecording,
@@ -678,18 +627,17 @@ struct EditorView: View {
         Button {
             presentAssistant()
         } label: {
-            HStack(spacing: unblockCollapsed || usesCompactControlChrome ? EditorViewConstants.UnBlockChrome.collapsedWordmarkWidth : RhymeAITokens.Spacing.xs) {
+            HStack(spacing: usesCompactControlChrome ? 0 : RhymeAITokens.Spacing.xs) {
                 Image(systemName: inlineAssistantIsOpen ? "sidebar.right" : "pencil")
                     .font(.system(size: EditorViewConstants.ControlChrome.iconSize, weight: .semibold))
-                if inlineAssistantIsOpen && !unblockCollapsed && !usesCompactControlChrome {
+                if inlineAssistantIsOpen && !usesCompactControlChrome {
                     Text("Hide AI")
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: true, vertical: true)
                 } else if !usesCompactControlChrome {
                     UnBlockWordmark()
                         .fixedSize(horizontal: true, vertical: true)
-                        .opacity(unblockWordmarkOpacity)
-                        .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize && !unblockCollapsed ? nil : unblockWordmarkWidth)
+                        .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
                         .clipped()
                 }
             }
@@ -697,7 +645,7 @@ struct EditorView: View {
             .padding(.vertical, RhymeAITokens.Spacing.sm)
             .padding(.horizontal, RhymeAITokens.Spacing.md)
             .frame(
-                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : unblockButtonWidth,
+                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
                 minHeight: RhymeAITokens.Touch.comfortable
             )
             .frostedChromePill()
@@ -1367,10 +1315,14 @@ struct EditorWritingColumn: View {
 
     private var inlineRewriteHighlight: LyricsRewriteHighlight? {
         guard let range = viewModel.inlineRewriteRange else { return nil }
+        let isPunchUp = viewModel.rewriteAction == .punchUp
         return LyricsRewriteHighlight(
             range: range,
-            isLoading: viewModel.rewriteLoading,
-            isError: viewModel.rewriteError != nil
+            // Focus mode hides the loading motion: Punch Up's plasma clears at once.
+            isLoading: viewModel.rewriteLoading && !(isPunchUp && isFocusMode),
+            isError: viewModel.rewriteError != nil,
+            isPunchUp: isPunchUp,
+            revealID: viewModel.rewriteRevealCount
         )
     }
 }
