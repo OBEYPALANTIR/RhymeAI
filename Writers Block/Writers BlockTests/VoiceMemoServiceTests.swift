@@ -3,6 +3,7 @@ import Foundation
 import os
 import SwiftData
 import Testing
+import VoiceGlowKit
 @testable import Writers_Block
 
 // File and playback-state tests that need neither a microphone nor audio output.
@@ -592,22 +593,19 @@ struct VoiceMemoServiceTests {
         #expect(!isTimestamp)
     }
 
-    // MARK: - Spectralizer history
+    // MARK: - Mic pill VoiceGlow contract
 
-    @Test func spectralizerHistoryShiftsLeftAndAppendsNewestSample() async {
-        var history = Array(repeating: Float(0), count: 22)
-        history[0] = -1
+    @Test func micPillVoiceGlowPinsHandTunedStudioConfig() async {
+        let options = FloatingMicButton.voiceGlowOptions
+        #expect(options.attack == 0.095)
+        #expect(options.strength == 0.39)
+        #expect(options.scale == 1.25)
+    }
 
-        for sample in [Float(0.1), 0.4, 0.9] {
-            history.removeFirst()
-            history.append(sample)
-        }
-
-        #expect(history.count == 22)
-        #expect(!history.contains(-1))
-        #expect(history[19] == 0.1)
-        #expect(history[20] == 0.4)
-        #expect(history[21] == 0.9)
+    @Test func micPillVoiceGlowThemeMatchesActionSurfaceLuminance() async {
+        #expect(FloatingMicButton.voiceGlowTheme(for: .ink) == .dark)
+        #expect(FloatingMicButton.voiceGlowTheme(for: .paper) == .dark)
+        #expect(FloatingMicButton.voiceGlowTheme(for: .graphite) == .light)
     }
 }
 

@@ -132,6 +132,7 @@ class VoiceMemoService(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
     @Volatile private var recordingStartMs = 0L
+    @Volatile private var seededAmplitude: Float? = null
 
     private var player: MediaPlayer? = null
     /** Ticks [playbackPositionMs] once the player has started; null before that. */
@@ -146,18 +147,22 @@ class VoiceMemoService(private val context: Context) {
     private val durationCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // ---------------------------------------------------------------------------
-    // Amplitude (for spectralizer UI)
+    // Amplitude (for mic pill VoiceBeam)
     // ---------------------------------------------------------------------------
 
     /**
      * Return the peak amplitude since the last call, normalized perceptually to 0..1.
      *
      * MediaRecorder exposes a linear peak in 0..32767; mapping it through decibels
-     * over a -60..0 dB range makes normal speech visibly move the spectralizer.
+     * over a -60..0 dB range makes normal speech visibly drive the VoiceBeam glow.
      * Calling when not recording returns 0f.
      */
     fun currentAmplitude(): Float {
-        val raw = recorder?.maxAmplitude ?: 0
+        val activeRecorder = recorder
+        if (activeRecorder == null) {
+            return if (isRecording) (seededAmplitude ?: 0f) else 0f
+        }
+        val raw = activeRecorder.maxAmplitude
         if (raw <= 0) return 0f
 
         val amplitude = raw / 32767f
@@ -174,6 +179,7 @@ class VoiceMemoService(private val context: Context) {
         recordingElapsedMs = 3_000L
         recordingStartMs = System.currentTimeMillis() - 3_000L
         recordingProjectId = projectId
+        seededAmplitude = 0.55f
         isRecording = true
     }
 
@@ -287,6 +293,7 @@ class VoiceMemoService(private val context: Context) {
 
         recorder = rec
         recordingFile = file
+        seededAmplitude = null
         recordingStartMs = System.currentTimeMillis()
         recordingProjectId = projectId
         isRecording = true
@@ -344,6 +351,7 @@ class VoiceMemoService(private val context: Context) {
         val file = recordingFile
         recorder = null
         recordingFile = null
+        seededAmplitude = null
         isRecording = false
         recordingElapsedMs = 0L
         recordingProjectId = null
@@ -680,6 +688,7 @@ class VoiceMemoService(private val context: Context) {
         val file = recordingFile
         recorder = null
         recordingFile = null
+        seededAmplitude = null
         isRecording = false
         recordingElapsedMs = 0L
         recordingProjectId = null

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		7B1E00012F9000000000000C /* Writers Block Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7B1E00012F90000000000001 /* Writers Block Widgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		78A34B002F837D260033E904 /* llama in Frameworks */ = {isa = PBXBuildFile; productRef = 78A34B022F837D260033E904 /* llama */; };
+		78A34B102F837D260033E904 /* VoiceGlowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 78A34B122F837D260033E904 /* VoiceGlowKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -114,6 +115,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A34B002F837D260033E904 /* llama in Frameworks */,
+				78A34B102F837D260033E904 /* VoiceGlowKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -187,6 +189,7 @@
 			name = "Writers Block";
 			packageProductDependencies = (
 				78A34B022F837D260033E904 /* llama */,
+				78A34B122F837D260033E904 /* VoiceGlowKit */,
 			);
 			productName = "Writers Block";
 			productReference = 78A34A542F837D250033E904 /* Writers Block.app */;
@@ -301,6 +304,7 @@
 			projectRoot = "";
 			packageReferences = (
 				78A34B012F837D260033E904 /* XCLocalSwiftPackageReference "LlamaFramework" */,
+				78A34B112F837D260033E904 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
 			);
 			targets = (
 				78A34A532F837D250033E904 /* Writers Block */,
@@ -399,10 +403,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		78A34B112F837D260033E904 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		78A34B022F837D260033E904 /* llama */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = llama;
+		};
+		78A34B122F837D260033E904 /* VoiceGlowKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 78A34B112F837D260033E904 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			productName = VoiceGlowKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 
