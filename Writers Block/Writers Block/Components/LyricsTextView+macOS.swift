@@ -766,6 +766,14 @@ final class RewriteHighlightOverlayView: NSView {
     private(set) var rects: [CGRect] = []
     private(set) var isLoading = false
     private(set) var colors: RewriteHighlightColors?
+    private(set) var progress: CGFloat = RewriteGradientFloorMotion.stableProgress
+
+    var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var isAnimatingFloor: Bool { animationTimer != nil }
+
+    private var animationTimer: Timer?
+    private var lastTick: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -773,15 +781,52 @@ final class RewriteHighlightOverlayView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncTimer()
+                self?.needsDisplay = true
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        animationTimer?.invalidate()
+        if let observer = reduceMotionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
     // Clicks and drags reach the text view underneath.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimer()
+    }
 
     func configure(rects: [CGRect], isLoading: Bool, colors: RewriteHighlightColors?) {
         generation += 1
         alphaValue = 1
+        let wasLoading = self.isLoading
         self.rects = rects
         self.isLoading = isLoading
         self.colors = colors
+        if !isLoading || !wasLoading {
+            progress = RewriteGradientFloorMotion.stableProgress
+        }
+        syncTimer()
         needsDisplay = true
     }
 
@@ -792,6 +837,7 @@ final class RewriteHighlightOverlayView: NSView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        stopTimer()
         generation += 1
         let fading = generation
         NSAnimationContext.animate(animation, changes: { [weak self] in
@@ -802,20 +848,55 @@ final class RewriteHighlightOverlayView: NSView {
         })
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let colors, !rects.isEmpty else { return }
-        colors.fill.setFill()
-        colors.stroke.setStroke()
-        for highlightRect in rects {
-            let path = NSBezierPath(
-                roundedRect: highlightRect,
-                xRadius: RhymeAITokens.Radius.xs,
-                yRadius: RhymeAITokens.Radius.xs
-            )
-            path.lineWidth = 1
-            path.fill()
-            path.stroke()
+    private func syncTimer() {
+        let shouldAnimate = isLoading && !rects.isEmpty && window != nil && !reduceMotionProvider()
+        if shouldAnimate {
+            guard animationTimer == nil else { return }
+            lastTick = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.stepTimer()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            animationTimer = timer
+        } else {
+            stopTimer()
+            if isLoading {
+                progress = RewriteGradientFloorMotion.stableProgress
+            }
         }
+    }
+
+    private func stopTimer() {
+        animationTimer?.invalidate()
+        animationTimer = nil
+        lastTick = nil
+    }
+
+    private func stepTimer() {
+        let now = CACurrentMediaTime()
+        if let last = lastTick {
+            let dt = min(max(now - last, 0), 0.1)
+            progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
+        }
+        lastTick = now
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext, let colors, !rects.isEmpty else { return }
+        let intensity = RewriteGradientFloorMotion.intensity(isDark: colors.isDark, overlaysText: true)
+        RewriteGradientFloorRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            fill: colors.fill.cgColor,
+            stroke: colors.stroke.cgColor,
+            isLoading: isLoading,
+            progress: reduceMotionProvider() ? RewriteGradientFloorMotion.stableProgress : progress,
+            intensity: intensity
+        )
     }
 }
 #endif

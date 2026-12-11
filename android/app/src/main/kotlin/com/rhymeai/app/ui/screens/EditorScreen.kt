@@ -227,6 +227,7 @@ import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
 import com.rhymeai.app.ui.motion.VoiceBeamOverlay
+import com.rhymeai.app.ui.motion.rememberRewriteGradientFloorProgress
 import com.rhymeai.app.ui.motion.rewriteLoadingHighlight
 import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.util.SectionMap
@@ -1594,9 +1595,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             .then(if (analysisTextActive) Modifier.testTag("lyricAnalysisOverlay") else Modifier)
                     ) {
                         val lyricSelectionBackground = LocalLyricSelectionBackground.current
+                        val rewriteHighlightLoading = !focusMode &&
+                            viewModel.hasActiveRewrite &&
+                            viewModel.rewriteLoading &&
+                            viewModel.rewriteError == null &&
+                            rewriteHighlightRange != null
+                        val rewriteFloorProgress = rememberRewriteGradientFloorProgress(
+                            active = rewriteHighlightLoading,
+                            animationsEnabled = animationsEnabled
+                        )
                         val selectionColors = TextSelectionColors(
                             handleColor = colorScheme.primary,
-                            backgroundColor = lyricSelectionBackground
+                            // Clear BasicTextField's opaque selection fill while the Gradient Floor
+                            // loading highlight is active so the bottom-edge glow shows behind text.
+                            backgroundColor = if (rewriteHighlightLoading) Color.Transparent else lyricSelectionBackground
                         )
                         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
                         BasicTextField(
@@ -1629,22 +1641,26 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 .rewriteLoadingHighlight(
                                     textLayoutResult = lyricsTextLayout,
                                     state = RewriteHighlightState(
-                                        range = if (focusMode) null else rewriteHighlightRange
+                                        range = if (focusMode) null else rewriteHighlightRange,
+                                        isLoading = rewriteHighlightLoading,
+                                        isError = viewModel.hasActiveRewrite && viewModel.rewriteError != null
                                     ),
-                                    // The editor's own selection tint and strong outline: nothing on
-                                    // the text moves while a rewrite is in flight, the rewrite bar
-                                    // carries the loading state. Drawn behind the text, so opaque is fine.
+                                    // Animated Gradient Floor while a rewrite (Pump Up, Harder Rhyme, etc.)
+                                    // is in flight; calm selection tint for pending/review, error tint on failure.
                                     colors = if (viewModel.hasActiveRewrite && viewModel.rewriteError != null) {
                                         RewriteHighlightColors(
                                             fill = colorScheme.error.copy(alpha = 0.22f),
-                                            stroke = colorScheme.error.copy(alpha = 0.70f)
+                                            stroke = colorScheme.error.copy(alpha = 0.70f),
+                                            isDark = syllableIsDark
                                         )
                                     } else {
                                         RewriteHighlightColors(
                                             fill = lyricSelectionBackground,
-                                            stroke = colorScheme.outline
+                                            stroke = colorScheme.outline,
+                                            isDark = syllableIsDark
                                         )
-                                    }
+                                    },
+                                    progressState = rewriteFloorProgress
                                 )
                                 .onFocusChanged { lyricsFocused = it.isFocused },
                             decorationBox = { innerTextField ->

@@ -1,54 +1,91 @@
-// UIKit editor tests; the macOS editor has none yet.
-#if canImport(UIKit)
 import CoreGraphics
 import SwiftUI
 import Testing
-import UIKit
 @testable import Writers_Block
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct RewriteRippleMotionTests {
     @Test
-    func loopEndpointsShareTheSamePhase() {
-        #expect(RewriteRippleMotion.phase(progress: 0) == RewriteRippleMotion.phase(progress: 1))
+    func gradientFloorLoopEndpointsMatch() {
+        let start = RewriteGradientFloorMotion.frame(progress: 0)
+        let end = RewriteGradientFloorMotion.frame(progress: 1)
+
+        #expect(abs(start.primary.centerX - end.primary.centerX) < 0.0001)
+        #expect(abs(start.primary.radiusX - end.primary.radiusX) < 0.0001)
+        #expect(abs(start.secondary.centerX - end.secondary.centerX) < 0.0001)
+        #expect(abs(start.secondary.radiusY - end.secondary.radiusY) < 0.0001)
     }
 
     @Test
-    func secondWaveKeepsItsPhaseOffset() {
-        let first = RewriteRippleMotion.verticalOffset(
-            fraction: 0.25,
-            progress: 0.4,
-            amplitude: 1.45,
-            phaseOffset: 0
-        )
-        let second = RewriteRippleMotion.verticalOffset(
-            fraction: 0.25,
-            progress: 0.4,
-            amplitude: 1.45,
-            phaseOffset: .pi * 0.7
-        )
+    func twoFloorLobesDriftAndMorphDistinctly() {
+        let quarter = RewriteGradientFloorMotion.frame(progress: 0.25)
+        let threeQuarter = RewriteGradientFloorMotion.frame(progress: 0.75)
 
-        #expect(abs(first - second) > 0.1)
+        #expect(abs(quarter.primary.centerX - threeQuarter.primary.centerX) > 0.3)
+        #expect(abs(quarter.primary.centerX - quarter.secondary.centerX) > 0.15)
+        #expect(quarter.primary.centerY > 1.0 && quarter.secondary.centerY > 1.0)
     }
 
     @Test
-    func reducedMotionUsesAStableRippleFrame() {
-        #expect(RewriteRippleMotion.stableProgress == 0.72)
-    }
-
-    @Test
-    func wallClockElapsedTimeDrivesTheLoop() {
-        let halfway = RewriteRippleMotion.advancedProgress(from: 0, elapsed: 0.6)
-        let looped = RewriteRippleMotion.advancedProgress(from: halfway, elapsed: 0.6)
+    func wallClockElapsedTimeDrivesThreeSecondLoop() {
+        let halfway = RewriteGradientFloorMotion.advancedProgress(from: 0, elapsed: 1.5)
+        let looped = RewriteGradientFloorMotion.advancedProgress(from: halfway, elapsed: 1.5)
 
         #expect(abs(halfway - 0.5) < 0.0001)
         #expect(abs(looped) < 0.0001)
     }
 
     @Test
-    func loadingFillKeepsLyricsReadable() {
-        #expect(RewriteRippleMotion.loadingSelectionFillOpacity <= 0.20)
+    func gradientFloorRendererPaintsBrighterAlongBottomFloorThanTop() throws {
+        let width = 120
+        let height = 32
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+
+        // Flip to match UIKit / flipped NSView coordinates (y = 0 at top, y = height at bottom floor).
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+
+        let clear = CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0])!
+        RewriteGradientFloorRenderer.draw(
+            in: context,
+            rects: [CGRect(x: 0, y: 0, width: width, height: height)],
+            cornerRadius: 6,
+            fill: clear,
+            stroke: clear,
+            isLoading: true,
+            progress: RewriteGradientFloorMotion.stableProgress,
+            intensity: RewriteGradientFloorMotion.lightIntensity
+        )
+
+        func rowAlphaMean(_ y: Int) -> Double {
+            var sum = 0.0
+            for x in 10..<(width - 10) {
+                sum += Double(pixels[(y * width + x) * 4 + 3])
+            }
+            return sum / Double(width - 20)
+        }
+
+        let floorRow = rowAlphaMean(height - 3)
+        let topRow = rowAlphaMean(2)
+        #expect(floorRow > 40)
+        #expect(floorRow > topRow * 2.0)
     }
 
+    #if canImport(UIKit)
     @Test @MainActor
     func selectedPhraseGeometrySpansTheRequestedGlyphs() {
         let text = "[Verse]\nyellow music\nfollow music\nmellow music"
@@ -87,22 +124,31 @@ struct RewriteRippleMotionTests {
     }
 
     @Test @MainActor
-    func loadingHighlightIsStillAndKeepsThePaletteColours() {
+    func loadingHighlightAnimatesFloorOnlyWhenLoadingWithoutReduceMotion() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
         let textView = UITextView(frame: window.bounds)
         let overlay = RewriteHighlightOverlayView(frame: textView.bounds)
+        var reduceMotion = false
+        overlay.reduceMotionProvider = { reduceMotion }
         window.addSubview(textView)
         RewriteHighlightOverlayLayout.install(overlay, in: textView)
 
+        let rect = [CGRect(x: 10, y: 10, width: 120, height: 24)]
         let colors = RewriteHighlightColors.pending(palette: AppAppearanceStyle.ink.palette)
-        overlay.configure(
-            rects: [CGRect(x: 10, y: 10, width: 120, height: 24)],
-            isLoading: true,
-            colors: colors
-        )
 
-        #expect(overlay.layer.animationKeys() == nil)
+        overlay.configure(rects: rect, isLoading: true, colors: colors)
+        #expect(overlay.isAnimatingFloor)
         #expect(overlay.colors == colors)
+
+        // Stopping loading stops the display link immediately.
+        overlay.configure(rects: rect, isLoading: false, colors: colors)
+        #expect(!overlay.isAnimatingFloor)
+
+        // Reduce Motion holds the calm static frame with no display link.
+        reduceMotion = true
+        overlay.configure(rects: rect, isLoading: true, colors: colors)
+        #expect(!overlay.isAnimatingFloor)
+        #expect(overlay.progress == RewriteGradientFloorMotion.stableProgress)
     }
 
     @Test @MainActor
@@ -112,6 +158,7 @@ struct RewriteRippleMotionTests {
             let pending = RewriteHighlightColors.pending(palette: palette)
             #expect(pending.fill == UIColor(palette.selectionTint).withAlphaComponent(RewriteHighlightColors.pendingFillOpacity))
             #expect(pending.stroke == UIColor(palette.outlineStrong).withAlphaComponent(RewriteHighlightColors.pendingStrokeOpacity))
+            #expect(pending.isDark == (style == .graphite))
 
             let failed = RewriteHighlightColors.error(palette: palette)
             #expect(failed.fill == UIColor(palette.error).withAlphaComponent(RewriteHighlightColors.errorFillOpacity))
@@ -147,5 +194,33 @@ struct RewriteRippleMotionTests {
 
         #expect(rects.isEmpty)
     }
+    #elseif canImport(AppKit)
+    @Test @MainActor
+    func macOverlayStopsFloorTimerWhenIdleOrReducedMotion() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let overlay = RewriteHighlightOverlayView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        var reduceMotion = false
+        overlay.reduceMotionProvider = { reduceMotion }
+        window.contentView?.addSubview(overlay)
+
+        let rect = [CGRect(x: 10, y: 10, width: 120, height: 24)]
+        let colors = RewriteHighlightColors.pending(palette: AppAppearanceStyle.graphite.palette)
+
+        overlay.configure(rects: rect, isLoading: true, colors: colors)
+        #expect(overlay.isAnimatingFloor)
+
+        overlay.configure(rects: rect, isLoading: false, colors: colors)
+        #expect(!overlay.isAnimatingFloor)
+
+        reduceMotion = true
+        overlay.configure(rects: rect, isLoading: true, colors: colors)
+        #expect(!overlay.isAnimatingFloor)
+        #expect(overlay.progress == RewriteGradientFloorMotion.stableProgress)
+    }
+    #endif
 }
-#endif

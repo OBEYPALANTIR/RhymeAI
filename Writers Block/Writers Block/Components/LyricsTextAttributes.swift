@@ -535,31 +535,45 @@ struct RewriteHighlightColors: Equatable {
 
     let fill: PlatformColor
     let stroke: PlatformColor
+    let isDark: Bool
+
+    init(fill: PlatformColor, stroke: PlatformColor, isDark: Bool = false) {
+        self.fill = fill
+        self.stroke = stroke
+        self.isDark = isDark
+    }
 
     /// A selection waiting for, or receiving, a rewrite: the editor's own
-    /// selection tint with a strong-outline border. Nothing moves.
+    /// selection tint with a strong-outline border (animated with Gradient
+    /// Floor while a rewrite request is in flight).
     static func pending(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.selectionTint).withAlphaComponent(pendingFillOpacity),
-            stroke: PlatformColor(palette.outlineStrong).withAlphaComponent(pendingStrokeOpacity)
+            stroke: PlatformColor(palette.outlineStrong).withAlphaComponent(pendingStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
     static func error(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.error).withAlphaComponent(errorFillOpacity),
-            stroke: PlatformColor(palette.error).withAlphaComponent(errorStrokeOpacity)
+            stroke: PlatformColor(palette.error).withAlphaComponent(errorStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
     static func insertion(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.primaryInk).withAlphaComponent(insertionFillOpacity),
-            stroke: PlatformColor(palette.primaryInk).withAlphaComponent(insertionStrokeOpacity)
+            stroke: PlatformColor(palette.primaryInk).withAlphaComponent(insertionStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
-    static func forHighlight(_ highlight: LyricsRewriteHighlight, palette: AppAppearancePalette) -> RewriteHighlightColors {
+    static func forHighlight(
+        _ highlight: LyricsRewriteHighlight,
+        palette: AppAppearancePalette
+    ) -> RewriteHighlightColors {
         if highlight.isInsertion { return insertion(palette: palette) }
         if highlight.isError { return error(palette: palette) }
         return pending(palette: palette)
