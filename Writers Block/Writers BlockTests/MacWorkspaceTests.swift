@@ -1685,10 +1685,18 @@ extension OneLinerRouterSuites {
             #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
             let sheet = try #require(window.attachedSheet)
             let sheetContent = try #require(sheet.contentView)
-            // Wait for the multiline field's NSTextView to take focus and the Escape handler to attach.
-            let textViewFocused = Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.5)
+            // Ensure the multiline field's NSTextView holds focus and the Escape handler is attached.
+            if !Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.5),
+               let field = Self.views(NSTextField.self, in: sheetContent).first {
+                _ = sheet.makeFirstResponder(field)
+                _ = Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.0)
+            }
+            let textView = try #require(sheet.firstResponder as? NSTextView, "expected focused capture field editor")
             let escapeHost = try #require(Self.views(MacSheetEscapeHandler.HostView.self, in: sheetContent).first)
             let coordinator = try #require(escapeHost.coordinator)
+            // Exercise the exact closure registered with NSEvent.addLocalMonitorForEvents so
+            // optional-chaining fall-through (returning `event` instead of `nil`) cannot slip past.
+            let monitorCallback = coordinator.makeMonitorCallback()
 
             let escapeEvent = try #require(NSEvent.keyEvent(
                 with: .keyDown,
@@ -1702,7 +1710,7 @@ extension OneLinerRouterSuites {
                 isARepeat: false,
                 keyCode: 53
             ))
-            // Modified Escape and events for other windows are ignored.
+            // Modified Escape and events for other windows are ignored (passed through untouched).
             let modifiedEscape = try #require(NSEvent.keyEvent(
                 with: .keyDown,
                 location: .zero,
@@ -1715,20 +1723,19 @@ extension OneLinerRouterSuites {
                 isARepeat: false,
                 keyCode: 53
             ))
-            #expect(coordinator.handle(modifiedEscape) === modifiedEscape)
+            #expect(monitorCallback(modifiedEscape) === modifiedEscape)
             #expect(!MacSheetEscapeHandler.shouldCancel(escapeEvent, in: window))
 
             // While IME marked text is active, Escape stays with the text input instead of closing the sheet.
-            if textViewFocused, let textView = sheet.firstResponder as? NSTextView {
-                textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-                #expect(textView.hasMarkedText())
-                #expect(coordinator.handle(escapeEvent) === escapeEvent)
-                #expect(window.attachedSheet != nil)
-                textView.unmarkText()
-            }
+            textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(textView.hasMarkedText())
+            #expect(monitorCallback(escapeEvent) === escapeEvent)
+            #expect(window.attachedSheet != nil)
+            textView.unmarkText()
+            #expect(!textView.hasMarkedText())
 
-            // And: unmodified Escape dismisses the sheet cleanly even with the field focused.
-            #expect(coordinator.handle(escapeEvent) == nil)
+            // And: unmodified Escape is consumed (returns nil) and dismisses the sheet cleanly even with the field focused.
+            #expect(monitorCallback(escapeEvent) == nil)
 
             // Then: the sheet dismisses without saving and leaves the writer on One Liners.
             let dismissed = Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view, timeout: 2.0)
@@ -1736,6 +1743,14 @@ extension OneLinerRouterSuites {
             #expect(workspace.detail == .oneLiners)
             #expect(try container.mainContext.fetch(FetchDescriptor<OneLiner>()).isEmpty)
             #expect(MacOneLinerQuitGuard.shared.allowQuit(ask: { _ in false }))
+
+            // After teardown, a weak-captured monitor callback passes events through rather than consuming them.
+            var detachedCallback: ((NSEvent) -> NSEvent?)?
+            do {
+                let ephemeral = MacSheetEscapeHandler.Coordinator(onCancel: {})
+                detachedCallback = ephemeral.makeMonitorCallback()
+            }
+            #expect(detachedCallback?(escapeEvent) === escapeEvent)
         }
     }
 }
