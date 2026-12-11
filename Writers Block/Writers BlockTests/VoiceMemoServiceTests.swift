@@ -628,6 +628,12 @@ struct VoiceMemoServiceTests {
         #expect(rightFar.stretch > 0.15)
         #expect(rightFar.heldLevel > 0.15)
 
+        // Crossing the soundsFar threshold stays continuous (no step jump).
+        let belowFlip = FloatingMicButton.voiceGlowMotion(pan: 0, soundsFar: false, distanceBelief: 0.34, reduceMotion: false)
+        let aboveFlip = FloatingMicButton.voiceGlowMotion(pan: 0, soundsFar: true, distanceBelief: 0.36, reduceMotion: false)
+        #expect(aboveFlip.gather > belowFlip.gather)
+        #expect((aboveFlip.gather - belowFlip.gather) < 0.02)
+
         let clamped = FloatingMicButton.voiceGlowMotion(pan: 5.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
         #expect(clamped.offset == 0.42)
 
@@ -635,12 +641,15 @@ struct VoiceMemoServiceTests {
         #expect(reduced == .rest)
     }
 
-    @Test @MainActor func voicePositionMonitorStartsIdleAndLoadsBundledModelWhenPresent() async {
+    @Test @MainActor func voicePositionMonitorStartsIdleHandlesRapidStopRestartAndLoadsModel() async {
         let monitor = VoicePositionMonitor()
         #expect(monitor.pan == nil)
-        #expect(monitor.side == nil)
-        #expect(monitor.distance == nil)
+        #expect(monitor.distanceBelief == nil)
         #expect(monitor.soundsFar == false)
+
+        await monitor.start()
+        monitor.stop()
+        await monitor.start()
         monitor.stop()
         #expect(monitor.pan == nil)
 
@@ -648,6 +657,96 @@ struct VoiceMemoServiceTests {
             #expect(monitor.isModelLoaded)
         }
     }
+
+    @Test @MainActor func voiceMemoServiceStartsStopsInterruptsAndResumesVoicePositionTracker() async throws {
+        let spy = SpyVoicePositionTracker()
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("vp-wiring-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+
+        let immediate = VoiceMemoAudioSessionTransitions(
+            activateRecording: {},
+            activatePlayback: {},
+            deactivate: {}
+        )
+        let service = VoiceMemoService(
+            sessionTransitions: immediate,
+            stagingRoot: staging,
+            requestRecordingPermission: { true },
+            makeRecorder: { url, delegate in
+                let settings: [String: Any] = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44_100,
+                    AVNumberOfChannelsKey: 1
+                ]
+                guard let recorder = try? StubRecordingRecorder(url: url, settings: settings) else { return nil }
+                recorder.delegate = delegate
+                return recorder
+            },
+            voicePosition: spy
+        )
+
+        await service.startRecording(projectId: "proj-vp")
+        for _ in 0..<20 where spy.startCount == 0 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(service.isRecording)
+        #expect(spy.startCount == 1)
+        #expect(spy.isActive)
+
+        service.interruptionBegan()
+        #expect(service.isInterrupted)
+        #expect(spy.stopCount == 1)
+        #expect(!spy.isActive)
+
+        await service.resumeRecording()
+        for _ in 0..<20 where spy.startCount < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!service.isInterrupted)
+        #expect(spy.startCount == 2)
+        #expect(spy.isActive)
+
+        service.stopRecording()
+        #expect(!service.isRecording)
+        #expect(spy.stopCount == 2)
+        #expect(!spy.isActive)
+    }
+}
+
+@MainActor
+private final class SpyVoicePositionTracker: VoicePositionTracking {
+    let isKitAvailable = true
+    var pan: Double?
+    var distanceBelief: Double?
+    var soundsFar = false
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    private(set) var isActive = false
+
+    func start() async {
+        startCount += 1
+        isActive = true
+    }
+
+    func stop() {
+        stopCount += 1
+        isActive = false
+    }
+}
+
+private final class StubRecordingRecorder: AVAudioRecorder, @unchecked Sendable {
+    private var active = true
+
+    override var isRecording: Bool { active }
+    override func record() -> Bool { active = true; return true }
+    override func pause() { active = false }
+    override func stop() {
+        active = false
+        delegate?.audioRecorderDidFinishRecording?(self, successfully: true)
+    }
+    override func updateMeters() {}
+    override func averagePower(forChannel channelNumber: Int) -> Float { -20 }
 }
 
 /// Finished takes whose publication failed stay recoverable (A27/A31).
