@@ -13,10 +13,12 @@ nonisolated enum PunchUpPlasmaMotion {
     static let loopDuration: CFTimeInterval = 2.4
     /// Ease-out engulf of the selected word (coverage 0 -> 1).
     static let consumeDuration: CFTimeInterval = 0.38
-    /// Peak over the new word, then part and dissipate.
-    static let emergeDuration: CFTimeInterval = 0.72
+    /// Peak over the new word, then part and dissipate (within the 500 ms utilitarian cap).
+    static let emergeDuration: CFTimeInterval = 0.48
     /// Share of the emerge spent at full plasma before it parts.
     static let emergePeakHold: CGFloat = 0.2
+    /// Calm translucent tint alpha used under Reduce Motion so the word stays legible.
+    static let reduceMotionAlpha: CGFloat = 0.44
     /// How far shimmering wisps may travel past the word rect, in points.
     static let wispOutset: CGFloat = 8
     /// Frozen loop position for the Reduce Motion static tint.
@@ -135,7 +137,8 @@ nonisolated enum PunchUpPlasmaMotion {
             return PunchUpPlasmaMotion.frame(
                 coverage: coverage,
                 emerge: emergeProgress,
-                loopProgress: reduceMotion ? PunchUpPlasmaMotion.stableProgress : loopProgress
+                loopProgress: reduceMotion ? PunchUpPlasmaMotion.stableProgress : loopProgress,
+                reduceMotion: reduceMotion
             )
         }
 
@@ -274,7 +277,12 @@ nonisolated enum PunchUpPlasmaMotion {
     }
 
     /// Every churn frequency is an integer, so `frame(loopProgress: 0)` equals `frame(loopProgress: 1)`.
-    static func frame(coverage: CGFloat, emerge: CGFloat, loopProgress: CGFloat) -> Frame {
+    static func frame(
+        coverage: CGFloat,
+        emerge: CGFloat,
+        loopProgress: CGFloat,
+        reduceMotion: Bool = false
+    ) -> Frame {
         let coverage = clamp01(coverage)
         let emerge = clamp01(emerge)
         let angle = normalize(loopProgress) * 2 * .pi
@@ -313,10 +321,10 @@ nonisolated enum PunchUpPlasmaMotion {
         return Frame(
             coverage: coverage,
             emerge: emerge,
-            alpha: coverage * emergeAlpha(emerge),
-            clipOutset: wispOutset * smoothstep(emerge * 2),
+            alpha: reduceMotion ? reduceMotionAlpha : coverage * emergeAlpha(emerge),
+            clipOutset: reduceMotion ? 0 : wispOutset * smoothstep(emerge * 2),
             lobes: lobes,
-            wisps: wisps
+            wisps: reduceMotion ? [] : wisps
         )
     }
 }

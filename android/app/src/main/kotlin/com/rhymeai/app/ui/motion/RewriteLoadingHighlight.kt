@@ -176,7 +176,7 @@ object RewriteGradientFloorMath {
 
 object PunchUpPlasmaMath {
     const val CONSUME_SECONDS = 0.38f
-    const val EMERGE_SECONDS = 0.72f
+    const val EMERGE_SECONDS = 0.48f
     const val LOOP_SECONDS = 2.4f
     private val tau = (2 * PI).toFloat()
 
@@ -295,12 +295,12 @@ half4 main(float2 xy) {
     float angle = uFrame.w;
     float fold = sin(uv.x * 11.0 + uv.y * 5.0 - angle);
     float billow = cos(uv.y * 8.0 - uv.x * 7.0 + 2.0 * angle + fold);
-    float distance = abs(uv.x - 0.5) * 2.0;
-    float edge = distance + 0.10 * fold * (1.0 - uFrame.x);
+    float radialDist = abs(uv.x - 0.5) * 2.0;
+    float edge = radialDist + 0.10 * fold * (1.0 - uFrame.x);
     float consume = 1.0 - smoothstep(uFrame.x - 0.14, uFrame.x, edge);
     consume = mix(consume, 1.0, smoothstep(0.88, 1.0, uFrame.x));
     float gap = uFrame.y * 1.20;
-    float rim = distance - gap + 0.11 * billow * uFrame.y;
+    float rim = radialDist - gap + 0.11 * billow * uFrame.y;
     float parting = mix(1.0, smoothstep(-0.08, 0.15, rim), smoothstep(0.0, 0.16, uFrame.y));
     float wisps = exp(-abs(rim) * 21.0) * pow(0.5 + 0.5 * fold, 4.0) * uFrame.y;
     float hue = fract(uv.x + 0.15 * uv.y + fold * 0.16 + billow * 0.13 + sin(angle) * 0.13);
@@ -463,12 +463,13 @@ fun Modifier.rewriteLoadingHighlight(
     state: RewriteHighlightState,
     colors: RewriteHighlightColors,
     progressState: State<Float>? = null,
-    plasmaState: State<PunchUpPlasmaMath.Frame?>? = null
+    plasmaState: State<PunchUpPlasmaMath.Frame?>? = null,
+    fallbackTextLayoutResult: TextLayoutResult? = null
 ): Modifier {
     val range = state.range ?: return this
 
     return drawWithCache {
-        val layout = textLayoutResult
+        val layout = textLayoutResult ?: fallbackTextLayoutResult
         val textLength = layout?.layoutInput?.text?.text?.length ?: 0
         val start = range.min.coerceIn(0, textLength)
         val end = range.max.coerceIn(0, textLength)

@@ -37,8 +37,8 @@ class PunchUpPlasmaMathTest {
         assertEquals(Phase.EMERGE, phase)
         assertEquals(0f, frame(phase, 0f).reveal, 0f)
         assertEquals(1f, frame(phase, 0f).opacity, 0f)
-        assertTrue(frame(phase, 0.36f).reveal in 0.1f..0.9f)
-        val final = frame(phase, 0.72f)
+        assertTrue(frame(phase, 0.24f).reveal in 0.1f..0.9f)
+        val final = frame(phase, 0.48f)
         assertEquals(1f, final.reveal, 0f)
         assertEquals(0f, final.opacity, 0f)
     }
