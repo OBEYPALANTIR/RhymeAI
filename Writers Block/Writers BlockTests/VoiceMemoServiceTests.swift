@@ -4,6 +4,7 @@ import os
 import SwiftData
 import Testing
 import VoiceGlowKit
+import VoicePositionBridge
 @testable import Writers_Block
 
 // File and playback-state tests that need neither a microphone nor audio output.
@@ -611,6 +612,41 @@ struct VoiceMemoServiceTests {
     @Test func micPillVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
         #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
         #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: true) == 0)
+    }
+
+    @Test func micPillVoiceGlowMotionSteersWithPanGathersWhenFarAndRestsUnderReduceMotion() async {
+        let idle = FloatingMicButton.voiceGlowMotion(pan: nil, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+        #expect(idle == .rest)
+
+        let left = FloatingMicButton.voiceGlowMotion(pan: -1.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+        #expect(left.offset < -0.35 && left.offset > -0.5)
+        #expect(left.gather == 0)
+
+        let rightFar = FloatingMicButton.voiceGlowMotion(pan: 1.0, soundsFar: true, distanceBelief: 0.8, reduceMotion: false)
+        #expect(rightFar.offset > 0.35 && rightFar.offset < 0.5)
+        #expect(rightFar.gather > 0.2)
+        #expect(rightFar.stretch > 0.15)
+        #expect(rightFar.heldLevel > 0.15)
+
+        let clamped = FloatingMicButton.voiceGlowMotion(pan: 5.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+        #expect(clamped.offset == 0.42)
+
+        let reduced = FloatingMicButton.voiceGlowMotion(pan: 1.0, soundsFar: true, distanceBelief: 1.0, reduceMotion: true)
+        #expect(reduced == .rest)
+    }
+
+    @Test @MainActor func voicePositionMonitorStartsIdleAndLoadsBundledModelWhenPresent() async {
+        let monitor = VoicePositionMonitor()
+        #expect(monitor.pan == nil)
+        #expect(monitor.side == nil)
+        #expect(monitor.distance == nil)
+        #expect(monitor.soundsFar == false)
+        monitor.stop()
+        #expect(monitor.pan == nil)
+
+        if monitor.isKitAvailable, Bundle.main.url(forResource: "VoicePosition", withExtension: "mfxl") != nil {
+            #expect(monitor.isModelLoaded)
+        }
     }
 }
 

@@ -590,7 +590,7 @@ struct EditorView: View {
     }
 
     /// 'Recording in "<Song>"' with Open (go to that song) and Stop (stop and save
-    /// the take). The waveform stays on the recording song's own pill.
+    /// the take). The recording pill stays on the recording song's own editor.
     private func recordingElsewhereToast(target: RecordingElsewhereToastTarget) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "record.circle")
