@@ -58,9 +58,8 @@ extension SettingsView {
                 }
             }
         }
-        // The window's tab bar on the page's ground, so Paper and Graphite show no seam.
-        .toolbarBackground(appearance.palette.canvas, for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+        // The window's tab bar frosted in the page's tone, so Paper and Graphite show no seam.
+        .macFrostedWindowToolbar()
         .preferredColorScheme(appearance.preferredColorScheme)
         .onAppear(perform: loadSettingsState)
         .onDisappear(perform: saveKeysOnClose)

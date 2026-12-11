@@ -34,17 +34,14 @@ struct MacWorkspaceView: View {
                     onOpenSong: { workspace.openSong(id: $0, in: viewModel) }
                 )
                 .frame(minWidth: Self.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
-                // The writing ground under every page, as the Assistant, One Liners, Trash
-                // and the sheets have, so Paper is ruled across the whole window.
-                .background { AppWritingBackground() }
                 .inspector(isPresented: assistantPresented) {
                     // No close button in the panel: the toolbar and View menu show and hide it.
                     AssistantPanelView(isInline: true)
                         .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
                 }
                 .toolbar { MacWorkspaceToolbar() }
-                .toolbarBackground(appearance.palette.canvas, for: .windowToolbar)
-                .toolbarBackground(.visible, for: .windowToolbar)
+                // Scrolled lyrics, cards and the assistant blur under the toolbar in the page's tone.
+                .macFrostedWindowToolbar()
                 .navigationTitle(windowTitle)
                 .fileImporter(
                     isPresented: $workspace.audioImporterPresented,
@@ -172,13 +169,18 @@ struct MacWorkspaceView: View {
 
     @ViewBuilder
     private var detailPane: some View {
+        // Every page draws the writing ground once, so Paper is ruled across the
+        // whole window: One Liners, Recordings and Trash draw their own.
         switch workspace.detail {
         case .editor:
-            if viewModel.showWelcome {
-                MacEmptyState()
-            } else {
-                MacEditorDetail()
+            Group {
+                if viewModel.showWelcome {
+                    MacEmptyState()
+                } else {
+                    MacEditorDetail()
+                }
             }
+            .background { AppWritingBackground() }
         case .oneLiners:
             OneLinersView(takesRequests: true)
         case .recordings:

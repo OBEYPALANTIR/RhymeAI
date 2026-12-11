@@ -58,7 +58,7 @@ struct MacQuickCaptureView: View {
         }
         .padding(RhymeAITokens.Spacing.sm)
         .frame(width: 300)
-        .background(palette.canvas)
+        .modifier(MacQuickCaptureSurface())
         .onAppear { fieldFocused = true }
     }
 
@@ -71,6 +71,33 @@ struct MacQuickCaptureView: View {
             status = ("Saved to One Liners", true)
         } catch {
             status = ("Couldn't save the line. Try again.", false)
+        }
+    }
+}
+
+/// The popover's ground: frosted under the canvas veil, solid canvas under
+/// Reduce Transparency or Increase Contrast.
+private struct MacQuickCaptureSurface: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let palette = appearance.palette
+        content.background {
+            Group {
+                if FrostedBarSurfacePolicy.usesSolidFallback(
+                    reduceTransparency: reduceTransparency,
+                    increasedContrast: colorSchemeContrast == .increased
+                ) {
+                    palette.canvas
+                } else {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(palette.canvas.opacity(FrostedBarSurfacePolicy.popoverTintOpacity(for: appearance)))
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 }

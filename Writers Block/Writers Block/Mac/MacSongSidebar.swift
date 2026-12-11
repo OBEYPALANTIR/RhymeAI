@@ -78,9 +78,6 @@ struct MacSongSidebar: View {
                         .padding(RhymeAITokens.Spacing.sm)
                 }
                 // The sidebar's bottom bar, as Mac source lists put their add button.
-                Rectangle()
-                    .fill(appearance.palette.outline)
-                    .frame(height: RhymeAITokens.Spacing.hairline)
                 Button {
                     newSong()
                 } label: {
@@ -96,7 +93,8 @@ struct MacSongSidebar: View {
                 .accessibilityIdentifier("macNewSong")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(appearance.palette.surfaceHigh)
+            // Frosted, so songs scrolled to the bottom blur under New Song.
+            .frostedBarSurface(edge: .bottom, tint: appearance.palette.surfaceHigh, showsDivider: true)
         }
     }
 

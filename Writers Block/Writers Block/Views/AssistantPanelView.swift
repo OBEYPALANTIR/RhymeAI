@@ -153,6 +153,10 @@ struct AssistantPanelView: View {
                     .padding(RhymeAITokens.Rhythm.section)
                     .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
             }
+            #if os(macOS)
+            // Keep scrolled cards beneath the Assistant header instead of peeking above it into the toolbar.
+            .clipped()
+            #endif
             .accessibilityIdentifier("assistantScrollView")
             .safeAreaInset(edge: .top, spacing: 0) {
                 headerView
