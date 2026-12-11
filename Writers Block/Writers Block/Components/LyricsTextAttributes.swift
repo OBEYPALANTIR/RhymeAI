@@ -522,9 +522,9 @@ extension LyricsTextView.Coordinator {
     }
 }
 
-/// Colours for the pending-rewrite and insertion highlight, taken from the
-/// appearance palette so the editor stays monochrome while a rewrite is in
-/// flight. The overlay sits above the text, so the fill stays translucent.
+/// Colours for the rewrite and insertion highlight boxes, taken from the
+/// appearance palette. On iOS the view sits behind the text container; on macOS
+/// it overlays with translucent fill and calibrated Gradient Floor intensity.
 struct RewriteHighlightColors: Equatable {
     static let pendingFillOpacity: CGFloat = 0.45
     static let pendingStrokeOpacity: CGFloat = 0.90

@@ -107,6 +107,31 @@ object RewriteGradientFloorMath {
         return GradientFloorFrame(primary = primary, secondary = secondary)
     }
 
+    fun lineSelectionOffsetRanges(
+        start: Int,
+        end: Int,
+        textLength: Int,
+        lineForOffset: (Int) -> Int,
+        lineStart: (Int) -> Int,
+        lineEnd: (Int) -> Int
+    ): List<IntRange> {
+        val clampedStart = start.coerceIn(0, textLength)
+        val clampedEnd = end.coerceIn(0, textLength)
+        if (clampedStart >= clampedEnd) return emptyList()
+
+        val firstLine = lineForOffset(clampedStart)
+        val lastLine = lineForOffset((clampedEnd - 1).coerceAtLeast(clampedStart))
+        val ranges = ArrayList<IntRange>(lastLine - firstLine + 1)
+        for (line in firstLine..lastLine) {
+            val lStart = maxOf(clampedStart, lineStart(line))
+            val lEnd = minOf(clampedEnd, lineEnd(line))
+            if (lStart < lEnd) {
+                ranges.add(lStart until lEnd)
+            }
+        }
+        return ranges
+    }
+
     fun lineSelectionRects(
         layout: TextLayoutResult,
         start: Int,
@@ -115,18 +140,17 @@ object RewriteGradientFloorMath {
         verticalPadPx: Float
     ): List<Rect> {
         val textLength = layout.layoutInput.text.text.length
-        val clampedStart = start.coerceIn(0, textLength)
-        val clampedEnd = end.coerceIn(0, textLength)
-        if (clampedStart >= clampedEnd) return emptyList()
-
-        val firstLine = layout.getLineForOffset(clampedStart)
-        val lastLine = layout.getLineForOffset((clampedEnd - 1).coerceAtLeast(clampedStart))
-        val rects = ArrayList<Rect>(lastLine - firstLine + 1)
-        for (line in firstLine..lastLine) {
-            val lineStart = maxOf(clampedStart, layout.getLineStart(line))
-            val lineEnd = minOf(clampedEnd, layout.getLineEnd(line, visibleEnd = true))
-            if (lineStart >= lineEnd) continue
-            val bounds = layout.getPathForRange(lineStart, lineEnd).getBounds()
+        val lineRanges = lineSelectionOffsetRanges(
+            start = start,
+            end = end,
+            textLength = textLength,
+            lineForOffset = layout::getLineForOffset,
+            lineStart = layout::getLineStart,
+            lineEnd = { line -> layout.getLineEnd(line, visibleEnd = true) }
+        )
+        val rects = ArrayList<Rect>(lineRanges.size)
+        for (range in lineRanges) {
+            val bounds = layout.getPathForRange(range.first, range.last + 1).getBounds()
             if (bounds.width <= 0f || bounds.height <= 0f) continue
             rects.add(
                 Rect(
@@ -164,8 +188,8 @@ half4 main(float2 fragCoord) {
     float r1 = length(d1);
     float r2 = length(d2);
 
-    float w1 = exp(-r1 * r1 * 2.15) * smoothstep(1.35, 0.15, r1);
-    float w2 = exp(-r2 * r2 * 2.35) * smoothstep(1.35, 0.15, r2);
+    float w1 = exp(-r1 * r1 * 2.15) * (1.0 - smoothstep(0.15, 1.35, r1));
+    float w2 = exp(-r2 * r2 * 2.35) * (1.0 - smoothstep(0.15, 1.35, r2));
 
     float floorDist = max(0.0, 1.0 - uv.y);
     float wash = exp(-floorDist * floorDist * 6.5) * 0.42;
@@ -247,14 +271,16 @@ fun Modifier.rewriteLoadingHighlight(
             val clipPaths = rects.map { rect ->
                 Path().apply { addRoundRect(RoundRect(rect, cornerRadius)) }
             }
-            // One RuntimeShader + framework Paint per line rect, cached across frames so
-            // multi-line selections never alias uRect uniforms inside one RecordingCanvas.
-            val lineShaders = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Allocate per-line RuntimeShaders only while actively loading so plain
+            // pending selections never compile shaders, and multi-line loading boxes
+            // never alias uRect uniforms inside a single RecordingCanvas.
+            val showFloor = state.isLoading && !state.isError
+            val lineShaders = if (showFloor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 List(rects.size) { RuntimeShader(GRADIENT_FLOOR_AGSL) }
             } else {
                 emptyList()
             }
-            val linePaints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val linePaints = if (showFloor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 List(rects.size) { index ->
                     android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                         shader = lineShaders[index]
@@ -265,7 +291,6 @@ fun Modifier.rewriteLoadingHighlight(
             }
 
             onDrawWithContent {
-                val showFloor = state.isLoading && !state.isError
                 val baseFill = if (showFloor) {
                     colors.fill.copy(alpha = colors.fill.alpha * RewriteGradientFloorMath.LOADING_BASE_FILL_MULTIPLIER)
                 } else {
@@ -339,35 +364,48 @@ fun Modifier.rewriteLoadingHighlight(
     }
 }
 
-private fun DrawScope.drawCanvasGradientFloorFallback(
+internal fun DrawScope.drawCanvasGradientFloorFallback(
     rect: Rect,
     clipPath: Path,
     frame: RewriteGradientFloorMath.GradientFloorFrame,
     intensity: Float
 ) {
     clipPath(clipPath) {
-        // Bottom linear floor wash tying the two morphing lobes together.
+        // 3-stop bottom linear floor wash tying both morphing lobes together.
         drawRect(
             brush = Brush.verticalGradient(
-                0.0f to Color.Transparent,
-                0.48f to RewriteGradientFloorMath.CREST_COLOR.copy(alpha = intensity * 0.22f),
-                0.76f to RewriteGradientFloorMath.MID_COLOR.copy(alpha = intensity * 0.36f),
-                1.0f to RewriteGradientFloorMath.FLOOR_COLOR.copy(alpha = intensity * 0.44f),
+                0.22f to RewriteGradientFloorMath.CREST_COLOR.copy(alpha = 0f),
+                0.68f to RewriteGradientFloorMath.MID_COLOR.copy(alpha = intensity * 0.34f),
+                1.0f to RewriteGradientFloorMath.FLOOR_COLOR.copy(alpha = intensity * 0.46f),
                 startY = rect.top,
                 endY = rect.bottom
             ),
             topLeft = rect.topLeft,
             size = rect.size
         )
-        drawEllipticalLobe(rect, frame.primary, intensity * 0.85f)
-        drawEllipticalLobe(rect, frame.secondary, intensity * 0.72f)
+        drawEllipticalLobe(
+            rect = rect,
+            lobe = frame.primary,
+            innerColor = RewriteGradientFloorMath.FLOOR_COLOR.copy(alpha = intensity * 0.85f),
+            midColor = RewriteGradientFloorMath.MID_COLOR.copy(alpha = intensity * 0.68f),
+            outerColor = RewriteGradientFloorMath.CREST_COLOR.copy(alpha = 0f)
+        )
+        drawEllipticalLobe(
+            rect = rect,
+            lobe = frame.secondary,
+            innerColor = RewriteGradientFloorMath.MID_COLOR.copy(alpha = intensity * 0.68f),
+            midColor = RewriteGradientFloorMath.CREST_COLOR.copy(alpha = intensity * 0.44f),
+            outerColor = RewriteGradientFloorMath.CREST_COLOR.copy(alpha = 0f)
+        )
     }
 }
 
 private fun DrawScope.drawEllipticalLobe(
     rect: Rect,
     lobe: RewriteGradientFloorMath.FloorLobe,
-    alpha: Float
+    innerColor: Color,
+    midColor: Color,
+    outerColor: Color
 ) {
     val cx = rect.left + rect.width * lobe.centerX
     val cy = rect.top + rect.height * lobe.centerY
@@ -380,10 +418,9 @@ private fun DrawScope.drawEllipticalLobe(
     }) {
         drawCircle(
             brush = Brush.radialGradient(
-                0.0f to RewriteGradientFloorMath.FLOOR_COLOR.copy(alpha = alpha),
-                0.44f to RewriteGradientFloorMath.MID_COLOR.copy(alpha = alpha * 0.82f),
-                0.78f to RewriteGradientFloorMath.CREST_COLOR.copy(alpha = alpha * 0.46f),
-                1.0f to RewriteGradientFloorMath.CREST_COLOR.copy(alpha = 0f),
+                0.0f to innerColor,
+                0.50f to midColor,
+                1.0f to outerColor,
                 center = Offset.Zero,
                 radius = baseRadius
             ),

@@ -764,6 +764,7 @@ final class RewriteHighlightOverlayView: UIView {
     private var displayLink: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
     private var reduceMotionObserver: NSObjectProtocol?
+    private var rectsDirtyBounds: CGRect = .null
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -787,7 +788,7 @@ final class RewriteHighlightOverlayView: UIView {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncDisplayLink()
-                self?.setNeedsDisplay()
+                self?.invalidateHighlightBounds()
             }
         }
     }
@@ -814,17 +815,22 @@ final class RewriteHighlightOverlayView: UIView {
         generation += 1
         layer.removeAllAnimations()
         alpha = 1
+        let previousBounds = rectsDirtyBounds
         let wasLoading = self.isLoading
         self.rects = rects
+        self.rectsDirtyBounds = rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -2, dy: -2)
         self.isLoading = isLoading
         self.colors = colors
-        if !isLoading {
-            progress = RewriteGradientFloorMotion.stableProgress
-        } else if !wasLoading {
+        if !isLoading || !wasLoading {
             progress = RewriteGradientFloorMotion.stableProgress
         }
         syncDisplayLink()
-        setNeedsDisplay()
+        let combined = previousBounds.union(rectsDirtyBounds)
+        if combined.isNull {
+            setNeedsDisplay()
+        } else {
+            setNeedsDisplay(combined)
+        }
     }
 
     /// Clears the mark: in one frame, or, with the transaction's animation
@@ -835,6 +841,7 @@ final class RewriteHighlightOverlayView: UIView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        isLoading = false
         stopDisplayLink()
         generation += 1
         let fading = generation
@@ -871,13 +878,19 @@ final class RewriteHighlightOverlayView: UIView {
         lastTimestamp = nil
     }
 
+    private func invalidateHighlightBounds() {
+        if !rectsDirtyBounds.isNull {
+            setNeedsDisplay(rectsDirtyBounds)
+        }
+    }
+
     private func stepDisplayLink(_ link: CADisplayLink) {
         if let last = lastTimestamp {
             let dt = min(max(link.timestamp - last, 0), 0.1)
             progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
         }
         lastTimestamp = link.timestamp
-        setNeedsDisplay()
+        invalidateHighlightBounds()
     }
 
     override func draw(_ rect: CGRect) {

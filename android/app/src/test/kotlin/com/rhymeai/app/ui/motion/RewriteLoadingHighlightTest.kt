@@ -51,4 +51,61 @@ class RewriteLoadingHighlightTest {
         assertFalse(state.isLoading)
         assertFalse(state.isError)
     }
+
+    @Test
+    fun lineSelectionOffsetRangesSplitsMultiLineClampsAndSkipsEmptyLines() {
+        // Three lines: "hello\n" (0..5), "\n" (6..6), "world!" (7..12)
+        val lineStarts = intArrayOf(0, 6, 7)
+        val lineEnds = intArrayOf(5, 6, 13)
+        val textLength = 13
+        fun lineForOffset(offset: Int): Int = when {
+            offset < 6 -> 0
+            offset < 7 -> 1
+            else -> 2
+        }
+
+        // Multi-line selection spanning an empty middle line
+        val multi = RewriteGradientFloorMath.lineSelectionOffsetRanges(
+            start = 2,
+            end = 10,
+            textLength = textLength,
+            lineForOffset = ::lineForOffset,
+            lineStart = { lineStarts[it] },
+            lineEnd = { lineEnds[it] }
+        )
+        assertEquals(listOf(2..4, 7..9), multi)
+
+        // Single-line selection
+        val single = RewriteGradientFloorMath.lineSelectionOffsetRanges(
+            start = 7,
+            end = 12,
+            textLength = textLength,
+            lineForOffset = ::lineForOffset,
+            lineStart = { lineStarts[it] },
+            lineEnd = { lineEnds[it] }
+        )
+        assertEquals(listOf(7..11), single)
+
+        // Collapsed / out-of-bounds selection returns empty
+        val collapsed = RewriteGradientFloorMath.lineSelectionOffsetRanges(
+            start = 5,
+            end = 5,
+            textLength = textLength,
+            lineForOffset = ::lineForOffset,
+            lineStart = { lineStarts[it] },
+            lineEnd = { lineEnds[it] }
+        )
+        assertTrue(collapsed.isEmpty())
+
+        // Overshoot end clamps safely to textLength
+        val clamped = RewriteGradientFloorMath.lineSelectionOffsetRanges(
+            start = -4,
+            end = 999,
+            textLength = textLength,
+            lineForOffset = ::lineForOffset,
+            lineStart = { lineStarts[it] },
+            lineEnd = { lineEnds[it] }
+        )
+        assertEquals(listOf(0..4, 7..12), clamped)
+    }
 }

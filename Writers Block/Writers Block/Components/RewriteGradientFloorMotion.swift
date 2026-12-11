@@ -104,14 +104,28 @@ enum RewriteGradientFloorRenderer {
             context.fillPath()
             context.restoreGState()
 
-            // 2. Clipped Gradient Floor (bottom linear wash + two morphing elliptical lobes)
+            // 2. Clipped Gradient Floor (3-stop bottom wash + two 3-stop morphing elliptical lobes)
             if let floorFrame {
                 context.saveGState()
                 context.addPath(path)
                 context.clip()
                 drawFloorWash(in: context, rect: rect, intensity: intensity)
-                drawEllipticalLobe(in: context, rect: rect, lobe: floorFrame.primary, alpha: intensity * 0.85)
-                drawEllipticalLobe(in: context, rect: rect, lobe: floorFrame.secondary, alpha: intensity * 0.72)
+                drawEllipticalLobe(
+                    in: context,
+                    rect: rect,
+                    lobe: floorFrame.primary,
+                    inner: rgba(0.0, 0.451, 1.0, intensity * 0.85),
+                    mid: rgba(1.0, 0.0, 0.333, intensity * 0.68),
+                    outer: rgba(1.0, 0.467, 0.0, 0.0)
+                )
+                drawEllipticalLobe(
+                    in: context,
+                    rect: rect,
+                    lobe: floorFrame.secondary,
+                    inner: rgba(1.0, 0.0, 0.333, intensity * 0.68),
+                    mid: rgba(1.0, 0.467, 0.0, intensity * 0.44),
+                    outer: rgba(1.0, 0.467, 0.0, 0.0)
+                )
                 context.restoreGState()
             }
 
@@ -128,11 +142,10 @@ enum RewriteGradientFloorRenderer {
     private static func drawFloorWash(in context: CGContext, rect: CGRect, intensity: CGFloat) {
         let colors = [
             rgba(1.0, 0.467, 0.0, 0.0),
-            rgba(1.0, 0.467, 0.0, intensity * 0.22),
-            rgba(1.0, 0.0, 0.333, intensity * 0.36),
-            rgba(0.0, 0.451, 1.0, intensity * 0.44),
+            rgba(1.0, 0.0, 0.333, intensity * 0.34),
+            rgba(0.0, 0.451, 1.0, intensity * 0.46),
         ] as CFArray
-        let locations: [CGFloat] = [0.0, 0.48, 0.76, 1.0]
+        let locations: [CGFloat] = [0.22, 0.68, 1.0]
         guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) else {
             return
         }
@@ -148,20 +161,17 @@ enum RewriteGradientFloorRenderer {
         in context: CGContext,
         rect: CGRect,
         lobe: RewriteGradientFloorMotion.FloorLobe,
-        alpha: CGFloat
+        inner: CGColor,
+        mid: CGColor,
+        outer: CGColor
     ) {
         let cx = rect.minX + rect.width * lobe.centerX
         let cy = rect.minY + rect.height * lobe.centerY
         let rx = max(1, rect.width * lobe.radiusX)
         let ry = max(1, rect.height * lobe.radiusY)
 
-        let colors = [
-            rgba(0.0, 0.451, 1.0, alpha),
-            rgba(1.0, 0.0, 0.333, alpha * 0.82),
-            rgba(1.0, 0.467, 0.0, alpha * 0.46),
-            rgba(1.0, 0.467, 0.0, 0.0),
-        ] as CFArray
-        let locations: [CGFloat] = [0.0, 0.44, 0.78, 1.0]
+        let colors = [inner, mid, outer] as CFArray
+        let locations: [CGFloat] = [0.0, 0.50, 1.0]
         guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) else {
             return
         }

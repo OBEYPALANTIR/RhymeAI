@@ -8,7 +8,7 @@ import UIKit
 import AppKit
 #endif
 
-struct RewriteRippleMotionTests {
+struct RewriteGradientFloorTests {
     @Test
     func gradientFloorLoopEndpointsMatch() {
         let start = RewriteGradientFloorMotion.frame(progress: 0)
@@ -149,6 +149,23 @@ struct RewriteRippleMotionTests {
         overlay.configure(rects: rect, isLoading: true, colors: colors)
         #expect(!overlay.isAnimatingFloor)
         #expect(overlay.progress == RewriteGradientFloorMotion.stableProgress)
+
+        // Animated clear clears isLoading immediately so mid-fade window/accessibility
+        // notifications cannot restart the display link.
+        reduceMotion = false
+        overlay.configure(rects: rect, isLoading: true, colors: colors)
+        #expect(overlay.isAnimatingFloor)
+        var heldCompletion: (() -> Void)?
+        overlay.fadeDriver = { _, changes, completion in
+            changes()
+            heldCompletion = completion
+        }
+        overlay.clear(animation: .easeOut(duration: 0.2))
+        #expect(!overlay.isLoading)
+        #expect(!overlay.isAnimatingFloor)
+        overlay.didMoveToWindow()
+        #expect(!overlay.isAnimatingFloor)
+        heldCompletion?()
     }
 
     @Test @MainActor
