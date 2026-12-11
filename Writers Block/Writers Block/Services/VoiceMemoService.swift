@@ -113,9 +113,11 @@ final class VoiceMemoService {
     /// Why a recording ended without the writer stopping it. Writable so the
     /// indicator's OK can clear it.
     var notice: String?
-    // Normalised amplitude 0..1 for the spectralizer. Updated at ~10 Hz while
-    // recording; resets to 0 when recording stops so bars collapse cleanly.
-    private(set) var averagePowerNormalized: Float = 0
+    // Normalised amplitude 0..1 for the mic pill's VoiceGlow effect. Updated at
+    // ~30 Hz while recording; resets to 0 when recording stops. Untracked by
+    // @Observable so metering ticks do not trigger SwiftUI view invalidations
+    // while VoiceGlow's TimelineView samples `levelProvider` each frame.
+    @ObservationIgnored private(set) var averagePowerNormalized: Float = 0
     // Not private(set) — the .alert(isPresented:) binding needs write access
     // to reset the flag when the user dismisses the alert.
     var permissionDenied: Bool = false
@@ -640,12 +642,11 @@ final class VoiceMemoService {
         }
         elapsedTimer?.tolerance = 0.1
 
-        // Poll AVAudioRecorder at ~10 Hz for amplitude. dB range is approximately
+        // Poll AVAudioRecorder at ~30 Hz for amplitude. dB range is approximately
         // -160..0 dB (silence to full scale); we map -60..0 → 0..1 so typical
-        // speech registers clearly without the bars looking pinned at minimum.
-        // Light exponential smoothing (α=0.3) prevents jitter from single-frame
-        // spikes without adding noticeable lag.
-        meteringTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        // speech registers clearly. Pass the unsmoothed reading through so
+        // VoiceGlow's own attack/release follower (0.095s / 0.86s) owns the curve.
+        meteringTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.audioRecorder?.updateMeters()
             let dB = self.audioRecorder?.averagePower(forChannel: 0) ?? -60
@@ -653,8 +654,7 @@ final class VoiceMemoService {
             let clamped = max(0, min(1, raw))
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // α=0.3: new value weighted 30%, history 70%
-                self.averagePowerNormalized = 0.3 * Float(clamped) + 0.7 * self.averagePowerNormalized
+                self.averagePowerNormalized = Float(clamped)
             }
         }
     }

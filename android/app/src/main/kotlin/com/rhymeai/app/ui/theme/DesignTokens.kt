@@ -84,15 +84,11 @@ object DesignTokens {
         val unBlockExtendedWidth = 144.dp
         val unBlockScribbleWidth = 68.dp
         val unBlockHorizontalPadding = Rhythm.standard
-        val recordingContentGap = 8.dp
         val recordingContentStartPadding = 16.dp
-        val recordingMeterHeight = 24.dp
-        val recordingMinBarHeight = 2.dp
         val recordingIconSize = 24.dp
         val recordingElapsedFontSize = 12.sp
         val unBlockIconSize = 18.dp
         val unBlockWordmarkGap = 8.dp
-        const val recordingBarCount = 22
         const val recordingBarsFadeStart = 0.55f
         const val recordingBarsFadeDistance = 0.30f
     }

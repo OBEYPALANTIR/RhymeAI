@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import VoiceGlowKit
 
 // IDLE STATE  — circular mic icon (56 pt, matches pill corner-radius family).
 //
@@ -7,10 +8,10 @@ import SwiftUI
 // in one spring so nothing can desync:
 //   • Pill width:    comfortable (56) → recordingPillWidth (~220 pt)
 //   • Glyph:        mic.fill crossfades to stop.fill (the press stops and saves the take)
-//   • Bars / timer: stagger-fade in once progress > 0.6
+//   • Glow / timer: VoiceGlow blooms along the bottom edge; timer fades in once progress > 0.55
 //
-// ON STOP PRESS — progress reverses (1 → 0), bars/timer stagger out first,
-// then pill contracts back to circle, glyph reverts.
+// ON STOP PRESS — progress reverses (1 → 0), timer fades out first, VoiceGlow
+// fades out smoothly, then pill contracts back to circle, glyph reverts.
 //
 // `accessibilityReduceMotion` collapses all transitions to instant swaps.
 //
@@ -52,9 +53,23 @@ struct FloatingMicButton: View {
         return .recordingElsewhere
     }
 
+    /// Hand-tuned Libraries.dev Studio VoiceBeam configuration kept exact.
+    static let voiceGlowOptions: VoiceGlowOptions = {
+        var options = VoiceGlowOptions()
+        options.attack = 0.095
+        options.strength = 0.39
+        options.scale = 1.25
+        return options
+    }()
+
+    /// Matches the VoiceGlow theme to the mic pill's own background luminance
+    /// (dark action ink on Ink/Paper, light chalk on Graphite).
+    static func voiceGlowTheme(for appearance: AppAppearanceStyle) -> VoiceGlowTheme {
+        appearance == .graphite ? .light : .dark
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
-    @Environment(\.layoutDirection) private var layoutDirection
 
     let service: VoiceMemoService
     /// The open song's id; nil before the song is first saved.
@@ -76,14 +91,6 @@ struct FloatingMicButton: View {
     // Driven by `isRecordingHere` via onChange below.
     @State private var progress: CGFloat = 0
 
-    // Bar history is a scrolling level meter: newest sample lives at the right edge.
-    private static let barCount = 22
-    @State private var barHistory: [Float] = Array(
-        repeating: 0,
-        count: FloatingMicButton.barCount
-    )
-    @State private var barCursor = 0
-
     // MARK: - Layout constants
 
     // Idle circle diameter — matches Touch.comfortable token.
@@ -96,11 +103,23 @@ struct FloatingMicButton: View {
 
     var body: some View {
         ZStack(alignment: growsTowardTrailing ? .leading : .trailing) {
-            // Background pill / circle — width interpolates with progress.
-            Color.clear
-                .frame(width: interpolatedWidth, height: pillHeight)
-                .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
-                .chromeShadow()
+            // Background pill / circle — width interpolates with progress,
+            // wrapped in VoiceGlow so the reactive beam blooms along the bottom
+            // edge while recording for this song.
+            VoiceGlow(
+                type: .standard,
+                levelProvider: { Double(service.averagePowerNormalized) },
+                active: isRecordingHere,
+                colorVariant: .colorful,
+                theme: Self.voiceGlowTheme(for: appearance),
+                cornerRadius: Double(RhymeAITokens.Radius.pill),
+                options: Self.voiceGlowOptions
+            ) {
+                Color.clear
+                    .frame(width: interpolatedWidth, height: pillHeight)
+                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: !isRecordingElsewhere)
+            }
+            .chromeShadow()
 
             // Content layer: idle glyph on the outer edge, recording controls
             // growing inward. Both are pinned to that edge so the pill expands
@@ -132,25 +151,6 @@ struct FloatingMicButton: View {
             let spring = RhymeAITokens.Motion.recording
             withAnimation(reduceMotion ? nil : (isRecording ? spring.delay(RhymeAITokens.Motion.feedbackDuration) : spring)) {
                 progress = isRecording ? 1 : 0
-            }
-        }
-        .task(id: isRecordingHere) {
-            guard isRecordingHere else {
-                barHistory = Array(repeating: 0, count: Self.barCount)
-                barCursor = 0
-                return
-            }
-
-            while isRecordingHere && !Task.isCancelled {
-                do {
-                    try await Task.sleep(nanoseconds: 100_000_000)
-                } catch {
-                    break
-                }
-
-                guard isRecordingHere && !Task.isCancelled else { break }
-                barHistory[barCursor] = service.averagePowerNormalized
-                barCursor = (barCursor + 1) % Self.barCount
             }
         }
         // Permission denied alert lives here so the mic button is self-contained.
@@ -258,17 +258,18 @@ struct FloatingMicButton: View {
         .accessibilityIdentifier("micButton")
     }
 
-    // Recording region — spectralizer + timer, beside the stop button.
+    // Recording region — timer anchored away from the stop button so the
+    // VoiceGlow beam has unobstructed breathing room across the pill centre.
     // Fades in once the pill is mostly stretched (progress > 0.55).
     @ViewBuilder
     private var recordingRegion: some View {
         if progress > 0.01 {
             HStack(spacing: 0) {
-                if growsTowardTrailing { elapsedLabel }
-                spectralBars
-                if !growsTowardTrailing { elapsedLabel }
+                if growsTowardTrailing { Spacer(minLength: 0) }
+                elapsedLabel
+                if !growsTowardTrailing { Spacer(minLength: 0) }
             }
-            .padding(growsTowardTrailing ? .trailing : .leading, RhymeAITokens.Spacing.sm)
+            .padding(growsTowardTrailing ? .trailing : .leading, RhymeAITokens.Spacing.md)
             .opacity(recordingContentOpacity)
             .frame(width: max(0, interpolatedWidth - idleSize), alignment: growsTowardTrailing ? .trailing : .leading)
             .clipped()
@@ -282,7 +283,7 @@ struct FloatingMicButton: View {
             .foregroundStyle(appearance.palette.onAction)
             .monospacedDigit()
             .fixedSize()
-            .frame(width: RhymeAITokens.Touch.minimum, alignment: .center)
+            .frame(minWidth: RhymeAITokens.Touch.minimum, alignment: growsTowardTrailing ? .trailing : .leading)
     }
 
     // MARK: - Interpolated layout
@@ -291,48 +292,11 @@ struct FloatingMicButton: View {
         idleSize + (recordingPillWidth - idleSize) * progress
     }
 
-    // Recording content (bars + timer) fades in after the pill is ~60% stretched.
+    // Recording content (timer) fades in after the pill is ~60% stretched.
     private var recordingContentOpacity: Double {
         let fadeStart = 0.55
         let fadeEnd   = 0.85
         return max(0, min(1, (Double(progress) - fadeStart) / (fadeEnd - fadeStart)))
-    }
-
-    // MARK: - Spectral bars
-
-    private var spectralBars: some View {
-        Canvas { ctx, size in
-            let n = barHistory.count
-            guard n > 0, size.width > 0 else { return }
-
-            let pitch = size.width / CGFloat(n)
-            let barW = pitch * 0.6
-
-            for i in barHistory.indices {
-                let sample = barHistory[(barCursor + i) % n]
-                let h = max(2, CGFloat(sample) * size.height)
-                let x = CGFloat(i) * pitch + (pitch - barW) / 2
-                let rect = CGRect(
-                    x: x,
-                    y: (size.height - h) / 2,
-                    width: barW,
-                    height: h
-                )
-                ctx.fill(
-                    Path(roundedRect: rect, cornerRadius: barW / 2),
-                    with: .color(appearance.palette.onAction.opacity(0.9))
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
-        // Canvas draws unmirrored, so flip it when the stop button is physically
-        // left: the newest bar then sits beside the time and Stop (Android: scaleX -1).
-        .scaleEffect(x: stopOnPhysicalLeft ? -1 : 1, y: 1)
-    }
-
-    /// Stop sits at the physical left edge (left hand, in either layout direction).
-    private var stopOnPhysicalLeft: Bool {
-        growsTowardTrailing != (layoutDirection == .rightToLeft)
     }
 
     // MARK: - Time formatter

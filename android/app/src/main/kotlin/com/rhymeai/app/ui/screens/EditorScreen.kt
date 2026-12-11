@@ -218,9 +218,11 @@ import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.LocalLyricSelectionBackground
+import com.rhymeai.app.ui.motion.MicPillVoiceBeamOptions
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
+import com.rhymeai.app.ui.motion.VoiceBeamOverlay
 import com.rhymeai.app.ui.motion.rewriteLoadingHighlight
 import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.util.SectionMap
@@ -1368,28 +1370,19 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     extra = DesignTokens.Rhythm.section,
                     horizontalAlignment = chromeSide(viewModel.dominantHand)
                 ) {
-                val barCount = DesignTokens.EditorChrome.recordingBarCount
-                // Amplitude + elapsed polling while recording — drives the spectralizer pill.
-                val amplitudeBars = remember(barCount) { FloatArray(barCount) }
-                var amplitudeCursor by remember(barCount) { mutableIntStateOf(0) }
-                var waveformRevision by remember(barCount) { mutableIntStateOf(0) }
+                // Live amplitude polled at ~30 Hz into a plain array so VoiceBeam
+                // samples fresh mic levels each frame without triggering recomposition.
+                val liveAmplitude = remember { floatArrayOf(0f) }
 
                 val isRecordingHere = VoiceMemoSession.isRecordingHere(memoService.isRecording, recordingOtherSong)
                 LaunchedEffect(isRecordingHere) {
                     if (!isRecordingHere) {
-                        amplitudeBars.fill(0f)
-                        amplitudeCursor = 0
-                        waveformRevision++
+                        liveAmplitude[0] = 0f
                         return@LaunchedEffect
                     }
                     while (isRecordingHere) {
-                        delay(100)
-                        val raw = memoService.currentAmplitude()
-                        val previousIndex = (amplitudeCursor - 1 + barCount) % barCount
-                        amplitudeBars[amplitudeCursor] =
-                            amplitudeBars[previousIndex] * 0.7f + raw * 0.3f
-                        amplitudeCursor = (amplitudeCursor + 1) % barCount
-                        waveformRevision++
+                        liveAmplitude[0] = memoService.currentAmplitude()
+                        delay(33L)
                     }
                 }
 
@@ -1525,8 +1518,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     }
                 }
 
-                // Animated mic/pill — expands into the recording spectralizer, toward the centre.
-                val recordingAccent = recordingAccentColor(LocalAppAppearance.current.isDark)
+                // Animated mic/pill — expands into the recording VoiceBeam pill, toward the centre.
+                val appAppearance = LocalAppAppearance.current
+                val recordingAccent = recordingAccentColor(appAppearance.isDark)
                 val micButton: @Composable () -> Unit = {
                     val micPillInteractionSource = remember { MutableInteractionSource() }
                     val micPressScale = rememberPressScale(micPillInteractionSource)
@@ -1611,12 +1605,24 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 if (busyDescription != null) stateDescription = busyDescription
                             }
                     ) {
-                        // Spectralizer content fades in from the same spring progress.
+                        // VoiceBeam glow along the bottom edge of the clipped recording pill.
+                        VoiceBeamOverlay(
+                            active = isRecordingHere,
+                            levelProvider = { liveAmplitude[0].toDouble() },
+                            dark = appAppearance.isDark,
+                            cornerRadius = DesignTokens.Radius.pill,
+                            options = MicPillVoiceBeamOptions,
+                            reducedMotion = !animationsEnabled,
+                            modifier = Modifier.matchParentSize()
+                        )
+
+                        // Elapsed timer fades in from the same spring progress, anchored
+                        // away from the Stop glyph so the central VoiceBeam stays open.
                         val glyphGap = DesignTokens.EditorChrome.fabSize
                         val innerGap = DesignTokens.EditorChrome.recordingContentStartPadding
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Absolute.spacedBy(DesignTokens.EditorChrome.recordingContentGap),
+                            horizontalArrangement = if (chromeLeft) Arrangement.Absolute.Right else Arrangement.Absolute.Left,
                             modifier = Modifier
                                 .align(if (chromeLeft) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft)
                                 .fillMaxWidth()
@@ -1631,32 +1637,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 // Keep ticking elapsed time out of the action's spoken label.
                                 .clearAndSetSemantics { }
                         ) {
-                            // Glyph, elapsed time, then meter outward from the glyph; the newest bar
-                            // stays beside the glyph, so the left hand mirrors the meter.
-                            val meter: @Composable RowScope.() -> Unit = {
-                            Canvas(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(DesignTokens.EditorChrome.recordingMeterHeight)
-                                    .graphicsLayer { scaleX = if (chromeLeft) -1f else 1f }
-                            ) {
-                                waveformRevision
-                                val pitch = size.width / amplitudeBars.size
-                                val barWidthPx = pitch * 0.6f
-                                amplitudeBars.indices.forEach { i ->
-                                    val amplitude = amplitudeBars[(amplitudeCursor + i) % amplitudeBars.size]
-                                    val barHeight = (amplitude * size.height).coerceAtLeast(DesignTokens.EditorChrome.recordingMinBarHeight.toPx())
-                                    val x = i * pitch + (pitch - barWidthPx) / 2f
-                                    drawRoundRect(
-                                        color = recordingAccent,
-                                        topLeft = Offset(x, (size.height - barHeight) / 2f),
-                                        size = androidx.compose.ui.geometry.Size(barWidthPx, barHeight),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidthPx / 2f)
-                                    )
-                                }
-                            }
-                            }
-                            val elapsed: @Composable () -> Unit = {
                             Text(
                                 text = com.rhymeai.app.service.VoiceMemoService.formatDuration(
                                     memoService.recordingElapsedMs
@@ -1666,8 +1646,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 color = colorScheme.onSurface,
                                 style = LocalTextStyle.current.merge(TabularDigits)
                             )
-                            }
-                            if (chromeLeft) { elapsed(); meter() } else { meter(); elapsed() }
                         }
 
                         Box(
