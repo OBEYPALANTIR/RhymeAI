@@ -260,6 +260,8 @@ internal fun lyricStatsFor(lyrics: String): LyricStatsSnapshot {
 }
 
 private const val FAKE_RECORDING_EXTRA = "com.rhymeai.app.FAKE_RECORDING"
+/** Debug QA only: the 0..1 mic level a fake recording reports (default 0.55). */
+private const val FAKE_RECORDING_LEVEL_EXTRA = "com.rhymeai.app.FAKE_RECORDING_LEVEL"
 
 internal fun compactEditorStats(wordCount: Int, syllableCount: Int): String =
     "${wordCount}w · ${syllableCount}s"
@@ -695,7 +697,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             if ((BuildConfig.DEBUG || BuildConfig.BENCHMARK) &&
                 activity?.intent?.getBooleanExtra(FAKE_RECORDING_EXTRA, false) == true
             ) {
-                memoService.seedRecordingForTesting()
+                memoService.seedRecordingForTesting(
+                    level = activity.intent.getFloatExtra(FAKE_RECORDING_LEVEL_EXTRA, 0.55f)
+                )
             }
         }
         // Debug builds only: UI tests and emulator QA can answer Suggest Next
