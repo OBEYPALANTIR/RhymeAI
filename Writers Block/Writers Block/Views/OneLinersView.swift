@@ -57,6 +57,47 @@ struct OneLinersView: View {
         ZStack {
             AppWritingBackground()
 
+            #if os(macOS)
+            if pageScrolls {
+                list
+                    .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                    .overlay(alignment: .bottom) {
+                        if let toast {
+                            macToast(toast)
+                                .padding(.bottom, RhymeAITokens.Rhythm.standard)
+                        }
+                    }
+            } else {
+                list
+                    .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        header
+                            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+                            .padding(.top, Self.headerTopInset)
+                            .padding(.bottom, RhymeAITokens.Rhythm.related)
+                            .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                            .frame(maxWidth: .infinity)
+                            .frostedBarSurface(edge: .top, ignoresSafeArea: false)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        footer
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+                            .padding(.vertical, RhymeAITokens.Rhythm.related)
+                            .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                            .frame(maxWidth: .infinity)
+                            .frostedBarSurface(edge: .bottom)
+                            .overlay(alignment: .top) {
+                                if let toast {
+                                    macToast(toast)
+                                        .alignmentGuide(.top) { $0[.bottom] + RhymeAITokens.Rhythm.related }
+                                }
+                            }
+                    }
+            }
+            #else
             VStack(alignment: .leading, spacing: 0) {
                 if !pageScrolls {
                     header
@@ -64,10 +105,6 @@ struct OneLinersView: View {
                         .padding(.top, Self.headerTopInset)
                 }
 
-                #if os(macOS)
-                // Record and Type sit in the header row on the Mac.
-                list
-                #else
                 if pageScrolls {
                     // Below the list, not over it, so no row or caption sits under the actions at rest.
                     list
@@ -91,7 +128,6 @@ struct OneLinersView: View {
                             }
                         }
                 }
-                #endif
 
                 if !pageScrolls {
                     footer
@@ -101,16 +137,6 @@ struct OneLinersView: View {
             }
             .frame(maxWidth: isRegularWidth ? RhymeAITokens.Layout.editorMaxWidth : .infinity)
 
-            #if os(macOS)
-            if let toast {
-                toastView(toast)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.horizontal, RhymeAITokens.Spacing.lg)
-                    // Clear the floating Record and Type actions (in the header on the Mac).
-                    .padding(.bottom, Self.toastBottomInset)
-                    .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
-                    .zIndex(1)
-            }
             #endif
         }
         // The background opts out of hit testing; the shape keeps blank areas part of this view.
@@ -187,8 +213,13 @@ struct OneLinersView: View {
 
     #if os(macOS)
     private static let headerTopInset = RhymeAITokens.Rhythm.standard
-    private static let toastBottomInset = RhymeAITokens.Rhythm.standard
     private static let listBottomInset: CGFloat = 0
+
+    private func macToast(_ toast: Toast) -> some View {
+        toastView(toast)
+            .padding(.horizontal, RhymeAITokens.Spacing.lg)
+            .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
+    }
 
     /// A standard Mac push button: no floating chrome, the 28pt Mac target.
     private func macCaptureButton(_ title: String, systemImage: String, label: String, action: @escaping () -> Void) -> some View {
@@ -358,7 +389,7 @@ struct OneLinersView: View {
             // Room under the last row for the floating Record and Type actions.
             .contentMargins(.bottom, pageScrolls ? 0 : Self.listBottomInset, for: .scrollContent)
             #if os(macOS)
-            .padding(.top, RhymeAITokens.Rhythm.related)
+            .padding(.top, pageScrolls ? RhymeAITokens.Rhythm.related : 0)
             #else
             .padding(.top, pageScrolls ? 0 : RhymeAITokens.Rhythm.related)
             #endif

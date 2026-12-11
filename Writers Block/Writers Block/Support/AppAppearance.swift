@@ -380,23 +380,26 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
     private struct Key: Hashable {
         let appearance: AppAppearanceStyle
         let layer: AppearanceTextureLayer
-        let xBits: UInt64
-        let yBits: UInt64
-        let widthBits: UInt64
-        let heightBits: UInt64
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
 
         init(appearance: AppAppearanceStyle, layer: AppearanceTextureLayer, rect: CGRect) {
             self.appearance = appearance
             self.layer = layer
-            xBits = Double(rect.origin.x).bitPattern
-            yBits = Double(rect.origin.y).bitPattern
-            widthBits = Double(rect.width).bitPattern
-            heightBits = Double(rect.height).bitPattern
+            x = rect.origin.x.rounded()
+            y = rect.origin.y.rounded()
+            width = rect.width.rounded()
+            height = rect.height.rounded()
         }
+
+        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     }
 
     private let lock = NSLock()
     private var paths: [Key: CGPath] = [:]
+    private var order: [Key] = []
     private var generationCount = 0
     private static let capacity = 24
 
@@ -406,16 +409,19 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        if let cached = paths[key] {
+        if let index = order.firstIndex(of: key), let cached = paths[key] {
+            order.remove(at: index)
+            order.append(key)
             return cached
         }
 
         if paths.count >= Self.capacity {
-            paths.removeAll(keepingCapacity: true)
+            paths.removeValue(forKey: order.removeFirst())
         }
 
-        let path = Self.makePath(appearance: appearance, layer: layer, in: rect)
+        let path = Self.makePath(appearance: appearance, layer: layer, in: key.rect)
         paths[key] = path
+        order.append(key)
         generationCount += 1
         return path
     }
@@ -430,6 +436,7 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         paths.removeAll(keepingCapacity: true)
+        order.removeAll(keepingCapacity: true)
         generationCount = 0
     }
 

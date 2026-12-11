@@ -33,7 +33,7 @@ struct RewriteChipBar: View {
         .padding(RhymeAITokens.Spacing.xs)
         .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
         // Always one line (the last fallback scrolls), so always the pill.
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Layout.accessoryBarRadius(wraps: false))
+        .accessoryBarSurface(wraps: false)
         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
         .accessibilityIdentifier("rewriteChipBar")
     }
@@ -48,7 +48,7 @@ struct RewriteChipBar: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(appearance.palette.action)
                     .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.pill, interactive: true)
+                    .liquidGlassSurface(shape: Capsule(style: .circular), interactive: true)
                     // Make the whole 44pt frame tappable. The bare glyph is
                     // only ~12pt, so taps near its edges fell through to the
                     // text view behind the bar — the look-up appeared dead.
@@ -72,7 +72,7 @@ struct RewriteChipBar: View {
                     .fixedSize()
                     .padding(.horizontal, RhymeAITokens.Rhythm.tight)
                     .frame(maxWidth: fill ? .infinity : nil, minHeight: RhymeAITokens.Touch.minimum)
-                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.pill, interactive: true)
+                    .liquidGlassSurface(shape: Capsule(style: .circular), interactive: true)
             }
             .buttonStyle(.rhymePress)
             .accessibilityIdentifier("rewriteAction_\(action.rawValue)")

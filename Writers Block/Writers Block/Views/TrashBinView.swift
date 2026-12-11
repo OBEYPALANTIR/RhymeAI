@@ -85,51 +85,31 @@ struct TrashBinView: View {
         ZStack {
             AppWritingBackground()
 
+            #if os(macOS)
+            activeTrashList
+                .frame(maxWidth: contentMaxWidth)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        topBar
+                        trashTabPicker
+                            .padding(.bottom, RhymeAITokens.Spacing.sm)
+                    }
+                    .frame(maxWidth: contentMaxWidth)
+                    .frame(maxWidth: .infinity)
+                    .frostedBarSurface(edge: .top, ignoresSafeArea: false)
+                }
+            #else
             VStack(spacing: 0) {
                 topBar
-
                 VStack(spacing: 0) {
-                    RhymeSegmentedControl(
-                        options: TrashTab.allCases,
-                        selection: $activeTab,
-                        accessibilityIdentifier: "trashTabPicker",
-                        label: "Trash Tab",
-                        title: \.rawValue
-                    )
-                    .padding(.horizontal, RhymeAITokens.Spacing.md)
-                    .padding(.top, RhymeAITokens.Spacing.sm)
-
-                    // The list stays mounted so its last row can leave on the
-                    // dismiss tier; the empty state fades in over it on the
-                    // state tier. A tab switch stays instant.
-                    if activeTab == .projects {
-                        ZStack {
-                            trashList
-                            if trashedProjects.isEmpty {
-                                emptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedProjects.isEmpty)
-                    } else if activeTab == .oneLiners {
-                        ZStack {
-                            oneLinersTrashList
-                            if trashedOneLiners.isEmpty {
-                                oneLinersEmptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedOneLiners.isEmpty)
-                    } else {
-                        ZStack {
-                            recordingsTrashList
-                            if trashedMemos.isEmpty {
-                                recordingsEmptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedMemos.isEmpty)
-                    }
+                    trashTabPicker
+                    activeTrashList
                 }
                 .frame(maxWidth: contentMaxWidth)
             }
+            #endif
         }
         // The background opts out of hit testing; without a shape, taps on
         // blank parts of the screen reach the songs drawer underneath.
@@ -161,6 +141,48 @@ struct TrashBinView: View {
             case .oneLiners: "line"
             }
             Text("\(activeSelectionCount) selected \(noun)\(activeSelectionCount == 1 ? "" : "s") will be permanently deleted. This cannot be undone.")
+        }
+    }
+
+    private var trashTabPicker: some View {
+        RhymeSegmentedControl(
+            options: TrashTab.allCases,
+            selection: $activeTab,
+            accessibilityIdentifier: "trashTabPicker",
+            label: "Trash Tab",
+            title: \.rawValue
+        )
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+        .padding(.top, RhymeAITokens.Spacing.sm)
+    }
+
+    @ViewBuilder
+    private var activeTrashList: some View {
+        // Keep the list mounted while its last row leaves and the empty state fades in.
+        if activeTab == .projects {
+            ZStack {
+                trashList
+                if trashedProjects.isEmpty {
+                    emptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedProjects.isEmpty)
+        } else if activeTab == .oneLiners {
+            ZStack {
+                oneLinersTrashList
+                if trashedOneLiners.isEmpty {
+                    oneLinersEmptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedOneLiners.isEmpty)
+        } else {
+            ZStack {
+                recordingsTrashList
+                if trashedMemos.isEmpty {
+                    recordingsEmptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedMemos.isEmpty)
         }
     }
 
@@ -197,14 +219,12 @@ struct TrashBinView: View {
         .padding(.bottom, RhymeAITokens.Spacing.sm)
         .frame(maxWidth: contentMaxWidth)
         .frame(maxWidth: .infinity)
-        #if os(macOS)
-        .liquidGlassSurface(cornerRadius: 0)
-        #else
+        #if !os(macOS)
         // A plain band with a bottom divider: the bordered surface drew a box
         // whose side edges ran down the screen edges.
         .background(appearance.palette.surface)
-        #endif
         .overlay(Divider().opacity(0.18), alignment: .bottom)
+        #endif
     }
 
     private var trashList: some View {
@@ -531,7 +551,7 @@ struct TrashBinView: View {
         .frame(maxWidth: contentMaxWidth)
         .frame(maxWidth: .infinity)
         #if os(macOS)
-        .liquidGlassSurface(cornerRadius: 0)
+        .frostedBarSurface(edge: .bottom)
         #else
         .background(appearance.palette.surface)
         .overlay(Divider(), alignment: .top)

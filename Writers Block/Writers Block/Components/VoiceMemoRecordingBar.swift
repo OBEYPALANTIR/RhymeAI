@@ -57,11 +57,19 @@ struct VoiceMemoRecordingBar: View {
                 recordingRow(service: service, projectId: projectId)
                     .padding(.horizontal, RhymeAITokens.Spacing.md)
                     .padding(.vertical, RhymeAITokens.Spacing.xs)
+                    #if os(macOS)
+                    .frame(maxWidth: .infinity)
+                    .frostedBarSurface(edge: .top)
+                    #endif
                     .transition(rowTransition)
             } else if !service.isRecording, let notice = service.notice {
                 noticeRow(notice, service: service)
                     .padding(.horizontal, RhymeAITokens.Spacing.md)
                     .padding(.vertical, RhymeAITokens.Spacing.xs)
+                    #if os(macOS)
+                    .frame(maxWidth: .infinity)
+                    .frostedBarSurface(edge: .top)
+                    #endif
                     .transition(rowTransition)
             }
         }
@@ -110,7 +118,9 @@ struct VoiceMemoRecordingBar: View {
             }
         }
         .padding(.horizontal, RhymeAITokens.Spacing.md)
+        #if !os(macOS)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memoRecordingBar")
     }
@@ -219,7 +229,9 @@ struct VoiceMemoRecordingBar: View {
             .accessibilityIdentifier("memoRecordingNoticeDismiss")
         }
         .padding(.horizontal, RhymeAITokens.Spacing.md)
+        #if !os(macOS)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memoRecordingNotice")
     }

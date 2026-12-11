@@ -45,31 +45,35 @@ struct MacRecordingsView: View {
 
     var body: some View {
         let shown = Self.filter(folders, query: searchText)
-        VStack(spacing: 0) {
-            header
-            Group {
-                if folders.isEmpty {
-                    EmptyStateView(
-                        systemImage: "mic.slash",
-                        title: "No recordings yet.",
-                        caption: "Record from a song's Recordings menu in the toolbar or the Song menu."
-                    )
+        Group {
+            if folders.isEmpty {
+                EmptyStateView(
+                    systemImage: "mic.slash",
+                    title: "No recordings yet.",
+                    caption: "Record from a song's Recordings menu in the toolbar or the Song menu."
+                )
+                .padding(.top, RhymeAITokens.Spacing.md)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .accessibilityIdentifier("macRecordingsEmpty")
+            } else if shown.isEmpty {
+                EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
                     .padding(.top, RhymeAITokens.Spacing.md)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .accessibilityIdentifier("macRecordingsEmpty")
-                } else if shown.isEmpty {
-                    EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
-                        .padding(.top, RhymeAITokens.Spacing.md)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                } else {
-                    list(shown)
-                }
+            } else {
+                list(shown)
             }
-            .transition(.opacity)
-            .rhymeAnimation(RhymeAITokens.Motion.state, value: folders.isEmpty)
         }
         .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .transition(.opacity)
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: folders.isEmpty)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header
+                .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                .frame(maxWidth: .infinity)
+                .frostedBarSurface(edge: .top, ignoresSafeArea: false)
+        }
         .background { AppWritingBackground() }
         .overlay(alignment: .bottom) {
             if let undoToast {
@@ -154,16 +158,17 @@ struct MacRecordingsView: View {
     private func list(_ shown: [Folder]) -> some View {
         List(selection: $selection) {
             ForEach(shown) { folder in
-                Section {
-                    ForEach(folder.items) { item in
-                        row(item)
-                            .tag(item.id)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .contextMenu { rowMenu(item, folder: folder) }
-                    }
-                } header: {
-                    folderHeader(folder)
+                folderHeader(folder)
+                    .padding(.top, folder.id == shown.first?.id ? 0 : RhymeAITokens.Spacing.sm)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled(true)
+                ForEach(folder.items) { item in
+                    row(item)
+                        .tag(item.id)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .contextMenu { rowMenu(item, folder: folder) }
                 }
             }
         }
@@ -183,6 +188,7 @@ struct MacRecordingsView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(folder.songDeleted ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
                     .foregroundStyle(appearance.palette.secondaryInk)

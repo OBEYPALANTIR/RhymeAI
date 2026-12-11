@@ -1275,7 +1275,11 @@ struct EditorWritingColumn: View {
             restoringScroll = false
         }
         .scrollDismissesKeyboard(.immediately)
+        #if !os(macOS)
         .clipped()
+        #endif
+        // The Mac leaves the column unclipped so scrolled lyrics pass under the
+        // frosted window toolbar instead of being cut at its edge.
         .accessibilityIdentifier("lyricsScrollView")
         .background(Color.clear)
     }
@@ -1450,7 +1454,7 @@ struct RewriteAccessoryBar: View {
                     }
                     .padding(.horizontal, RhymeAITokens.Spacing.md)
                     .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
-                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Layout.accessoryBarRadius(wraps: dynamicTypeSize.isAccessibilitySize))
+                    .accessoryBarSurface(wraps: dynamicTypeSize.isAccessibilitySize)
                     .transition(slotTransition)
                 } else if let action = viewModel.rewriteAction {
                     InlineRewriteReviewBar(
@@ -1745,7 +1749,7 @@ private struct InlineRewriteReviewBar: View {
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .padding(.vertical, RhymeAITokens.Spacing.xs)
         .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
-        .liquidGlassSurface(cornerRadius: surfaceRadius)
+        .accessoryBarSurface(wraps: wrapsSurface)
         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
         .accessibilityIdentifier("inlineRewriteReviewBar")
     }
@@ -1832,8 +1836,8 @@ private struct InlineRewriteReviewBar: View {
 
     /// A pill only suits a single line; taller content gets the card radius
     /// so wrapped text is not crowded by the rounded ends.
-    private var surfaceRadius: CGFloat {
-        RhymeAITokens.Layout.accessoryBarRadius(wraps: error != nil || dynamicTypeSize.isAccessibilitySize)
+    private var wrapsSurface: Bool {
+        error != nil || dynamicTypeSize.isAccessibilitySize
     }
 
     private var statusText: String {
@@ -1892,3 +1896,25 @@ private struct ScribbleUnderline: View {
         .modelContainer(for: [SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self], inMemory: true)
 }
 #endif
+
+extension View {
+    /// The floating bars under the writing column: frosted chrome on the Mac,
+    /// where lyrics scroll under them; the bordered surface on iOS. Uses a circular
+    /// `Capsule` for single-line pills so macOS stroke rendering has no tangent ticks.
+    @ViewBuilder
+    func accessoryBarSurface(wraps: Bool) -> some View {
+        #if os(macOS)
+        if wraps {
+            frostedChromeSurface(cornerRadius: RhymeAITokens.Radius.xl)
+        } else {
+            frostedChromePill()
+        }
+        #else
+        if wraps {
+            liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xl)
+        } else {
+            liquidGlassSurface(shape: Capsule(style: .circular))
+        }
+        #endif
+    }
+}
