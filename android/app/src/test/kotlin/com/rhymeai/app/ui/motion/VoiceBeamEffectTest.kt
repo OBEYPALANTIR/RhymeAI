@@ -1,19 +1,26 @@
 package com.rhymeai.app.ui.motion
 
 import androidx.compose.ui.unit.dp
+import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.ui.theme.DesignTokens
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceBeamEffectTest {
 
     @Test
-    fun micPillOptionsPinExactStudioTuning() {
+    fun micOptionsUseTheLibraryPillPresetWithAQuickAttackAndARoomNoiseGate() {
+        assertEquals(VoiceBeamType.PILL, MicPillVoiceBeamOptions.type)
         assertEquals(0.095, MicPillVoiceBeamOptions.attack, 1e-9)
-        assertEquals(0.39, MicPillVoiceBeamOptions.strength!!, 1e-9)
-        assertEquals(1.25, MicPillVoiceBeamOptions.scale!!, 1e-9)
+        // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60..0 dB mic level.
+        assertEquals(0.3, MicPillVoiceBeamOptions.threshold, 1e-9)
+        // Geometry and strength come from the pill and theme presets, not overrides.
+        assertNull(MicPillVoiceBeamOptions.scale)
+        assertNull(MicPillVoiceBeamOptions.strength)
     }
 
     @Test
@@ -24,28 +31,61 @@ class VoiceBeamEffectTest {
     }
 
     @Test
-    fun configAppliesScaleToGeometryAndPreservesThemeDefaults() {
-        val darkConfig = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
-            dark = true,
-            cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
-            reducedMotion = false
-        )
-        assertEquals(0.39, darkConfig.strength, 1e-9)
-        assertEquals(60.0, darkConfig.g.flow, 1e-9)
-        assertEquals(75.0, darkConfig.g.bend, 1e-9)
-        assertEquals(2.15 * 1.25, darkConfig.g.bandWidth, 1e-9)
+    fun configResolvesThePillPresetAndScalesItsGeometry() {
+        val darkConfig = micConfig(dark = true, reducedMotion = false)
+        assertEquals(1.0, darkConfig.strength, 1e-9)
+        assertEquals(0.45, darkConfig.g.scale, 1e-9)
+        assertEquals(0.0, darkConfig.g.flow, 1e-9)
+        assertEquals(23.0 * 0.45, darkConfig.g.bend, 1e-9)
+        assertEquals(1.85 * 0.45, darkConfig.g.bandWidth, 1e-9)
+        assertEquals(0.45 * 0.45, darkConfig.g.lobeSpacing, 1e-9)
+        assertEquals(0.7 * 0.45, darkConfig.g.rangeHeight, 1e-9)
+        assertEquals(1.35, darkConfig.brightness, 1e-9)
+        assertEquals(1.5, darkConfig.saturation, 1e-9)
         assertEquals(0.0, darkConfig.g.coreLight, 1e-9)
 
-        val lightConfig = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
-            dark = false,
-            cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
-            reducedMotion = false
-        )
-        assertEquals(0.39, lightConfig.strength, 1e-9)
+        val lightConfig = micConfig(dark = false, reducedMotion = false)
+        assertEquals(0.8, lightConfig.strength, 1e-9)
         assertEquals(1.8, lightConfig.g.coreLight, 1e-9)
-        assertEquals(1.7, lightConfig.g.bandStrength, 1e-9)
+        assertEquals(2.0, lightConfig.g.bandStrength, 1e-9)
+    }
+
+    @Test
+    fun allSevenRainbowLobesSitInsideTheFiftySixDpCircle() {
+        val radius = DesignTokens.EditorChrome.fabSize.value / 2.0
+        for (dark in listOf(true, false)) {
+            val engine = VoiceBeamEngine()
+            val frame = engine.step(0.0, rawInputLevel = 0.0, active = true, config = micConfig(dark, reducedMotion = true))
+            frame.lobeX.forEachIndexed { i, x ->
+                assertTrue("lobe $i at ${x}dp falls outside the ${radius}dp circle", abs(x) < radius)
+            }
+            val distinct = frame.colors.map { rgb -> rgb.joinToString { c -> "%.2f".format(c) } }.toSet()
+            assertEquals("each lobe keeps its own palette colour", VoiceBeamStyle.lobes.size, distinct.size)
+        }
+    }
+
+    @Test
+    fun speechSwellsTheGlowPastTheTimerWhileRoomNoiseStaysCalmAtTheBottom() {
+        // Real path: MediaRecorder peak -> VoiceMemoService.normalizeAmplitude -> engine.
+        val roomNoise = VoiceMemoService.normalizeAmplitude(150).toDouble() // about -47 dBFS
+        val speech = VoiceMemoService.normalizeAmplitude(6000).toDouble() // about -15 dBFS
+        val circle = DesignTokens.EditorChrome.fabSize.value.toDouble()
+
+        for (dark in listOf(true, false)) {
+            val config = micConfig(dark, reducedMotion = true)
+            val silent = settle(config, roomNoise)
+            val loud = settle(config, speech)
+            // How far the glow's range ellipse climbs from the circle's bottom edge.
+            val silentTop = 64.0 * config.g.rangeHeight * silent.h + silent.lift
+            val loudTop = 64.0 * config.g.rangeHeight * loud.h + loud.lift
+
+            assertEquals("room noise is gated to silence", 0.0, silent.level, 1e-9)
+            assertTrue("speech level ${loud.level} should be near full", loud.level > 0.8)
+            assertTrue("silent glow $silentTop dp should stay in the bottom third", silentTop < circle / 3.0)
+            assertTrue("speaking glow $loudTop dp should climb past the middle", loudTop > circle / 2.0)
+            assertTrue("speech should at least treble the glow height", loudTop > silentTop * 3.0)
+            assertTrue("speech should at least treble the glow opacity", loud.glow > silent.glow * 3.0)
+        }
     }
 
     @Test
@@ -143,6 +183,24 @@ class VoiceBeamEffectTest {
         assertEquals(12.0, wrapped, 1e-9)
         assertTrue(VoiceBeamEngine.edgeEnvelope(0.0, span) == 1.0)
         assertTrue(VoiceBeamEngine.edgeEnvelope(span / 2.0, span) < 0.1)
+    }
+
+    private fun micConfig(dark: Boolean, reducedMotion: Boolean) = VoiceBeamConfig(
+        options = MicPillVoiceBeamOptions,
+        dark = dark,
+        cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
+        reducedMotion = reducedMotion
+    )
+
+    /** Two seconds of 30 Hz steps (the editor's poll rate) at one input level. */
+    private fun settle(config: VoiceBeamConfig, raw: Double): VoiceBeamFrame {
+        val engine = VoiceBeamEngine()
+        var t = 0.0
+        repeat(60) {
+            t += 1.0 / 30.0
+            engine.step(timeSeconds = t, rawInputLevel = raw, active = true, config = config)
+        }
+        return engine.frame
     }
 
     @Test

@@ -55,14 +55,26 @@ struct FloatingMicButton: View {
         return .recordingElsewhere
     }
 
-    /// Hand-tuned Libraries.dev Studio VoiceBeam configuration kept exact.
+    /// The library's `pill` host preset (tuned for a ~150×44 recording chip), so all
+    /// seven rainbow lobes fit inside the 56 pt circle and the glow climbs from its
+    /// bottom edge as the voice rises. Geometry and strength stay the preset's.
+    static let voiceGlowType: VoiceGlowType = .pill
+
+    /// Two documented knobs retuned for a mic level: a quick 0.095 s attack, and a
+    /// 0.3 noise gate (about -42 dB on the -60…0 dB level both platforms feed in) so
+    /// room noise reads as silence and speech clearly swells. Matches Android
+    /// `MicPillVoiceBeamOptions`.
     static let voiceGlowOptions: VoiceGlowOptions = {
         var options = VoiceGlowOptions()
         options.attack = 0.095
-        options.strength = 0.39
-        options.scale = 1.25
+        options.threshold = 0.3
         return options
     }()
+
+    /// The live timer sits on a tight capsule behind its digits only, so the rainbow
+    /// glow stays visible around it; 85% canvas keeps the digits above 4.5:1 over any
+    /// glow colour. Matches Android `recordingTimerBackingAlpha`.
+    static let timerBackingOpacity: Double = 0.85
 
     /// Matches the VoiceGlow theme to the frosted mic pill's own background
     /// luminance (light frosted canvas on Ink/Paper, dark frosted canvas on Graphite).
@@ -173,7 +185,7 @@ struct FloatingMicButton: View {
                     .overlay {
                         if glowMounted {
                             VoiceGlow(
-                                type: .standard,
+                                type: Self.voiceGlowType,
                                 levelProvider: { Double(service.averagePowerNormalized) },
                                 motion: {
                                     Self.voiceGlowMotion(
@@ -322,8 +334,8 @@ struct FloatingMicButton: View {
 
     /// Tabular monospaced digits keep the centred timer from jittering each
     /// second; it clamps Dynamic Type and shrinks slightly so `10:00` and longer
-    /// still fit the fixed 56 pt circle on both iPhone and iPad, over a soft
-    /// circular scrim that preserves contrast against the colourful VoiceGlow.
+    /// still fit the fixed 56 pt circle on both iPhone and iPad, on a tight capsule
+    /// behind the digits only so the colourful VoiceGlow shows around them.
     private var elapsedLabel: some View {
         Text(formattedElapsed)
             .font(.system(.footnote, design: .monospaced).weight(.semibold))
@@ -332,13 +344,11 @@ struct FloatingMicButton: View {
             .lineLimit(1)
             .minimumScaleFactor(0.70)
             .dynamicTypeSize(...DynamicTypeSize.large)
-            .padding(.horizontal, RhymeAITokens.Spacing.xs)
+            .padding(.horizontal, RhymeAITokens.Spacing.xxs)
+            .padding(.vertical, 2)
+            .background(appearance.palette.canvas.opacity(Self.timerBackingOpacity), in: Capsule())
+            .padding(.horizontal, RhymeAITokens.Spacing.xxs)
             .frame(width: Self.diameter, height: Self.diameter)
-            .background {
-                Circle()
-                    .fill(appearance.palette.canvas.opacity(0.46))
-                    .padding(RhymeAITokens.Spacing.xxs)
-            }
     }
 
     // MARK: - Time formatter

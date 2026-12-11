@@ -1191,7 +1191,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 scaleX = 0.84f + 0.16f * progress
                                                 scaleY = scaleX
                                             }
-                                            .background(colorScheme.surface.copy(alpha = 0.46f), CircleShape)
                                             .clearAndSetSemantics { }
                                     ) {
                                         BasicText(
@@ -1209,7 +1208,17 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
                                                 maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
                                             ),
-                                            modifier = Modifier.padding(horizontal = DesignTokens.Spacing.xs)
+                                            modifier = Modifier
+                                                .background(
+                                                    colorScheme.surface.copy(
+                                                        alpha = DesignTokens.EditorChrome.recordingTimerBackingAlpha
+                                                    ),
+                                                    RoundedCornerShape(percent = 50)
+                                                )
+                                                .padding(
+                                                    horizontal = DesignTokens.Spacing.xs,
+                                                    vertical = DesignTokens.EditorChrome.recordingTimerBackingVerticalPadding
+                                                )
                                         )
                                     }
                                 }
