@@ -1,14 +1,6 @@
 # VoicePositionBridge (Optional Local Kit Integration)
 
-Wraps Libraries.dev's **Voice Position (beta)** (`VoicePositionKit`, iOS 17+ iPhone stereo microphones) so `Writers Block` can steer the editor recording pill's `VoiceGlow` beam toward the speaker's horizontal direction (`pan`) and react to estimated desk distance (`soundsFar` / `distanceBelief`) without ever committing proprietary Model-License files to this public repository.
-
-## Audio session ownership
-
-`VoicePositionBridge` compiles `VoicePositionKit` against a local MIT-attributed, session-respecting `VoiceCore` target (`Sources/VoiceCore/`) rather than upstream `VoiceCore.VoiceMeter`. That keeps `AVAudioSession` exclusively under `VoiceMemoAudioSessionTransitions`'s serial queue:
-
-- Recording stays non-mixable (`.defaultToSpeaker`, never `.mixWithOthers`) so other apps' audio cannot bleed into voice memos.
-- Built-in stereo capture is requested only when `.builtInMic` is already the active route input (never calling `setPreferredInput`), leaving wired headset, USB, and Bluetooth microphones untouched.
-- Stopping or pausing on interruptions tears down the read-only `AVAudioEngine` observer without calling `AVAudioSession.setActive(false)`.
+This optional package provides Libraries.dev Voice Position for local experiments. The editor uses the recorder’s level directly. It does not start a stereo observer, change the microphone input or steer the glow.
 
 ## Local setup (optional)
 
@@ -20,7 +12,7 @@ Wraps Libraries.dev's **Voice Position (beta)** (`VoicePositionKit`, iOS 17+ iPh
    `Writers Block/Writers Block/Resources/VoicePosition.mfxl`
 4. After adding or removing `LocalVendor/`, run **File → Packages → Reset Package Caches** in Xcode (or `xcodebuild -resolvePackageDependencies`) so SwiftPM re-evaluates `Package.swift`.
 
-Both paths are listed in `.gitignore` and must never be committed to a public repository. When those local files are absent (such as in GitHub Actions CI or a fresh clone), `VoicePositionBridge` compiles a zero-dependency no-op stub and `FloatingMicButton` keeps `.rest` motion.
+Both paths are listed in `.gitignore` and must never be committed to a public repository. When those local files are absent (such as in GitHub Actions CI or a fresh clone), `VoicePositionBridge` compiles a zero-dependency no-op stub.
 
 ## License & Release Builds
 

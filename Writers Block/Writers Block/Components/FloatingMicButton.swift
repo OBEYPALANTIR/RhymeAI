@@ -147,7 +147,7 @@ struct FloatingMicButton: View {
         )
     }
 
-    private var isRecordingHere: Bool { recordingState == .recordingHere }
+    private var isRecordingHere: Bool { Self.showsPauseGlyph(recordingState) }
 
     private var isRecordingElsewhere: Bool { recordingState == .recordingElsewhere }
 

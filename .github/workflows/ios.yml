@@ -48,7 +48,7 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: Unit tests
         run: |
-          xcodebuild test \
+          xcodebuild test -onlyUsePackageVersionsFromResolvedFile \
             -project "Writers Block/Writers Block.xcodeproj" \
             -scheme "Writers Block" \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \

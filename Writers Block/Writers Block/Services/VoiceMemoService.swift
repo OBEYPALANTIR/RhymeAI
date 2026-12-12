@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 import Observation
-import VoicePositionBridge
 import os
 #if canImport(UIKit)
 import UIKit
@@ -24,13 +23,11 @@ nonisolated final class VoiceMemoAudioSessionTransitions: @unchecked Sendable {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
             try session.setActive(true)
-            VoicePositionMonitor.configureBuiltInStereoIfCurrentInput(session)
             #endif
         },
         activatePlayback: {
             #if os(iOS)
             let session = AVAudioSession.sharedInstance()
-            VoicePositionMonitor.restoreBuiltInInputPreferenceIfNeeded(session)
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
             #endif
@@ -38,7 +35,6 @@ nonisolated final class VoiceMemoAudioSessionTransitions: @unchecked Sendable {
         deactivate: {
             #if os(iOS)
             let session = AVAudioSession.sharedInstance()
-            VoicePositionMonitor.restoreBuiltInInputPreferenceIfNeeded(session)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             #endif
         }
@@ -88,18 +84,6 @@ nonisolated final class VoiceMemoAudioSessionTransitions: @unchecked Sendable {
 
 typealias VoiceMemoPlaybackUpdate = @MainActor @Sendable () -> Void
 typealias VoiceMemoPlaybackDelivery = @Sendable (@escaping VoiceMemoPlaybackUpdate) -> Void
-
-@MainActor
-protocol VoicePositionTracking: AnyObject {
-    var isKitAvailable: Bool { get }
-    var pan: Double? { get }
-    var distanceBelief: Double? { get }
-    var soundsFar: Bool { get }
-    func start() async
-    func stop()
-}
-
-extension VoicePositionMonitor: VoicePositionTracking {}
 
 // VoiceMemoService owns the full record/play/delete lifecycle for per-song
 // voice memos. One instance per EditorViewModel — its lifetime matches the
@@ -245,12 +229,6 @@ final class VoiceMemoService {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let makeRecorder: @Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
-    /// Optional stereo voice-position tracker (iOS iPhone only when local
-    /// `VoicePositionKit` is installed; no-op stub otherwise).
-    @ObservationIgnored let voicePosition: any VoicePositionTracking
-    @ObservationIgnored private var voicePositionStartTask: Task<Void, Never>?
-    @ObservationIgnored private let shouldTrackVoicePosition: Bool
-
     @ObservationIgnored let stagingRoot: URL
 
     nonisolated static let interruptionNotice = "Recording stopped by an interruption. The take so far is kept."
@@ -266,7 +244,6 @@ final class VoiceMemoService {
         },
         requestRecordingPermission: (@MainActor () async -> Bool)? = nil,
         makeRecorder: (@Sendable (URL, any AVAudioRecorderDelegate) -> AVAudioRecorder?)? = nil,
-        voicePosition: (any VoicePositionTracking)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.sessionTransitions = sessionTransitions
@@ -274,8 +251,6 @@ final class VoiceMemoService {
         self.makePlaybackPlayer = makePlaybackPlayer
         self.deliverPlaybackUpdate = deliverPlaybackUpdate
         self.requestRecordingPermission = requestRecordingPermission
-        self.voicePosition = voicePosition ?? VoicePositionMonitor()
-        self.shouldTrackVoicePosition = voicePosition != nil || makeRecorder == nil
         self.makeRecorder = makeRecorder ?? { url, delegate in Self.startRecorder(url: url, delegate: delegate) }
         self.now = now
         refreshPendingTakes()
@@ -672,38 +647,16 @@ final class VoiceMemoService {
         // speech registers clearly. Pass the unsmoothed reading through so
         // VoiceGlow applies its own attack and release to the normalized samples.
         meteringTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
+            guard let self, !self.isInterrupted else { return }
             self.audioRecorder?.updateMeters()
             let dB = self.audioRecorder?.averagePower(forChannel: 0) ?? -60
             let raw = (dB + 60.0) / 60.0
             let clamped = max(0, min(1, raw))
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isRecording, !self.isInterrupted else { return }
                 self.averagePowerNormalized = Float(clamped)
             }
         }
-        startVoicePositionIfAvailable()
-    }
-
-    private func startVoicePositionIfAvailable() {
-        #if DEBUG
-        if UITestFlags.isEnabled(UITestFlags.fakeVoiceRecording) { return }
-        #endif
-        guard shouldTrackVoicePosition, voicePosition.isKitAvailable else { return }
-        voicePositionStartTask?.cancel()
-        voicePositionStartTask = Task { @MainActor [weak self] in
-            guard let self, self.isRecording, !self.isInterrupted else { return }
-            await self.voicePosition.start()
-            if !self.isRecording || self.isInterrupted {
-                self.voicePosition.stop()
-            }
-        }
-    }
-
-    private func stopVoicePosition() {
-        voicePositionStartTask?.cancel()
-        voicePositionStartTask = nil
-        voicePosition.stop()
     }
 
     /// An AAC recorder already recording into `url`, or nil when it could not start.
@@ -742,7 +695,6 @@ final class VoiceMemoService {
         audioRecorder = nil
         currentTake = nil
         finishing?.recorder.stop()
-        stopVoicePosition()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         meteringTimer?.invalidate()
@@ -763,7 +715,6 @@ final class VoiceMemoService {
     private func failToStartRecording() {
         audioRecorder?.stop()
         audioRecorder = nil
-        stopVoicePosition()
         elapsedTimer?.invalidate()
         elapsedTimer = nil
         meteringTimer?.invalidate()
@@ -800,7 +751,6 @@ final class VoiceMemoService {
         // The system has paused it already; this makes sure no audio is added
         // while the take shows as paused.
         audioRecorder?.pause()
-        stopVoicePosition()
     }
 
     /// The interruption is over. With the system's "should resume" the same take
@@ -833,7 +783,6 @@ final class VoiceMemoService {
         }
         currentTake?.resume(at: now())
         refreshElapsed()
-        startVoicePositionIfAvailable()
     }
 
     /// Ends the take where it is, keeps it (it is published like any stopped take),
@@ -1238,7 +1187,6 @@ final class VoiceMemoService {
     deinit {
         elapsedTimer?.invalidate()
         meteringTimer?.invalidate()
-        voicePositionStartTask?.cancel()
         for observer in systemObservers { NotificationCenter.default.removeObserver(observer) }
     }
 }

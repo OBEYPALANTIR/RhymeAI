@@ -1031,6 +1031,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 }
                             ) { recording -> if (recording) 1f else 0f }
                             val recordingStateDescription = stringResource(R.string.voice_memo_recording_state)
+                            val openSuggestionsDescription = stringResource(R.string.open_ai_suggestions)
 
                             val pillShape = RoundedCornerShape(DesignTokens.Radius.pill)
                             val appAppearance = LocalAppAppearance.current
@@ -1058,7 +1059,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                             openAssistantSheet()
                                         }
                                         .semantics {
-                                            contentDescription = "Open AI suggestions"
+                                            contentDescription = openSuggestionsDescription
                                             // No visible time while recording: the pill says so.
                                             if (isRecordingHere) stateDescription = recordingStateDescription
                                         },
@@ -1124,7 +1125,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     else -> R.string.voice_memo_open_sheet
                                 })
                                 val busyDescription = recordingOtherSong?.let { stringResource(R.string.voice_memo_recording_in, it) }
-                                    ?: if (isRecordingHere) stringResource(R.string.voice_memo_recording_state) else null
+                                    ?: if (isRecordingHere) recordingStateDescription else null
                                 FrostedChromePillSurface(
                                     shape = CircleShape,
                                     modifier = Modifier

@@ -79,7 +79,6 @@ import kotlin.math.sqrt
  * retuned for a mic level: a quick 0.095 s attack, a 0.3 noise gate (about -42 dB on
  * the -60..0 dB level both platforms feed in) so room noise reads as silence and
  * speech clearly swells, and a 0.3 idle so the silent glow still breathes faintly.
- * Matches iOS `RecordingVoiceGlow.type` / `options`.
  */
 internal val RecordingVoiceBeamOptions = VoiceBeamOptions(
     type = VoiceBeamType.PILL,

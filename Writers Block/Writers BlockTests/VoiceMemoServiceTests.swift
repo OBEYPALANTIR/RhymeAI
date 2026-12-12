@@ -610,9 +610,8 @@ struct VoiceMemoServiceTests {
         }
     }
 
-    @Test @MainActor func voiceMemoServiceStartsStopsInterruptsAndResumesVoicePositionTracker() async throws {
-        let spy = SpyVoicePositionTracker()
-        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("vp-wiring-\(UUID().uuidString)", isDirectory: true)
+    @Test @MainActor func recordingGlowFollowsMeteringAcrossInterruptionResumeAndStop() async throws {
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("voice-meter-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
 
@@ -634,56 +633,29 @@ struct VoiceMemoServiceTests {
                 guard let recorder = try? StubRecordingRecorder(url: url, settings: settings) else { return nil }
                 recorder.delegate = delegate
                 return recorder
-            },
-            voicePosition: spy
+            }
         )
 
         await service.startRecording(projectId: "proj-vp")
-        for _ in 0..<20 where spy.startCount == 0 {
-            try? await Task.sleep(for: .milliseconds(10))
+        func expectMeterReading() async throws {
+            for _ in 0..<50 where service.averagePowerNormalized == 0 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            // The recorder fixture reports -20 dB on the -60...0 dB scale.
+            #expect(abs(service.averagePowerNormalized - 2.0 / 3.0) < 0.001)
         }
         #expect(service.isRecording)
-        #expect(spy.startCount == 1)
-        #expect(spy.isActive)
-
+        try await expectMeterReading()
         service.interruptionBegan()
         #expect(service.isInterrupted)
-        #expect(spy.stopCount == 1)
-        #expect(!spy.isActive)
-
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(service.averagePowerNormalized == 0)
         await service.resumeRecording()
-        for _ in 0..<20 where spy.startCount < 2 {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
         #expect(!service.isInterrupted)
-        #expect(spy.startCount == 2)
-        #expect(spy.isActive)
-
+        try await expectMeterReading()
         service.stopRecording()
         #expect(!service.isRecording)
-        #expect(spy.stopCount == 2)
-        #expect(!spy.isActive)
-    }
-}
-
-@MainActor
-private final class SpyVoicePositionTracker: VoicePositionTracking {
-    let isKitAvailable = true
-    var pan: Double?
-    var distanceBelief: Double?
-    var soundsFar = false
-    private(set) var startCount = 0
-    private(set) var stopCount = 0
-    private(set) var isActive = false
-
-    func start() async {
-        startCount += 1
-        isActive = true
-    }
-
-    func stop() {
-        stopCount += 1
-        isActive = false
+        #expect(service.averagePowerNormalized == 0)
     }
 }
 
