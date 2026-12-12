@@ -72,19 +72,16 @@ import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * Libraries.dev VoiceBeam options for the UnBlock pill while a take records: the
- * library's `pill` type preset (tuned for a ~150x44 recording chip, close to the
- * 56dp-tall UnBlock pill) with the theme's own strength. Three documented knobs are
- * retuned for a mic level: a quick 0.095 s attack, a 0.3 noise gate (about -42 dB on
- * the -60..0 dB level both platforms feed in) so room noise reads as silence and
- * speech clearly swells, and a 0.3 idle so the silent glow still breathes faintly.
- */
+// Libraries.dev Studio Voice tune shared with RecordingVoiceGlow on Apple.
 internal val RecordingVoiceBeamOptions = VoiceBeamOptions(
     type = VoiceBeamType.PILL,
-    threshold = 0.3,
-    attack = 0.095,
-    idle = 0.3
+    attack = 0.12,
+    release = 0.45,
+    scale = 1.0,
+    reach = 1.2,
+    spread = 1.5,
+    flow = 120.0,
+    bend = 8.0
 )
 
 // Keep the saturated spectrum on pale frost, with the light pill's opacity and band.
