@@ -605,8 +605,7 @@ final class EditorViewModel: ObservableObject {
     var derivedStateDebounce: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Counts the header's words and syllables, or nil once its task is cancelled; tests substitute a slow or instant one.
     var countLyrics: @Sendable (String) -> (words: Int, syllables: Int)? = { lyrics in
-        guard let syllables = SyllableCounter.cancellableLyricSyllableCount(lyrics) else { return nil }
-        return (SyllableCounter.lyricWordCount(lyrics), syllables)
+        SyllableCounter.cancellableLyricCounts(lyrics)
     }
     private var rewriteRejectedCandidates: Set<String> = []
 
@@ -2113,8 +2112,9 @@ final class EditorViewModel: ObservableObject {
         // Trash timer) is left to that check, which expires once it succeeds; it is
         // not reported as a refused deletion the user never asked for.
         guard recordingsLaunchChecksRunning == 0 else { return }
-        // Expiry deletes recordings: only once they are recovered and adopted.
-        guard recordingsChecked() else { return }
+        // Expiry deletes recordings: only once they are recovered and adopted. This is
+        // housekeeping, so a check still pending waits quietly for the next attempt.
+        if let recordingLibrary, (try? recordingLibrary.requireChecked(context)) == nil { return }
         // Deadlines are fixed first, also for rows iCloud delivered since launch (T2.50).
         normalizeTrashDeadlines(in: context)
         let now = Date()
@@ -2213,9 +2213,13 @@ final class EditorViewModel: ObservableObject {
             for projectId in projectIDs {
                 removeSongFiles(projectId, plan: plans[projectId] ?? [], message: "Expired writing was removed, but some local recordings were kept because they changed. Writers Block will retry.")
             }
-            for projectId in projectIDs { try companionStore.remove(projectId) }
+            // Committed: nothing below may throw, so a notebook that cannot be
+            // removed neither skips the memo files nor reports the expiry as undone.
             for (memo, sha, bytes) in memoProofs {
                 _ = deleteTrashedFile(memo, sha256: sha, bytes: bytes)
+            }
+            for projectId in projectIDs {
+                do { try companionStore.remove(projectId) } catch { companionError = "Could not remove this song’s local notebook." }
             }
         } catch {
             context.rollback()
@@ -2424,7 +2428,7 @@ final class EditorViewModel: ObservableObject {
         descriptor.fetchLimit = 1
         let nextProjectExpiry = (try? context.fetch(descriptor).first)?.deleteAfter
         // Already-expired recordings were purged above; only future expiries count.
-        let nextMemoExpiry = trashedRecordings().map(\.deleteAfter).min().flatMap { $0 > now ? $0 : nil }
+        let nextMemoExpiry = trashedRecordings().map(\.deleteAfter).filter { $0 > now }.min()
         let nextOneLinerExpiry = OneLinersStore(context: context).nextExpiry(after: now)
         guard let nextExpiry = [nextProjectExpiry, nextMemoExpiry, nextOneLinerExpiry].compactMap({ $0 }).min() else { return }
 

@@ -20,7 +20,18 @@ nonisolated enum SyllableCounter {
     /// `lyricSyllableCount` without the line's stress, feet and IPA, which the
     /// header does not show; nil once the calling task is cancelled.
     static func cancellableLyricSyllableCount(_ lyrics: String) -> Int? {
+        cancellableCountText(SectionMap.lyricContent(lyrics))
+    }
+
+    /// Computes both header word and syllable counts from one section-header-filtered pass;
+    /// returns nil once the calling task is cancelled.
+    static func cancellableLyricCounts(_ lyrics: String) -> (words: Int, syllables: Int)? {
         let content = SectionMap.lyricContent(lyrics)
+        guard let syllables = cancellableCountText(content) else { return nil }
+        return (wordCount(content), syllables)
+    }
+
+    private static func cancellableCountText(_ content: String) -> Int? {
         let nsContent = content as NSString
         let words = LyricRegex.word.matches(in: content, range: NSRange(location: 0, length: nsContent.length))
         var total = 0

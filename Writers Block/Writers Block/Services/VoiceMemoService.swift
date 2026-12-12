@@ -582,6 +582,8 @@ final class VoiceMemoService {
 
         let url = RecordingFiles.recorderStagingURL(for: projectId, takeId: UUID().uuidString.lowercased(), root: stagingRoot)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A take that never starts leaves no folder behind in staging.
+        let discardStaging = { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
         do {
             recordingActivationRevision = recordingRevision
@@ -591,12 +593,14 @@ final class VoiceMemoService {
             try result.get()
         } catch {
             if recordingActivationRevision == recordingRevision { recordingActivationRevision = nil }
+            discardStaging()
             guard audioIntentRevision == recordingRevision else { return }
             failToStartRecording()
             return
         }
         guard audioIntentRevision == recordingRevision else {
             if recordingActivationRevision == recordingRevision { recordingActivationRevision = nil }
+            discardStaging()
             return
         }
 
@@ -617,9 +621,11 @@ final class VoiceMemoService {
             started?.delegate = nil
             started?.stop()
             started?.deleteRecording()
+            discardStaging()
             return
         }
         guard let recorder = started else {
+            discardStaging()
             failToStartRecording()
             return
         }
@@ -676,6 +682,7 @@ final class VoiceMemoService {
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
             recorder.stop()
+            recorder.deleteRecording()
             return nil
         }
         return recorder
