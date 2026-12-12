@@ -18,11 +18,11 @@ struct RecordingVoiceGlowTests {
 
     private static func config(dark: Bool, reducedMotion: Bool) -> VoiceGlowConfig {
         VoiceGlowConfig(
-            type: .standard,
+            type: RecordingVoiceGlow.type,
             options: VoiceGlowOptions(),
             dark: dark,
             colorVariant: .colorful,
-            cornerRadius: 20,
+            cornerRadius: RecordingVoiceGlow.cornerRadius,
             reducedMotion: reducedMotion
         )
     }

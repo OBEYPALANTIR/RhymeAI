@@ -3,6 +3,9 @@ import VoiceGlowKit
 
 /// Keep the label mounted for the entire dissolve, but run the shader only during a take.
 struct RecordingVoiceGlow: View {
+    static let type: VoiceGlowType = .standard
+    static let cornerRadius: Double = 20
+
     let service: VoiceMemoService
     let active: Bool
 
@@ -11,9 +14,9 @@ struct RecordingVoiceGlow: View {
             .overlay {
                 if active {
                     VoiceGlow(
-                        type: .standard,
+                        type: Self.type,
                         levelProvider: { Double(service.averagePowerNormalized) },
-                        cornerRadius: 20
+                        cornerRadius: Self.cornerRadius
                     ) {
                         Color.clear
                     }
