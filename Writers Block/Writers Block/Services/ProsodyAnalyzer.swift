@@ -497,12 +497,38 @@ nonisolated enum ProsodyAnalyzer {
         )
     }
 
-    static func countWord(_ word: String) -> Int {
-        analyzeWord(word).syllableCount
+    /// `analyzeWord(word).syllableCount` without the stress array, IPA string or
+    /// `WordProsody`: the dictionary's stress-bearing phones, else the spelling fallback.
+    static func syllableCount(
+        for word: String,
+        dictionary: PronunciationDictionary = .shared
+    ) -> Int {
+        let normalized = normalizeWord(word)
+        guard !normalized.isEmpty else { return 0 }
+        guard let phones = dictionary.pronunciations(for: normalized).first else {
+            return fallbackSyllableCount(normalized)
+        }
+        var count = 0
+        for phone in phones where stressForPhone(phone) != nil { count += 1 }
+        return count
     }
 
-    static func countText(_ text: String) -> Int {
-        analyzeLine(text).syllableCount
+    static func countWord(_ word: String) -> Int {
+        syllableCount(for: word)
+    }
+
+    /// `analyzeLine(text).syllableCount` without building any `WordProsody`.
+    static func countText(
+        _ text: String,
+        dictionary: PronunciationDictionary = .shared
+    ) -> Int {
+        let nsText = text as NSString
+        var total = 0
+        LyricRegex.word.enumerateMatches(in: text, range: NSRange(location: 0, length: nsText.length)) { match, _, _ in
+            guard let match else { return }
+            total += syllableCount(for: nsText.substring(with: match.range), dictionary: dictionary)
+        }
+        return total
     }
 
     static func findRhymes(

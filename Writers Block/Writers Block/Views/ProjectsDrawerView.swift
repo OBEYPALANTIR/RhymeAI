@@ -375,7 +375,10 @@ struct ProjectsDrawerView: View {
             }
         }
         // Deletions applied, takes published or a failed check: the list follows (A28/A33).
-        .onChange(of: viewModel.voiceMemoService.publishedRevision) { _, _ in reloadRecordings() }
+        // Off the Recordings tab the next switch to it reloads, so skip the fetch.
+        .onChange(of: viewModel.voiceMemoService.publishedRevision) { _, _ in
+            if activeTab == .recordings { reloadRecordings() }
+        }
     }
 
     // MARK: - Songs Tab

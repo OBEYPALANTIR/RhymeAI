@@ -12,7 +12,7 @@ final class LocalInferenceStatus: ObservableObject {
 
 }
 
-struct LocalReadiness {
+struct LocalReadiness: Equatable {
     let title: String
     let detail: String
     let canGenerate: Bool

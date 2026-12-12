@@ -558,6 +558,12 @@ struct LyricsTextView: NSViewRepresentable {
             defer { pendingColorEdit = nil }
             let text = textView.string
             guard let source = appliedColorText, let foreground = appliedForeground, source != text else { return }
+            guard !Self.skipsEditReconciliation(
+                appliedSpans: appliedColorSpans,
+                rhymeEnabled: parent.rhymeHighlightEnabled,
+                syllablesEnabled: parent.syllableColoringEnabled,
+                hasMarkedText: textView.hasMarkedText()
+            ) else { return }
             let moved = Self.spansAfterEdit(appliedColorSpans, source: source, pending: pendingColorEdit, text: text)
             installColors(moved.spans, for: text, on: textView, foreground: foreground, movedSpans: moved.locations)
         }
