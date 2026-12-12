@@ -594,54 +594,53 @@ struct VoiceMemoServiceTests {
         #expect(!isTimestamp)
     }
 
-    // MARK: - Mic pill VoiceGlow contract
+    // MARK: - Recording VoiceGlow contract (UnBlock pill)
 
-    @Test func micVoiceGlowUsesThePillPresetWithAQuickAttackAndARoomNoiseGate() async {
-        #expect(FloatingMicButton.voiceGlowType == .pill)
-        let options = FloatingMicButton.voiceGlowOptions
+    @Test func recordingVoiceGlowUsesThePillPresetWithAQuickAttackAndARoomNoiseGate() async {
+        #expect(RecordingVoiceGlow.type == .pill)
+        let options = RecordingVoiceGlow.options
         #expect(options.attack == 0.095)
         // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60...0 dB mic level.
         #expect(options.threshold == 0.3)
+        #expect(options.idle == 0.3)
         // Geometry and strength come from the pill and theme presets, not overrides.
         #expect(options.scale == nil)
         #expect(options.strength == nil)
     }
 
-    @Test func micPillVoiceGlowThemeMatchesFrostedPillLuminance() async {
-        #expect(FloatingMicButton.voiceGlowTheme(for: .ink) == .light)
-        #expect(FloatingMicButton.voiceGlowTheme(for: .paper) == .light)
-        #expect(FloatingMicButton.voiceGlowTheme(for: .graphite) == .dark)
+    @Test func recordingVoiceGlowUsesTheSaturatedDarkPaletteOnEveryAppearance() async {
+        #expect(RecordingVoiceGlow.theme == .dark)
     }
 
-    @Test func micPillVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
-        #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
-        #expect(FloatingMicButton.glowUnmountDelayNanoseconds(reduceMotion: true) == 0)
+    @Test func recordingVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
+        #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
+        #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: true) == 0)
     }
 
-    @Test func micPillVoiceGlowMotionSteersWithPanGathersWhenFarAndRestsUnderReduceMotion() async {
-        let idle = FloatingMicButton.voiceGlowMotion(pan: nil, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+    @Test func recordingVoiceGlowMotionSteersWithPanGathersWhenFarAndRestsUnderReduceMotion() async {
+        let idle = RecordingVoiceGlow.motion(pan: nil, soundsFar: false, distanceBelief: nil, reduceMotion: false)
         #expect(idle == .rest)
 
-        let left = FloatingMicButton.voiceGlowMotion(pan: -1.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+        let left = RecordingVoiceGlow.motion(pan: -1.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
         #expect(left.offset < -0.35 && left.offset > -0.5)
         #expect(left.gather == 0)
 
-        let rightFar = FloatingMicButton.voiceGlowMotion(pan: 1.0, soundsFar: true, distanceBelief: 0.8, reduceMotion: false)
+        let rightFar = RecordingVoiceGlow.motion(pan: 1.0, soundsFar: true, distanceBelief: 0.8, reduceMotion: false)
         #expect(rightFar.offset > 0.35 && rightFar.offset < 0.5)
         #expect(rightFar.gather > 0.2)
         #expect(rightFar.stretch > 0.15)
         #expect(rightFar.heldLevel > 0.15)
 
         // Crossing the soundsFar threshold stays continuous (no step jump).
-        let belowFlip = FloatingMicButton.voiceGlowMotion(pan: 0, soundsFar: false, distanceBelief: 0.34, reduceMotion: false)
-        let aboveFlip = FloatingMicButton.voiceGlowMotion(pan: 0, soundsFar: true, distanceBelief: 0.36, reduceMotion: false)
+        let belowFlip = RecordingVoiceGlow.motion(pan: 0, soundsFar: false, distanceBelief: 0.34, reduceMotion: false)
+        let aboveFlip = RecordingVoiceGlow.motion(pan: 0, soundsFar: true, distanceBelief: 0.36, reduceMotion: false)
         #expect(aboveFlip.gather > belowFlip.gather)
         #expect((aboveFlip.gather - belowFlip.gather) < 0.02)
 
-        let clamped = FloatingMicButton.voiceGlowMotion(pan: 5.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
+        let clamped = RecordingVoiceGlow.motion(pan: 5.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
         #expect(clamped.offset == 0.42)
 
-        let reduced = FloatingMicButton.voiceGlowMotion(pan: 1.0, soundsFar: true, distanceBelief: 1.0, reduceMotion: true)
+        let reduced = RecordingVoiceGlow.motion(pan: 1.0, soundsFar: true, distanceBelief: 1.0, reduceMotion: true)
         #expect(reduced == .rest)
     }
 

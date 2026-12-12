@@ -635,10 +635,19 @@ struct EditorView: View {
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: true, vertical: true)
                 } else if !usesCompactControlChrome {
-                    UnBlockWordmark()
-                        .fixedSize(horizontal: true, vertical: true)
-                        .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
-                        .clipped()
+                    // While this song records, the live timer takes the wordmark's place.
+                    ZStack {
+                        UnBlockWordmark()
+                            .fixedSize(horizontal: true, vertical: true)
+                            .opacity(isRecordingCurrentSong ? 0 : 1)
+                        if isRecordingCurrentSong {
+                            RecordingTimerLabel(elapsed: viewModel.voiceMemoService.recordingElapsed)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
+                    .clipped()
+                    .rhymeAnimation(RhymeAITokens.Motion.recording, value: isRecordingCurrentSong)
                 }
             }
             .foregroundStyle(appearance.palette.primaryInk)
@@ -648,7 +657,17 @@ struct EditorView: View {
                 minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
                 minHeight: RhymeAITokens.Touch.comfortable
             )
-            .frostedChromePill()
+            // The sound-reactive rainbow sits above the frost fill and under the
+            // hairline, clipped to the pill, while a take records into this song.
+            .background {
+                RecordingVoiceGlow(
+                    service: viewModel.voiceMemoService,
+                    active: isRecordingCurrentSong,
+                    cornerRadius: Double(RhymeAITokens.Touch.comfortable / 2)
+                )
+                .clipShape(Capsule(style: .circular))
+                .frostedChromePill()
+            }
         }
         .buttonStyle(.rhymePress)
         .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
