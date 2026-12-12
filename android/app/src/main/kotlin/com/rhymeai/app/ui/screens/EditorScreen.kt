@@ -100,6 +100,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -184,6 +185,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.MainViewModel
+import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.ScriptedSuggestionStream
 import com.rhymeai.app.SaveStatus
@@ -1060,7 +1062,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         }
                                         .semantics {
                                             contentDescription = openSuggestionsDescription
-                                            // No visible time while recording: the pill says so.
                                             if (isRecordingHere) stateDescription = recordingStateDescription
                                         },
                                     contentAlignment = Alignment.Center
@@ -1110,6 +1111,31 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 Spacer(Modifier.width(DesignTokens.EditorChrome.unBlockWordmarkGap))
                                                 UnBlockWordmark()
                                             }
+                                        }
+                                    }
+                                    if (isRecordingHere || unBlockDissolve.value > 0.01f) {
+                                        // The service resets on stop. Hold the last tick through the fade.
+                                        var lastTick by remember { mutableStateOf(0L) }
+                                        val elapsed = if (isRecordingHere) memoService.recordingElapsedMs else lastTick
+                                        SideEffect { lastTick = elapsed }
+                                        Box(Modifier.clearAndSetSemantics { }) {
+                                            Text(
+                                                text = VoiceMemoService.formatDuration(elapsed),
+                                                style = unBlockTextStyle.copy(
+                                                    fontSize = 14.sp,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = colorScheme.onBackground,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.testTag("recordingTimer").graphicsLayer {
+                                                    val dissolve = unBlockDissolve.value
+                                                    alpha = dissolve
+                                                    val scale = DesignTokens.EditorChrome.unBlockDissolveScale
+                                                    scaleX = scale + (1f - scale) * dissolve
+                                                    scaleY = scaleX
+                                                }
+                                            )
                                         }
                                     }
                                 }
