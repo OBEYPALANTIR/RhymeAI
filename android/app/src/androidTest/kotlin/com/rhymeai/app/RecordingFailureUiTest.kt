@@ -18,6 +18,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -220,7 +221,9 @@ class RecordingFailureUiTest {
         compose.onNodeWithTag("micPauseGlyph", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("unBlockAction")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording"))
-        compose.onNodeWithText("0:03", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("recordingTimer", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("0:03")
 
         // A selection replaces the floating actions while the take keeps recording.
         val editor = compose.onNodeWithTag("lyricsEditor")

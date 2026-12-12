@@ -1820,6 +1820,19 @@ struct EditorUnBlockButton: View {
                 minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
                 minHeight: RhymeAITokens.Touch.comfortable
             )
+            // While a take records, the take's clock replaces the wordmark, centred over
+            // the full-width rainbow. As an overlay it never resizes the pill.
+            .overlay {
+                if isRecordingCurrentSong {
+                    RecordingElapsedTimer(service: service, compact: usesCompactControlChrome)
+                        .padding(.horizontal, usesCompactControlChrome ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.md)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: EditorViewConstants.UnBlockChrome.transitionScale))
+                        )
+                }
+            }
             // The sound-reactive rainbow sits above the frost fill and under the
             // hairline, clipped to the pill, while a take records into this song.
             .background {

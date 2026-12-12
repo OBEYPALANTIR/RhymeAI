@@ -13,14 +13,13 @@ import org.junit.Test
 class VoiceBeamEffectTest {
 
     @Test
-    fun recordingOptionsUseTheLibraryPillPresetWithAQuickAttackAndARoomNoiseGate() {
-        assertEquals(VoiceBeamType.PILL, RecordingVoiceBeamOptions.type)
-        assertEquals(0.095, RecordingVoiceBeamOptions.attack, 1e-9)
-        // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60..0 dB mic level.
-        assertEquals(0.3, RecordingVoiceBeamOptions.threshold, 1e-9)
-        assertEquals(0.3, RecordingVoiceBeamOptions.idle!!, 1e-9)
-        // Geometry and strength come from the pill and theme presets, not overrides.
-        assertNull(RecordingVoiceBeamOptions.scale)
+    fun recordingOptionsMatchTheStudioPillTune() {
+        for (options in listOf(RecordingVoiceBeamOptions, LightRecordingVoiceBeamOptions)) {
+            assertEquals(VoiceBeamType.PILL, options.type)
+            assertEquals(0.12, options.attack, 1e-9)
+            assertEquals(0.45, options.release, 1e-9)
+            assertEquals(0.015, options.threshold, 1e-9)
+        }
         assertNull(RecordingVoiceBeamOptions.strength)
     }
 
@@ -35,12 +34,18 @@ class VoiceBeamEffectTest {
     fun configResolvesThePillPresetAndScalesItsGeometry() {
         val darkConfig = micConfig(dark = true, reducedMotion = false)
         assertEquals(1.0, darkConfig.strength, 1e-9)
-        assertEquals(0.45, darkConfig.g.scale, 1e-9)
-        assertEquals(0.0, darkConfig.g.flow, 1e-9)
-        assertEquals(23.0 * 0.45, darkConfig.g.bend, 1e-9)
-        assertEquals(1.85 * 0.45, darkConfig.g.bandWidth, 1e-9)
-        assertEquals(0.45 * 0.45, darkConfig.g.lobeSpacing, 1e-9)
-        assertEquals(0.7 * 0.45, darkConfig.g.rangeHeight, 1e-9)
+        for (dark in listOf(true, false)) {
+            val config = micConfig(dark, reducedMotion = false)
+            assertEquals(0.18, config.idle, 1e-9)
+            assertEquals(1.0, config.g.scale, 1e-9)
+            assertEquals(1.2, config.g.reach, 1e-9)
+            assertEquals(1.5, config.g.spread, 1e-9)
+            assertEquals(120.0, config.g.flow, 1e-9)
+            assertEquals(8.0, config.g.bend, 1e-9)
+            assertEquals(1.85, config.g.bandWidth, 1e-9)
+            assertEquals(0.45, config.g.lobeSpacing, 1e-9)
+            assertEquals(0.7, config.g.rangeHeight, 1e-9)
+        }
         assertEquals(1.35, darkConfig.brightness, 1e-9)
         assertEquals(1.5, darkConfig.saturation, 1e-9)
         assertEquals(0.0, darkConfig.g.coreLight, 1e-9)
@@ -52,38 +57,43 @@ class VoiceBeamEffectTest {
     }
 
     @Test
-    fun allSevenRainbowLobesSitInsideTheUnBlockPill() {
-        // Half the pill's straight run: the lobe centres stay clear of its rounded ends.
-        val radius = (DesignTokens.EditorChrome.unBlockExtendedWidth - DesignTokens.EditorChrome.fabSize).value / 2.0
+    fun speechSpreadsRainbowLobesAcrossBothEndsAndTheCentre() {
+        val halfWidth = DesignTokens.EditorChrome.unBlockExtendedWidth.value / 2.0
+        val tolerance = DesignTokens.Radius.pill.value / 2.0
+        val speech = VoiceMemoService.normalizeAmplitude(6000).toDouble()
         for (dark in listOf(true, false)) {
-            val engine = VoiceBeamEngine()
-            val frame = engine.step(0.0, rawInputLevel = 0.0, active = true, config = micConfig(dark, reducedMotion = true))
-            frame.lobeX.forEachIndexed { i, x ->
-                assertTrue("lobe $i at ${x}dp falls outside the pill's ${radius}dp half-run", abs(x) < radius)
+            val config = micConfig(dark, reducedMotion = true)
+            for (level in listOf(0.55, speech)) {
+                val frame = settle(config, level)
+                // The renderer scales each centre before clipping the glow to the capsule.
+                val centres = frame.lobeX.map { it * frame.w }
+                for (target in listOf(-halfWidth, 0.0, halfWidth)) {
+                    assertTrue("No lobe near $target at $level: $centres", centres.any { abs(it - target) < tolerance })
+                }
+                val distinct = frame.colors.map { rgb -> rgb.joinToString { c -> "%.2f".format(c) } }.toSet()
+                assertEquals("each lobe keeps its own palette colour", VoiceBeamStyle.lobes.size, distinct.size)
             }
-            val distinct = frame.colors.map { rgb -> rgb.joinToString { c -> "%.2f".format(c) } }.toSet()
-            assertEquals("each lobe keeps its own palette colour", VoiceBeamStyle.lobes.size, distinct.size)
         }
     }
 
     @Test
-    fun speechSwellsTheUnBlockGlowWhileRoomNoiseStaysCalmAtTheBottom() {
+    fun speechSwellsTheUnBlockGlowFromTheMeterFloor() {
         // Real path: MediaRecorder peak -> VoiceMemoService.normalizeAmplitude -> engine.
-        val roomNoise = VoiceMemoService.normalizeAmplitude(150).toDouble() // about -47 dBFS
+        val floor = VoiceMemoService.normalizeAmplitude(33).toDouble() // about -60 dBFS
         val speech = VoiceMemoService.normalizeAmplitude(6000).toDouble() // about -15 dBFS
         val pillHeight = DesignTokens.EditorChrome.fabSize.value.toDouble()
 
         for (dark in listOf(true, false)) {
             val config = micConfig(dark, reducedMotion = true)
-            val silent = settle(config, roomNoise)
+            val silent = settle(config, floor)
             val loud = settle(config, speech)
             // How far the glow's range ellipse climbs from the pill's bottom edge.
             val silentTop = 64.0 * config.g.rangeHeight * silent.h + silent.lift
             val loudTop = 64.0 * config.g.rangeHeight * loud.h + loud.lift
 
-            assertEquals("room noise is gated to silence", 0.0, silent.level, 1e-9)
+            assertEquals("meter floor is gated to silence", 0.0, silent.level, 1e-9)
             assertTrue("speech level ${loud.level} should be near full", loud.level > 0.8)
-            assertTrue("silent glow $silentTop dp should stay in the bottom third", silentTop < pillHeight / 3.0)
+            assertTrue("silent glow $silentTop dp should stay in the bottom half", silentTop < pillHeight / 2.0)
             assertTrue("speaking glow $loudTop dp should climb past the middle", loudTop > pillHeight / 2.0)
             assertTrue("speech should raise the glow ${loudTop / silentTop}x", loudTop > silentTop * 2.5)
             assertTrue("speech should at least treble the glow opacity", loud.glow > silent.glow * 3.0)
@@ -115,9 +125,9 @@ class VoiceBeamEffectTest {
             engine.step(timeSeconds = t, rawInputLevel = 1.0, active = true, config = config)
         }
         val peakAfterAttack = engine.frame.level
-        assertTrue("0.095s attack should rise past 0.75 within 167ms, got $peakAfterAttack", peakAfterAttack > 0.75)
+        assertTrue("0.12s attack should rise past 0.75 within 167ms, got $peakAfterAttack", peakAfterAttack > 0.75)
 
-        // Step 10 frames (~167ms) at silence: 0.86s release decays much more slowly.
+        // Step 10 frames (~167ms) at silence: 0.45s release decays much more slowly.
         repeat(10) {
             t += 1.0 / 60.0
             engine.step(timeSeconds = t, rawInputLevel = 0.0, active = true, config = config)
@@ -151,6 +161,15 @@ class VoiceBeamEffectTest {
         }
         assertFalse(engine.isVisible)
         assertEquals(0.0, engine.frame.presence, 1e-6)
+    }
+
+    @Test
+    fun speechMovesTheLobesWhenMotionIsEnabled() {
+        val engine = VoiceBeamEngine()
+        val config = micConfig(dark = true, reducedMotion = false)
+        val start = engine.step(0.0, 0.6, true, config).lobeX[0]
+        repeat(10) { engine.step((it + 1) / 30.0, 0.6, true, config) }
+        assertTrue(abs(engine.frame.lobeX[0] - start) > 10.0)
     }
 
     @Test
