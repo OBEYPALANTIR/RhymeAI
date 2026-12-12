@@ -54,6 +54,22 @@ class RealDriveClientTest {
     fun stop() = socket.close()
 
     @Test
+    fun multipartUploadSendsFixedLengthFramingAndTheWholeRecording() = runBlocking {
+        serve { 200 to """{"id":"uploaded"}""" }
+        val content = "recording\r\n".repeat(4096)
+        val id = RealDriveClient("$base/drive", "$base/upload", "$base/revoke")
+            .uploadNewFile("token", "take.m4a", "audio/mp4", content.toByteArray(), emptyMap())
+        assertEquals("uploaded", id)
+        val boundary = "--rhymeai_boundary_g91hf"
+        val metadata = """{"name":"take.m4a","parents":["appDataFolder"],"mimeType":"audio/mp4"}"""
+        assertEquals(
+            "$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
+                "$boundary\r\nContent-Type: audio/mp4\r\n\r\n$content\r\n$boundary--\r\n",
+            requests.single().body
+        )
+    }
+
+    @Test
     fun listingFollowsEveryPageAndKeepsAppProperties() = runBlocking {
         serve { request ->
             200 to if ("pageToken=" !in request.target) {

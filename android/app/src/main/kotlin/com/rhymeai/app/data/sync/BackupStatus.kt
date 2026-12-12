@@ -79,6 +79,7 @@ internal fun backupFailureReason(result: SyncResult): String = when (result) {
     is SyncResult.AuthorizationFailed -> result.reason
     SyncResult.CorruptRemote -> BackupManifest.DAMAGED_MESSAGE
     SyncResult.UnsupportedVersion -> "This backup was made by a newer version of Writers Block. Update the app to use it."
+    SyncResult.LocalStorageError -> "Could not read or write files on this device. Check available storage and try again."
     is SyncResult.NetworkError -> "Backup failed: ${result.message}"
     is SyncResult.UnknownError -> "Backup failed: ${result.cause.message ?: "unexpected error"}"
     is SyncResult.Success, is SyncResult.AuthorizationRequired, SyncResult.NoBackup, SyncResult.WrongPassphrase ->

@@ -233,7 +233,6 @@ import com.rhymeai.app.ui.motion.rememberPressScale
 import com.rhymeai.app.util.SectionMap
 import com.rhymeai.app.util.SyllableCounter
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -265,6 +264,11 @@ private const val FAKE_RECORDING_LEVEL_EXTRA = "com.rhymeai.app.FAKE_RECORDING_L
 
 internal fun compactEditorStats(wordCount: Int, syllableCount: Int): String =
     "${wordCount}w · ${syllableCount}s"
+
+// Keep motion mounted through edits with no remaining word spans, so deletions can fade.
+internal fun syllableUnderlinesActive(
+    focusMode: Boolean, syllables: Boolean, rhymes: Boolean, lyrics: String, rewriting: Boolean
+): Boolean = !focusMode && syllables && rhymes && lyrics.isNotEmpty() && !rewriting
 
 internal fun historyControlsVisible(
     editorActionsVisible: Boolean,
@@ -1297,17 +1301,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     .coerceAtLeast(1)
                 val activeRangeStart = activeEditorRange.min.coerceIn(0, activeEditorText.length)
                 val activeRangeEnd = activeEditorRange.max.coerceIn(0, activeEditorText.length)
-                val cursorVisualLine = remember(
-                    activeEditorText,
-                    activeRangeStart,
-                    estimatedCharsPerLine
-                ) {
-                    estimateCursorVisualLine(
-                        text = activeEditorText,
-                        cursor = activeRangeStart,
-                        charsPerLine = estimatedCharsPerLine
-                    )
-                }
                 val topContentPaddingPx = with(density) { topContentPadding.roundToPx() }
                 val resolvedMetadataHeightPx = metadataHeightPx.takeIf { it > 0 }
                     ?: with(density) { DesignTokens.Editor.metadataLineHeight.roundToPx() }
@@ -1323,7 +1316,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     textLayoutResult = lyricsTextLayout,
                     text = activeEditorText,
                     range = TextRange(activeRangeStart, activeRangeEnd),
-                    fallbackTopPx = cursorVisualLine * lineHeightPx,
+                    charsPerLine = estimatedCharsPerLine,
                     lineHeightPx = lineHeightPx
                 )
                 val activeRangeContentTopY = lyricsTopPx + activeRangeInLyricsPx.top
@@ -1502,10 +1495,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         viewModel.lyrics.isNotEmpty() &&
                         !viewModel.hasActiveRewrite
                     // Underlines only when rhyme coloring owns the foreground; otherwise syllables tint the word itself.
-                    val syllableUnderlineActive = !focusMode && viewModel.isSyllableColoringEnabled &&
-                        viewModel.isRhymeHighlightEnabled &&
-                        viewModel.lyrics.isNotEmpty() &&
-                        !viewModel.hasActiveRewrite
+                    val syllableUnderlineActive = syllableUnderlinesActive(
+                        focusMode, viewModel.isSyllableColoringEnabled, viewModel.isRhymeHighlightEnabled,
+                        viewModel.lyrics, viewModel.hasActiveRewrite
+                    )
                     // Center glyphs in the 28sp line box and drop legacy font padding so the
                     // cursor, placeholder, and color overlays all share one vertical metric.
                     val lyricsTextStyle = TextStyle(
@@ -1518,19 +1511,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         ),
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     )
-                    val syllableUnderlineGap = with(density) { DesignTokens.Editor.syllableUnderlineGap.toPx() }
-                    val syllableUnderlineWidth = with(density) { DesignTokens.Editor.syllableUnderlineWidth.toPx() }
                     val syllableIsDark = LocalAppAppearance.current.isDark
-                    val syllableUnderlineAnalysis = remember(viewModel.lyrics, syllableUnderlineActive) {
-                        analyzeSyllableUnderlines(
-                            text = viewModel.lyrics,
-                            enabled = syllableUnderlineActive
-                        )
-                    }
-                    val syllableUnderlineSpans = remember(syllableUnderlineAnalysis, syllableIsDark) {
-                        colorSyllableUnderlines(syllableUnderlineAnalysis, syllableIsDark)
-                    }
-                    val syllableUnderlineMotion = rememberSyllableUnderlineMotion(viewModel.openRevision)
                     val inlineRewriteRange = viewModel.inlineRewriteRange
                     val rewriteHighlightRange = if (viewModel.hasActiveRewrite) {
                         inlineRewriteRange
@@ -1659,23 +1640,32 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             }
                         )
                         }
-                        // Over the field in its own layer: an easing underline redraws only itself, never the
-                        // whole lyric's text. It sits below each row, clear of the glyphs and the cursor.
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer()
-                                .syllableUnderlines(
-                                    text = viewModel.lyrics,
-                                    spans = syllableUnderlineSpans,
-                                    motion = syllableUnderlineMotion,
-                                    animate = animationsEnabled,
-                                    // Read at draw time: the field's layout for this frame's text, not the last one.
-                                    textLayoutResult = { lyricsTextLayout },
-                                    underlineGap = syllableUnderlineGap,
-                                    strokeWidth = syllableUnderlineWidth
-                                )
-                        )
+                        if (syllableUnderlineActive) {
+                            val analysis = remember(viewModel.lyrics) {
+                                analyzeSyllableUnderlines(viewModel.lyrics, enabled = true)
+                            }
+                            val spans = remember(analysis, syllableIsDark) {
+                                colorSyllableUnderlines(analysis, syllableIsDark)
+                            }
+                            val motion = rememberSyllableUnderlineMotion(viewModel.openRevision)
+                            // Over the field in its own layer: an easing underline redraws only itself, never the
+                            // whole lyric's text. It sits below each row, clear of the glyphs and the cursor.
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer()
+                                    .syllableUnderlines(
+                                        text = viewModel.lyrics,
+                                        spans = spans,
+                                        motion = motion,
+                                        animate = animationsEnabled,
+                                        // Read at draw time: the field's layout for this frame's text, not the last one.
+                                        textLayoutResult = { lyricsTextLayout },
+                                        underlineGap = with(density) { DesignTokens.Editor.syllableUnderlineGap.toPx() },
+                                        strokeWidth = with(density) { DesignTokens.Editor.syllableUnderlineWidth.toPx() }
+                                    )
+                            )
+                        }
                     }
 
                     // Extra space lets the last line settle around the same point while typing.
@@ -1889,13 +1879,14 @@ private fun selectedTextVerticalRange(
     textLayoutResult: TextLayoutResult?,
     text: String,
     range: TextRange,
-    fallbackTopPx: Int,
+    charsPerLine: Int,
     lineHeightPx: Int
 ): TextVerticalRangePx {
-    val fallbackBottomPx = fallbackTopPx + lineHeightPx
-    val layout = textLayoutResult?.takeIf { it.layoutInput.text.text == text }
-        ?: return TextVerticalRangePx(fallbackTopPx, fallbackBottomPx)
-    if (text.isEmpty()) return TextVerticalRangePx(fallbackTopPx, fallbackBottomPx)
+    val layout = textLayoutResult
+    if (layout == null || text.isEmpty() || layout.layoutInput.text.text != text) {
+        val top = estimateCursorVisualLine(text, range.min, charsPerLine) * lineHeightPx
+        return TextVerticalRangePx(top, top + lineHeightPx)
+    }
 
     val textLength = text.length
     val start = range.min.coerceIn(0, textLength)
@@ -2154,16 +2145,17 @@ private fun UnBlockWordmark(
     }
 }
 
-private fun estimateCursorVisualLine(text: String, cursor: Int, charsPerLine: Int): Int {
-    val beforeCursor = text.take(cursor.coerceIn(0, text.length))
-    val lines = beforeCursor.split('\n')
-
-    val completedLines = lines.dropLast(1).sumOf { line ->
-        ceil(line.length.coerceAtLeast(1) / charsPerLine.toFloat()).toInt()
+internal fun estimateCursorVisualLine(text: String, cursor: Int, charsPerLine: Int): Int {
+    val end = cursor.coerceIn(0, text.length)
+    var lineStart = 0
+    var completed = 0
+    for (i in 0 until end) {
+        if (text[i] != '\n') continue
+        // An empty completed line still occupies one row.
+        completed += 1 + (i - lineStart - 1).coerceAtLeast(0) / charsPerLine
+        lineStart = i + 1
     }
-    val currentLineOffset = (lines.lastOrNull()?.length ?: 0) / charsPerLine
-
-    return completedLines + currentLineOffset
+    return completed + (end - lineStart) / charsPerLine
 }
 
 /**

@@ -1,5 +1,13 @@
 package com.rhymeai.app.service
 
+import com.rhymeai.app.data.model.TRASH_RETENTION_MILLIS
+import com.rhymeai.app.data.recording.RecordingCatalog
+import com.rhymeai.app.data.recording.RecordingFiles
+import com.rhymeai.app.data.recording.RecordingTransitions
+import com.rhymeai.app.data.sync.RecordingRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -54,6 +62,63 @@ class VoiceMemoServiceTest {
     fun formatMemoLabelIsNonEmptyForCurrentTime() {
         val label = VoiceMemoService.formatMemoLabel(System.currentTimeMillis())
         assertTrue(label.isNotBlank())
+    }
+
+    @Test
+    fun concurrentFormattingPreservesEachTimestampLabel() = runBlocking {
+        val times = List(80) { 1_700_000_000_000L + it * 88_260_000L }
+        val labels = times.associateWith(VoiceMemoService::formatMemoLabel)
+        assertEquals(times.size, labels.values.toSet().size)
+        repeat(8) { offset ->
+            launch(Dispatchers.Default) {
+                repeat(400) {
+                    val time = times[(it + offset) % times.size]
+                    assertEquals(labels.getValue(time), VoiceMemoService.formatMemoLabel(time))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun failedStartRemovesOnlyItsTakeAndMarker() {
+        val file = tempFolder.newFile("failed.m4a")
+        val marker = tempFolder.newFile("failed.m4a.take")
+        val other = tempFolder.newFile("waiting.m4a.take")
+        VoiceMemoService.discardUnstartedTake(file)
+        assertFalse(file.exists())
+        assertFalse(marker.exists())
+        assertTrue(other.exists())
+    }
+
+    @Test
+    fun memoSnapshotExcludesActiveTakeAndRefreshesRenamedPaths() = runBlocking {
+        val root = tempFolder.root
+        val dir = RecordingFiles.memoDirectory(root, "p").apply { mkdirs() }
+        val recording = File(dir, "active.m4a").apply { createNewFile() }
+        File(dir, "other.take").createNewFile()
+        val file = File(dir, "idea.m4a").apply { writeText("idea") }
+        assertEquals(listOf(file to "voice-memos/p/idea.m4a"), VoiceMemoService.memoPaths(root, dir, recording))
+        val catalog = object : RecordingCatalog {
+            var rows = emptyList<RecordingRecord>()
+            override suspend fun recordingRecords() = rows
+            override suspend fun updateRecordingRecords(transform: (List<RecordingRecord>) -> List<RecordingRecord>) {
+                rows = transform(rows)
+            }
+        }
+        RecordingTransitions.snapshot(catalog, root, emptySet(), setOf("p"))
+        val (adopted, path) = VoiceMemoService.memoPaths(root, dir, recording).single()
+        assertFalse(file.exists())
+        assertEquals("idea", adopted.readText())
+        assertEquals(catalog.rows.single().path, path)
+    }
+
+    @Test
+    fun trashDeadlinesUseCatalogOrLegacyMetadataWithoutOpeningAudio() {
+        val file = tempFolder.newFile("1700__take.m4a")
+        val record = RecordingRecord("id", "p", "idea.m4a", 100L, "digest", 100, RecordingRecord.RECORDED, trashedAt = 3000L)
+        assertEquals(3000L + TRASH_RETENTION_MILLIS, VoiceMemoService.trashedMemoFromFile(file, "p", record)?.deleteAfter)
+        assertEquals(1700L + TRASH_RETENTION_MILLIS, VoiceMemoService.trashedMemoFromFile(file, "p", null)?.deleteAfter)
+        assertEquals(null, VoiceMemoService.trashedMemoFromFile(tempFolder.newFile("unknown.m4a"), "p", null))
     }
 
     @Test

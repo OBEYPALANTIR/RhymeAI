@@ -499,6 +499,15 @@ object SyncMerger {
         }
     }
 
+    // Match Apple's text ordering when neither edit time wins. Only active repairs prefer smaller text.
+    private fun winsEdit(candidate: SongProject, held: SongProject, inTrash: Boolean): Boolean {
+        if (candidate.updatedAt != held.updatedAt || candidate.precedenceRepaired != held.precedenceRepaired) {
+            return supersedes(candidate.updatedAt, candidate.precedenceRepaired, held.updatedAt, held.precedenceRepaired)
+        }
+        val order = compareValuesBy(candidate, held, SongProject::title, SongProject::lyrics, SongProject::theme)
+        return if (candidate.precedenceRepaired && !inTrash) order < 0 else order > 0
+    }
+
     private fun mergeProjects(
         local: List<SongProject>,
         remote: List<SongProject>
@@ -509,7 +518,7 @@ object SyncMerger {
         }
         for (project in remote) {
             val existing = byId[project.id]
-            if (existing == null || supersedes(project.updatedAt, project.precedenceRepaired, existing.updatedAt, existing.precedenceRepaired)) {
+            if (existing == null || winsEdit(project, existing, inTrash = false)) {
                 byId[project.id] = project
             }
         }
@@ -539,7 +548,7 @@ object SyncMerger {
             }
             // A38: the Trash time and the song inside are settled independently, each by its own flag.
             val trash = if (supersedes(entry.deletedAt, entry.deletedAtRepaired, existing.deletedAt, existing.deletedAtRepaired)) entry else existing
-            val song = if (supersedes(entry.project.updatedAt, entry.project.precedenceRepaired, existing.project.updatedAt, existing.project.precedenceRepaired)) entry.project else existing.project
+            val song = if (winsEdit(entry.project, existing.project, inTrash = true)) entry.project else existing.project
             byId[entry.project.id] = trash.copy(project = song)
         }
         return byId.values.toList()

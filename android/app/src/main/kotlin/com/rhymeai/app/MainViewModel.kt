@@ -344,6 +344,60 @@ internal fun sanitizedTitle(title: String): String = title.filterNot { it == '\n
 
 data class SuggestionInsertion(val id: Long, val range: TextRange, val lyrics: String)
 
+internal inline fun <T> recoverStorageFailure(fallback: () -> T, block: () -> T): T = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    fallback()
+}
+
+internal suspend fun nextTrashExpiry(
+    now: Long, projectExpiry: Long?, memoExpiry: suspend () -> Long?, oneLinerExpiry: suspend () -> Long?
+): Long? {
+    val memo = recoverStorageFailure({ null }) { memoExpiry() }?.takeIf { it > now }
+    val line = recoverStorageFailure({ null }) { oneLinerExpiry() }
+    return listOfNotNull(projectExpiry, memo, line).minOrNull()
+}
+
+internal data class LaunchSettings(
+    val provider: AIProvider = AIProvider.LOCAL,
+    val model: AIModel = AIModel.LOCAL_MODEL,
+    val consents: Set<String> = emptySet(),
+    val keyPresence: Map<String, Boolean> = emptyMap(),
+    val toggles: ProjectRepository.EditorToggles = ProjectRepository.EditorToggles()
+)
+
+internal suspend fun ProjectRepository.loadLaunchSettings(onFailure: () -> Unit): LaunchSettings =
+    recoverStorageFailure({
+        onFailure()
+        LaunchSettings()
+    }) {
+        ensureApiKeysMigrated()
+        val presence = withContext(Dispatchers.IO) { apiKeySnapshot().mapValues { it.value.isNotEmpty() } }
+        val provider = AIProvider.fromName(selectedProviderFlow.first())
+        val modelId = modelIdFlow.first()
+        val models = AIModel.modelsForProvider(provider)
+        LaunchSettings(
+            provider = provider,
+            model = models.find { it.id == modelId } ?: models.first(),
+            consents = cloudAIConsentsFlow.first(),
+            keyPresence = presence,
+            toggles = editorTogglesFlow.first()
+        )
+    }
+
+internal suspend fun ProjectRepository.saveKeyAndPublishPresence(
+    provider: AIProvider, key: String, publish: (Boolean) -> Unit
+) {
+    saveApiKey(provider.name, key)
+    publish(key.isNotEmpty())
+}
+
+internal fun authorizeRewrite(authorize: (String, () -> Unit) -> Boolean, start: () -> Unit) {
+    if (authorize("rewrite", start)) start()
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         private const val AUTOSAVE_DEBOUNCE_MILLIS = 450L
@@ -1685,7 +1739,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 backupStatus = BackupStatus.Connected(lastBackupAt)
                 false
             }
-            SyncResult.NotConfigured, SyncResult.CorruptRemote, SyncResult.UnsupportedVersion -> {
+            SyncResult.NotConfigured, SyncResult.CorruptRemote, SyncResult.UnsupportedVersion, SyncResult.LocalStorageError -> {
                 backupStatus = BackupStatus.Failed(backupFailureReason(result), lastBackupAt)
                 false
             }
@@ -1916,12 +1970,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            _appAppearance = runCatching { repo.appearanceFlow.first() }
-                .getOrDefault(AppAppearance.INK)
+            var settingsReadFailed = false
+            fun settingsFailed() { settingsReadFailed = true }
+            suspend fun <T> Flow<T>.firstOrDefault(default: T): T = recoverStorageFailure({
+                settingsFailed()
+                default
+            }) { first() }
+
+            _appAppearance = repo.appearanceFlow.firstOrDefault(AppAppearance.INK)
             appearanceLoaded = true
-            _dominantHand = runCatching { repo.dominantHandFlow.first() }.getOrDefault(DominantHand.RIGHT)
-            oneLinerInstantAction = runCatching { repo.oneLinerInstantActionFlow.first() }
-                .getOrDefault(OneLinerInstantAction.KEYBOARD)
+            _dominantHand = repo.dominantHandFlow.firstOrDefault(DominantHand.RIGHT)
+            oneLinerInstantAction = repo.oneLinerInstantActionFlow.firstOrDefault(OneLinerInstantAction.KEYBOARD)
             LaunchTestHooks.beforeLoading?.await()
             var established = false
             try {
@@ -1963,24 +2022,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     purgeExpiredTrashedProjects()
                     scheduleTrashPurge()
                 }
-                val savedProjectId = if (established) repo.currentProjectIdFlow.first() else null
+                val settings = repo.loadLaunchSettings(::settingsFailed)
+                apiKeyPresence = settings.keyPresence
+                cloudAIConsents = settings.consents
+                selectedProvider = settings.provider
+                selectedModel = settings.model
+                recoverStorageFailure(::settingsFailed) { restoreSavedLocalModels() }
+                val toggles = settings.toggles
 
-                // Load API keys, provider, and model. The key values themselves are
-                // never copied into Compose state — we only record which providers
-                // have a non-empty key so the UI can show a "configured" badge.
-                repo.ensureApiKeysMigrated()
-                apiKeyPresence = repo.apiKeySnapshot().mapValues { it.value.isNotEmpty() }
-                cloudAIConsents = repo.cloudAIConsentsFlow.first()
-                val savedProvider = repo.selectedProviderFlow.first()
-                selectedProvider = AIProvider.fromName(savedProvider)
-                val savedModelId = repo.modelIdFlow.first()
-                selectedModel = AIModel.entries.find { it.id == savedModelId && it.provider == selectedProvider }
-                    ?: AIModel.modelsForProvider(selectedProvider).first()
-                restoreSavedLocalModels()
-
-                val (savedTitle, savedLyrics, savedTheme) = repo.editorStateFlow().first()
-                // Load persisted editor toggles — must happen before the editor is shown.
-                val toggles = repo.editorTogglesFlow.first()
+                // Keep the draft independent of credential failures, and never pair a blank fallback
+                // with a real song id if either half of the editor state is unreadable.
+                val (savedProjectId, draft) = recoverStorageFailure({
+                    settingsFailed()
+                    null to Triple("", "", "")
+                }) {
+                    val id = if (established) repo.currentProjectIdFlow.first() else null
+                    id to repo.editorStateFlow().first()
+                }
+                val (savedTitle, savedLyrics, savedTheme) = draft
+                if (settingsReadFailed) {
+                    persistenceError = listOfNotNull(
+                        persistenceError,
+                        "Some settings or saved keys could not be read. Check Settings and restart the app to try again."
+                    ).joinToString("\n")
+                }
                 // Load editor state, unless the user already started a draft while this loaded: that
                 // newer draft stays in the editor and is saved as its own song (never overwritten).
                 val startedMeanwhile = !showStartMenu || currentProjectId != null ||
@@ -2245,8 +2310,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // stays in sync. Runs on a background coroutine to avoid blocking the UI.
     // ---------------------------------------------------------------------------
 
-    fun persistEditorToggles() {
+    private fun saveSetting(message: String, save: suspend () -> Unit) {
         viewModelScope.launch {
+            recoverStorageFailure({
+                persistenceError = listOfNotNull(persistenceError, message).distinct().joinToString("\n")
+            }) { save() }
+        }
+    }
+
+    fun persistEditorToggles() {
+        saveSetting("Could not save editor settings. Try again.") {
             repo.saveEditorToggles(
                 ProjectRepository.EditorToggles(
                     useWholeSongContext = useWholeSongContext,
@@ -2342,7 +2415,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        rewriteRejectedCandidates = emptySet()
         beginRewrite(action, TextRange(start, end), original)
     }
 
@@ -2351,7 +2423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val range = rewriteRange ?: return
         val original = rewriteOriginal ?: return
         val rejectedPreview = rewritePreview?.let { setOf(it) }.orEmpty()
-        beginRewrite(action, range, original, rejectedPreview)
+        beginRewrite(action, range, original, rewriteRejectedCandidates + rejectedPreview)
     }
 
     private fun beginRewrite(
@@ -2359,22 +2431,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         range: TextRange,
         original: String,
         rejectedCandidates: Set<String> = emptySet()
-    ) {
+    ) = authorizeRewrite(::authorizeCloudAI) {
         rewriteRevision++
         rewriteJob?.cancel()
         pendingRewriteRange = null
         rewriteAction = action
         rewriteOriginal = original
         rewriteRange = range
-        rewriteRejectedCandidates = rewriteRejectedCandidates + rejectedCandidates + original
+        rewriteRejectedCandidates = rejectedCandidates + original
         rewritePreview = null
         rewriteError = null
         rewriteLoading = false
         if (selectedProvider == AIProvider.LOCAL && !localReady) {
             rewriteError = if (localModelLoading) "Wait for your local model to finish loading." else REWRITE_NEEDS_MODEL
-            return
+            return@authorizeRewrite
         }
-        if (!authorizeCloudAI("rewrite") { beginRewrite(action, range, original, rejectedCandidates) }) return
         rewriteLoading = true
         val revision = rewriteRevision
         val requestContext = editorAIContext()
@@ -3001,6 +3072,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleTrashPurge() {
         trashSchedulerJob?.cancel()
+        scheduledTrashPurgeAt = null
         trashSchedulerJob = viewModelScope.launch {
             val now = System.currentTimeMillis()
             val nextProjectExpiry = trashedProjects
@@ -3009,10 +3081,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Trashed recordings expire on their own clock; wake for whichever
             // comes first. Already-expired recordings are being purged by the
             // launch in purgeExpiredTrashedProjects, so only future expiries count.
-            val nextMemoExpiry = voiceMemoService.nextTrashedMemoExpiry()?.takeIf { it > now }
-            val nextOneLinerExpiry = runCatching { oneLinersStore.nextExpiry(now) }.getOrNull()
-            val nextDeleteAfter = listOfNotNull(nextProjectExpiry, nextMemoExpiry, nextOneLinerExpiry).minOrNull()
-                ?: return@launch
+            val nextDeleteAfter = nextTrashExpiry(
+                now, nextProjectExpiry, voiceMemoService::nextTrashedMemoExpiry, { oneLinersStore.nextExpiry(now) }
+            ) ?: return@launch
             scheduledTrashPurgeAt = nextDeleteAfter
             delay((nextDeleteAfter - now).coerceAtLeast(0L))
             trashSchedulerJob = null
@@ -3533,9 +3604,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveApiKey(provider: AIProvider, key: String) {
         cancelEditorAIWork()
-        apiKeyPresence = apiKeyPresence + (provider.name to key.isNotEmpty())
-        viewModelScope.launch {
-            repo.saveApiKey(provider.name, key)
+        saveSetting("Could not save the API key securely. Try again.") {
+            repo.saveKeyAndPublishPresence(provider, key) { present ->
+                apiKeyPresence = apiKeyPresence + (provider.name to present)
+            }
             cancelEditorAIWork()
         }
     }
@@ -3576,7 +3648,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedModel = models.first()
         }
         val modelId = selectedModel.id
-        viewModelScope.launch {
+        saveSetting("Could not save the provider and model. Try again.") {
             repo.saveSelectedProvider(provider.name)
             repo.saveModelId(modelId)
         }
@@ -3606,7 +3678,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveModel(model: AIModel) {
         modelChoiceRevision++
         selectedModel = model
-        viewModelScope.launch {
+        saveSetting("Could not save the model. Try again.") {
             repo.saveModelId(model.id)
         }
     }
@@ -3707,7 +3779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         savedLocalModels = (savedLocalModels.filterNot { it.id == model.id } + model)
             .sortedBy { it.displayName.lowercase() }
-        viewModelScope.launch {
+        saveSetting("Could not save the local model settings. Try again.") {
             persistSavedLocalModels()
             LocalModelTestHooks.beforeRegistrationSelectionWrite?.await()
             // A delete may have cleared the selection meanwhile; its explicit none must stay.
@@ -3777,7 +3849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ticket: LocalModelOperationGate.Ticket
     ) {
         selectedLocalModelId = model.id
-        viewModelScope.launch { repo.saveSelectedLocalModelId(model.id) }
+        saveSetting("Could not save the local model selection. Try again.") { repo.saveSelectedLocalModelId(model.id) }
         saveProvider(AIProvider.LOCAL)
         saveModel(AIModel.LOCAL_MODEL)
         startLocalModelLoad(file.absolutePath, ticket)

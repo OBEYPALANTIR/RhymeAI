@@ -461,6 +461,16 @@ class BackupServiceTest {
     }
 
     @Test
+    fun localCommitFailureNamesDeviceStorageAndLeavesTheLibraryAlone() = runBlocking {
+        putRemote(SyncBlob(projects = listOf(song("remote"))))
+        val result = service.restore(repository) { throw java.io.IOException("private/path") }
+        assertIs<SyncResult.LocalStorageError>(result)
+        assertTrue("storage" in backupFailureReason(result))
+        assertFalse("private/path" in backupFailureReason(result))
+        assertTrue(repository.projectsFlow.first().isEmpty())
+    }
+
+    @Test
     fun aRestoreWhoseDownloadFailsPartWayPlacesNothingHalfAndARetryPlacesEachRecordingOnce() = runBlocking<Unit> {
         // T6.42: the real restore, with a failure injected inside its transfer.
         val takes = List(3) { "take $it".toByteArray() }
