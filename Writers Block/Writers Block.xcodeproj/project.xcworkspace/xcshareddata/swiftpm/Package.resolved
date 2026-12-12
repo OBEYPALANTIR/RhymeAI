@@ -1,11 +1,12 @@
 {
-  "originHash" : "97dfa4766e780d792db7f4371d51ab9895ff4289e942f25a62bfbfd0dc68df3b",
+  "originHash" : "b13e9a2e809bfe4992a72fa1e2bff681281cdc136023c29d67cc76802efb8a2b",
   "pins" : [
     {
       "identity" : "libraries.dev",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Jakubantalik/Libraries.dev",
       "state" : {
+        "branch" : "main",
         "revision" : "9194b0e215390773abbc753da506b35a081ad501"
       }
     }

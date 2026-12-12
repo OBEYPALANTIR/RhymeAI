@@ -1813,7 +1813,6 @@ struct EditorUnBlockButton: View {
             .opacity(isRecordingCurrentSong ? 0 : 1)
             .scaleEffect(isRecordingCurrentSong && !reduceMotion ? EditorViewConstants.UnBlockChrome.transitionScale : 1)
             .blur(radius: isRecordingCurrentSong && !reduceMotion ? 6 : 0)
-            .rhymeAnimation(RhymeAITokens.Motion.settle, value: isRecordingCurrentSong)
             .foregroundStyle(appearance.palette.primaryInk)
             .padding(.vertical, RhymeAITokens.Spacing.sm)
             .padding(.horizontal, RhymeAITokens.Spacing.md)
@@ -1826,12 +1825,12 @@ struct EditorUnBlockButton: View {
             .background {
                 RecordingVoiceGlow(
                     service: service,
-                    active: isRecordingCurrentSong,
-                    cornerRadius: Double(RhymeAITokens.Touch.comfortable / 2)
+                    active: isRecordingCurrentSong
                 )
                 .clipShape(Capsule(style: .circular))
                 .frostedChromePill()
             }
+            .rhymeAnimation(.easeInOut(duration: RhymeAITokens.Motion.settleDuration), value: isRecordingCurrentSong)
         }
         .buttonStyle(.rhymePress)
         .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
