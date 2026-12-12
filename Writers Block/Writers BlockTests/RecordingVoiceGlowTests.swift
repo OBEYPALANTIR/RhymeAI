@@ -19,8 +19,8 @@ struct RecordingVoiceGlowTests {
     private static func config(dark: Bool) -> VoiceGlowConfig {
         VoiceGlowConfig(
             type: RecordingVoiceGlow.type,
-            options: RecordingVoiceGlow.options,
-            dark: dark,
+            options: dark ? RecordingVoiceGlow.options : RecordingVoiceGlow.lightOptions,
+            dark: true,
             colorVariant: .colorful,
             cornerRadius: Double(pillSize.height / 2),
             reducedMotion: true
@@ -40,10 +40,6 @@ struct RecordingVoiceGlowTests {
             )
         }
         return frame
-    }
-
-    @Test func timerBackingKeepsDigitsLegibleWithoutCoveringTheGlow() {
-        #expect(RecordingVoiceGlow.timerBackingOpacity == 0.85)
     }
 
     @Test func speechSwellsTheUnBlockGlowWhileRoomNoiseStaysCalmAtTheBottom() {

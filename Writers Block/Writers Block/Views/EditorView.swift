@@ -200,7 +200,7 @@ struct EditorView: View {
             }
         }
         // Only a take held by an interruption (or the notice that one ended it) shows a
-        // bar; otherwise the mic pill or the Live Activity carries the take.
+        // bar; otherwise the editor or the Live Activity carries the take.
         .voiceMemoRecordingBar()
         .onChange(of: viewModel.recordingSongOpenCount) { _, _ in
             projectDrawerOpen = false
@@ -364,7 +364,7 @@ struct EditorView: View {
             && !shouldShowRewriteChipBar && !isRecordingCurrentSong
     }
 
-    /// A take is recording into the open song, so its full mic pill is on screen.
+    /// A take is recording into the open song, so its recording glow is on screen.
     private var isRecordingCurrentSong: Bool {
         Self.isRecordingCurrentSong(
             isRecording: viewModel.voiceMemoService.isRecording,
@@ -539,7 +539,7 @@ struct EditorView: View {
     }
 
     /// 'Recording in "<Song>"' with Open (go to that song) and Stop (stop and save
-    /// the take). The recording pill stays on the recording song's own editor.
+    /// the take). The recording glow stays on the recording song's own editor.
     private func recordingElsewhereToast(target: RecordingElsewhereToastTarget) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "record.circle")
@@ -624,54 +624,14 @@ struct EditorView: View {
     }
 
     private var unblockButton: some View {
-        Button {
-            presentAssistant()
-        } label: {
-            HStack(spacing: usesCompactControlChrome ? 0 : RhymeAITokens.Spacing.xs) {
-                Image(systemName: inlineAssistantIsOpen ? "sidebar.right" : "pencil")
-                    .font(.system(size: EditorViewConstants.ControlChrome.iconSize, weight: .semibold))
-                if inlineAssistantIsOpen && !usesCompactControlChrome {
-                    Text("Hide AI")
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: true, vertical: true)
-                } else if !usesCompactControlChrome {
-                    // While this song records, the live timer takes the wordmark's place.
-                    ZStack {
-                        UnBlockWordmark()
-                            .fixedSize(horizontal: true, vertical: true)
-                            .opacity(isRecordingCurrentSong ? 0 : 1)
-                        if isRecordingCurrentSong {
-                            RecordingTimerLabel(elapsed: viewModel.voiceMemoService.recordingElapsed)
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
-                    .clipped()
-                    .rhymeAnimation(RhymeAITokens.Motion.recording, value: isRecordingCurrentSong)
-                }
-            }
-            .foregroundStyle(appearance.palette.primaryInk)
-            .padding(.vertical, RhymeAITokens.Spacing.sm)
-            .padding(.horizontal, RhymeAITokens.Spacing.md)
-            .frame(
-                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
-                minHeight: RhymeAITokens.Touch.comfortable
-            )
-            // The sound-reactive rainbow sits above the frost fill and under the
-            // hairline, clipped to the pill, while a take records into this song.
-            .background {
-                RecordingVoiceGlow(
-                    service: viewModel.voiceMemoService,
-                    active: isRecordingCurrentSong,
-                    cornerRadius: Double(RhymeAITokens.Touch.comfortable / 2)
-                )
-                .clipShape(Capsule(style: .circular))
-                .frostedChromePill()
-            }
-        }
-        .buttonStyle(.rhymePress)
-        .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
-        .accessibilityIdentifier("unblockButton")
+        EditorUnBlockButton(
+            service: viewModel.voiceMemoService,
+            isRecordingCurrentSong: isRecordingCurrentSong,
+            inlineAssistantIsOpen: inlineAssistantIsOpen,
+            usesCompactControlChrome: usesCompactControlChrome,
+            flexibleWordmark: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize,
+            presentAssistant: presentAssistant
+        )
     }
 
     private var inlineAssistantIsOpen: Bool {
@@ -1819,6 +1779,64 @@ private struct InlineRewriteReviewBar: View {
             return "Previewing \(action.label)"
         }
         return action.label
+    }
+}
+
+struct EditorUnBlockButton: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let service: VoiceMemoService
+    let isRecordingCurrentSong: Bool
+    let inlineAssistantIsOpen: Bool
+    var usesCompactControlChrome = false
+    var flexibleWordmark = false
+    let presentAssistant: () -> Void
+
+    var body: some View {
+        Button {
+            presentAssistant()
+        } label: {
+            HStack(spacing: usesCompactControlChrome ? 0 : RhymeAITokens.Spacing.xs) {
+                Image(systemName: inlineAssistantIsOpen ? "sidebar.right" : "pencil")
+                    .font(.system(size: EditorViewConstants.ControlChrome.iconSize, weight: .semibold))
+                if inlineAssistantIsOpen && !usesCompactControlChrome {
+                    Text("Hide AI")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: true)
+                } else if !usesCompactControlChrome {
+                    UnBlockWordmark()
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(width: flexibleWordmark ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
+                        .clipped()
+                }
+            }
+            .opacity(isRecordingCurrentSong ? 0 : 1)
+            .scaleEffect(isRecordingCurrentSong && !reduceMotion ? EditorViewConstants.UnBlockChrome.transitionScale : 1)
+            .blur(radius: isRecordingCurrentSong && !reduceMotion ? 6 : 0)
+            .rhymeAnimation(RhymeAITokens.Motion.settle, value: isRecordingCurrentSong)
+            .foregroundStyle(appearance.palette.primaryInk)
+            .padding(.vertical, RhymeAITokens.Spacing.sm)
+            .padding(.horizontal, RhymeAITokens.Spacing.md)
+            .frame(
+                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
+                minHeight: RhymeAITokens.Touch.comfortable
+            )
+            // The sound-reactive rainbow sits above the frost fill and under the
+            // hairline, clipped to the pill, while a take records into this song.
+            .background {
+                RecordingVoiceGlow(
+                    service: service,
+                    active: isRecordingCurrentSong,
+                    cornerRadius: Double(RhymeAITokens.Touch.comfortable / 2)
+                )
+                .clipShape(Capsule(style: .circular))
+                .frostedChromePill()
+            }
+        }
+        .buttonStyle(.rhymePress)
+        .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
+        .accessibilityValue(isRecordingCurrentSong ? "Recording" : "")
+        .accessibilityIdentifier("unblockButton")
     }
 }
 

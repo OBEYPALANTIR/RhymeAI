@@ -88,13 +88,10 @@ internal val RecordingVoiceBeamOptions = VoiceBeamOptions(
     idle = 0.3
 )
 
-/**
- * The recording glow uses the dark-theme preset on every appearance: its saturated
- * palette reads as a rainbow on the light frosted pill too, where the light theme's
- * pastel lobes and white epicentre wash read as a faint tint (compared on the
- * emulator). Matches iOS `RecordingVoiceGlow.theme`.
- */
-internal const val RecordingVoiceBeamDarkGlow = true
+// Keep the saturated spectrum on pale frost, with the light pill's opacity and band.
+internal val LightRecordingVoiceBeamOptions = RecordingVoiceBeamOptions.copy(
+    strength = 0.8, bandStrength = 2.0
+)
 
 /** Host presets from Libraries.dev `voice-glow` (`VoiceGlowType`); `mobile` is not ported. */
 internal enum class VoiceBeamType { STANDARD, PILL }

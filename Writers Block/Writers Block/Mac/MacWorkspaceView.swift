@@ -27,8 +27,7 @@ struct MacWorkspaceView: View {
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             detailPane
-                // The Mac has no mic pill or Live Activity: the bar shows every running
-                // take, and off the take's own song it offers Open Song.
+                // The bar keeps Stop and Open Song available away from the editor.
                 .voiceMemoRecordingBar(
                     displayedSong: workspace.detail == .editor && !viewModel.showWelcome ? viewModel.currentProjectId : nil,
                     onOpenSong: { workspace.openSong(id: $0, in: viewModel) }
@@ -100,8 +99,7 @@ struct MacWorkspaceView: View {
         } message: { message in
             Text(message)
         }
-        // Record with microphone access denied: the iOS mic button's alert,
-        // which the Mac's Recordings menu has no button to carry.
+        // Handle microphone denial for both the menu and the editor.
         .alert("Microphone Access Denied", isPresented: Bindable(viewModel.voiceMemoService).permissionDenied) {
             Button("Open System Settings") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
@@ -263,6 +261,38 @@ struct MacEditorDetail: View {
             titleFocusedOpen: $titleFocusedOpen,
             listKeepsFocusOnOpen: workspace.sidebarSelectedOpen == viewModel.editorOpen
         )
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !workspace.isFocusMode && !showsChipBar && !viewModel.hasActiveRewrite {
+                let service = viewModel.voiceMemoService
+                let state = FloatingMicButton.recordingState(
+                    isRecording: service.isRecording,
+                    recordingProjectId: service.recordingProjectId,
+                    projectId: viewModel.currentProjectId
+                )
+                HStack(spacing: RhymeAITokens.Spacing.sm) {
+                    EditorUnBlockButton(
+                        service: service,
+                        isRecordingCurrentSong: state == .recordingHere,
+                        inlineAssistantIsOpen: workspace.assistantVisible,
+                        presentAssistant: workspace.toggleAssistant
+                    )
+                    FloatingMicButton(
+                        service: service,
+                        projectId: viewModel.currentProjectId,
+                        recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
+                        ensureProjectId: { viewModel.ensureProjectForRecording() },
+                        onRecordingElsewhereTap: {
+                            if let id = service.recordingProjectId {
+                                workspace.openSong(id: id, in: viewModel)
+                            }
+                        }
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, RhymeAITokens.Spacing.md)
+                .padding(.bottom, RhymeAITokens.Spacing.sm)
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             RewriteAccessoryBar(isHidden: false, showsChipBar: showsChipBar, height: $accessoryHeight)
                 .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)

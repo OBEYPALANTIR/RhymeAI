@@ -23,16 +23,14 @@ struct RecordingVoiceGlow: View {
         return options
     }()
 
-    /// The live timer sits on a tight capsule behind its digits only, so the rainbow
-    /// stays visible around it; 85% canvas keeps the digits above 4.5:1 over any glow
-    /// colour. Matches Android `recordingTimerBackingAlpha`.
-    static let timerBackingOpacity: Double = 0.85
-
-    /// The dark-theme preset on every appearance: its saturated palette reads as a
-    /// rainbow on the light frosted pill too, where the light theme's pastel lobes and
-    /// white epicentre wash read as a faint tint. Matches Android
-    /// `RecordingVoiceBeamDarkGlow`.
-    static let theme: VoiceGlowTheme = .dark
+    // The light palette washes out on frosted chrome. Retain its strength and band
+    // with the saturated spectrum, matching Android's LightRecordingVoiceBeamOptions.
+    static let lightOptions: VoiceGlowOptions = {
+        var light = options
+        light.strength = 0.8
+        light.bandStrength = 2
+        return light
+    }()
 
     /// Delay before unmounting VoiceGlow after recording stops so its 0.5 s
     /// fade-out finishes without leaving its internal TimelineView ticking idle.
@@ -72,6 +70,7 @@ struct RecordingVoiceGlow: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.colorScheme) private var colorScheme
     let service: VoiceMemoService
     /// A take is recording into the open song.
     let active: Bool
@@ -96,9 +95,9 @@ struct RecordingVoiceGlow: View {
                         },
                         active: active,
                         colorVariant: .colorful,
-                        theme: Self.theme,
+                        theme: .dark,
                         cornerRadius: cornerRadius,
-                        options: Self.options
+                        options: colorScheme == .dark ? Self.options : Self.lightOptions
                     ) {
                         Color.clear
                     }
@@ -120,24 +119,5 @@ struct RecordingVoiceGlow: View {
                     mounted = false
                 }
             }
-    }
-}
-
-/// The live elapsed timer that takes the UnBlock wordmark's place while recording:
-/// tabular monospaced digits on a tight capsule behind the digits only.
-struct RecordingTimerLabel: View {
-    @Environment(\.appAppearanceStyle) private var appearance
-    let elapsed: TimeInterval
-
-    var body: some View {
-        Text(VoiceMemoRecordingBar.elapsedText(elapsed))
-            .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(appearance.palette.primaryInk)
-            .lineLimit(1)
-            .minimumScaleFactor(0.70)
-            .padding(.horizontal, RhymeAITokens.Spacing.xxs)
-            .padding(.vertical, 2)
-            .background(appearance.palette.canvas.opacity(RecordingVoiceGlow.timerBackingOpacity), in: Capsule())
     }
 }

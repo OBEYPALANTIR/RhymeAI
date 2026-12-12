@@ -19,8 +19,6 @@ class VoiceBeamEffectTest {
         // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60..0 dB mic level.
         assertEquals(0.3, RecordingVoiceBeamOptions.threshold, 1e-9)
         assertEquals(0.3, RecordingVoiceBeamOptions.idle!!, 1e-9)
-        // The saturated dark-theme palette on every appearance (matches iOS RecordingVoiceGlow.theme).
-        assertEquals(true, RecordingVoiceBeamDarkGlow)
         // Geometry and strength come from the pill and theme presets, not overrides.
         assertNull(RecordingVoiceBeamOptions.scale)
         assertNull(RecordingVoiceBeamOptions.strength)
@@ -49,7 +47,7 @@ class VoiceBeamEffectTest {
 
         val lightConfig = micConfig(dark = false, reducedMotion = false)
         assertEquals(0.8, lightConfig.strength, 1e-9)
-        assertEquals(1.8, lightConfig.g.coreLight, 1e-9)
+        assertEquals(0.0, lightConfig.g.coreLight, 1e-9)
         assertEquals(2.0, lightConfig.g.bandStrength, 1e-9)
     }
 
@@ -79,7 +77,7 @@ class VoiceBeamEffectTest {
             val config = micConfig(dark, reducedMotion = true)
             val silent = settle(config, roomNoise)
             val loud = settle(config, speech)
-            // How far the glow's range ellipse climbs from the circle's bottom edge.
+            // How far the glow's range ellipse climbs from the pill's bottom edge.
             val silentTop = 64.0 * config.g.rangeHeight * silent.h + silent.lift
             val loudTop = 64.0 * config.g.rangeHeight * loud.h + loud.lift
 
@@ -190,8 +188,8 @@ class VoiceBeamEffectTest {
     }
 
     private fun micConfig(dark: Boolean, reducedMotion: Boolean) = VoiceBeamConfig(
-        options = RecordingVoiceBeamOptions,
-        dark = dark,
+        options = if (dark) RecordingVoiceBeamOptions else LightRecordingVoiceBeamOptions,
+        dark = true,
         cornerRadiusDp = DesignTokens.Radius.pill.value.toDouble(),
         reducedMotion = reducedMotion
     )

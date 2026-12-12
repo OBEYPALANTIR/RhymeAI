@@ -56,9 +56,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -130,6 +128,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -215,12 +214,11 @@ import com.rhymeai.app.ui.components.syllableUnderlines
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalAppAppearance
-import com.rhymeai.app.ui.theme.TabularDigits
 import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.LocalLyricSelectionBackground
-import com.rhymeai.app.ui.motion.RecordingVoiceBeamDarkGlow
+import com.rhymeai.app.ui.motion.LightRecordingVoiceBeamOptions
 import com.rhymeai.app.ui.motion.RecordingVoiceBeamOptions
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.PunchUpPlasmaMath
@@ -1020,6 +1018,20 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 }
                             ) { recording -> if (recording) 1f else 0f }
 
+                            // The UnBlock wordmark's soft fade, scale and blur into the glow (a snap
+                            // when animations are off).
+                            val unBlockDissolve = micTransition.animateFloat(
+                                label = "unBlockDissolve",
+                                transitionSpec = {
+                                    if (animationsEnabled) {
+                                        tween(DesignTokens.EditorChrome.unBlockDissolveMillis, easing = DesignTokens.Motion.standardEasing)
+                                    } else {
+                                        snap()
+                                    }
+                                }
+                            ) { recording -> if (recording) 1f else 0f }
+                            val recordingStateDescription = stringResource(R.string.voice_memo_recording_state)
+
                             val pillShape = RoundedCornerShape(DesignTokens.Radius.pill)
                             val appAppearance = LocalAppAppearance.current
 
@@ -1047,6 +1059,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         }
                                         .semantics {
                                             contentDescription = "Open AI suggestions"
+                                            // No visible time while recording: the pill says so.
+                                            if (isRecordingHere) stateDescription = recordingStateDescription
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1056,14 +1070,23 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         VoiceBeamOverlay(
                                             active = voiceBeamActive,
                                             levelProvider = { liveAmplitude[0].toDouble() },
-                                            dark = RecordingVoiceBeamDarkGlow,
+                                            dark = true,
                                             cornerRadius = DesignTokens.Radius.pill,
-                                            options = RecordingVoiceBeamOptions,
+                                            options = if (appAppearance.isDark) RecordingVoiceBeamOptions else LightRecordingVoiceBeamOptions,
                                             reducedMotion = !animationsEnabled,
                                             modifier = Modifier.matchParentSize()
                                         )
                                     }
                                     Row(
+                                        modifier = Modifier.graphicsLayer {
+                                            val dissolve = unBlockDissolve.value
+                                            alpha = 1f - dissolve
+                                            val scale = 1f - (1f - DesignTokens.EditorChrome.unBlockDissolveScale) * dissolve
+                                            scaleX = scale
+                                            scaleY = scale
+                                            val blurPx = DesignTokens.EditorChrome.unBlockDissolveBlur.toPx() * dissolve
+                                            renderEffect = if (blurPx >= 0.5f) BlurEffect(blurPx, blurPx) else null
+                                        },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
@@ -1080,28 +1103,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 .clipToBounds()
                                         ) {
                                             Row(
-                                                modifier = Modifier
-                                                    .requiredWidth(unBlockExpandedWordmarkWidth)
-                                                    .graphicsLayer { alpha = 1f - recProgress.value },
+                                                modifier = Modifier.requiredWidth(unBlockExpandedWordmarkWidth),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Spacer(Modifier.width(DesignTokens.EditorChrome.unBlockWordmarkGap))
                                                 UnBlockWordmark()
-                                            }
-                                            // The live timer takes the wordmark's place while recording.
-                                            if (isRecordingHere || recProgress.value > 0f) {
-                                                RecordingTimerLabel(
-                                                    elapsedMs = memoService.recordingElapsedMs,
-                                                    modifier = Modifier
-                                                        .align(Alignment.Center)
-                                                        .padding(start = DesignTokens.EditorChrome.unBlockWordmarkGap)
-                                                        .graphicsLayer {
-                                                            val progress = recProgress.value
-                                                            alpha = progress
-                                                            scaleX = 0.84f + 0.16f * progress
-                                                            scaleY = scaleX
-                                                        }
-                                                )
                                             }
                                         }
                                     }
@@ -1264,7 +1270,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 rewriteViewportInset = rewriteViewportInset
             )
             val floatingChromeClearance = editorFloatingChromeClearance(
-                // The recording pill floats in the same row as UnBlock and the mic.
                 // Keep the lyric scroll range fixed when the writer toggles Focus.
                 fabRowVisible = floatingChromeVisible || focusMode,
                 navigationBarBottom = navBarBottom,
@@ -2096,38 +2101,6 @@ private fun SavedFlourish(
             cap = StrokeCap.Round
         )
     }
-}
-
-@Composable
-private fun RecordingTimerLabel(elapsedMs: Long, modifier: Modifier = Modifier) {
-    val colorScheme = MaterialTheme.colorScheme
-    // Tabular digits on a tight capsule behind the digits only, so the rainbow stays
-    // visible around them; spoken state lives on the mic, so the timer stays silent.
-    BasicText(
-        text = com.rhymeai.app.service.VoiceMemoService.formatDuration(elapsedMs),
-        style = LocalTextStyle.current.merge(TabularDigits).copy(
-            color = colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.sp
-        ),
-        maxLines = 1,
-        softWrap = false,
-        autoSize = TextAutoSize.StepBased(
-            minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
-            maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
-        ),
-        modifier = modifier
-            .testTag("unBlockRecordingTimer")
-            .clearAndSetSemantics { }
-            .background(
-                colorScheme.surface.copy(alpha = DesignTokens.EditorChrome.recordingTimerBackingAlpha),
-                RoundedCornerShape(percent = 50)
-            )
-            .padding(
-                horizontal = DesignTokens.Spacing.xs,
-                vertical = DesignTokens.EditorChrome.recordingTimerBackingVerticalPadding
-            )
-    )
 }
 
 @Composable

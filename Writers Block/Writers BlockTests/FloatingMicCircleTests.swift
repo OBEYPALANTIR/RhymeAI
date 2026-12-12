@@ -5,8 +5,8 @@ import Testing
 @testable import Writers_Block
 
 /// The mic stays one plain 56 pt circle in every state: recording swaps its glyph
-/// for a pause glyph (a press still stops and saves the take); the timer and the
-/// rainbow live on the UnBlock pill.
+/// for a pause glyph (a press still stops and saves the take). The
+/// rainbow lives on the UnBlock pill.
 @MainActor
 struct FloatingMicCircleTests {
     @Test func micIsAFixedFiftySixPointCircle() {
@@ -57,12 +57,6 @@ struct FloatingMicCircleTests {
         #expect(FloatingMicButton.accessibilityLabel(for: .idle) == "Record voice memo")
         #expect(FloatingMicButton.accessibilityLabel(for: .recordingHere) == "Stop recording")
         #expect(FloatingMicButton.accessibilityLabel(for: .recordingElsewhere) == "Recording in another song")
-    }
-
-    @Test func timerTextFitsTenMinutesAndBeyond() {
-        #expect(VoiceMemoRecordingBar.elapsedText(0) == "0:00")
-        #expect(VoiceMemoRecordingBar.elapsedText(600) == "10:00")
-        #expect(VoiceMemoRecordingBar.elapsedText(600).count <= 5)
     }
 
     @Test func recordingStateMatchesThisSongOnly() {

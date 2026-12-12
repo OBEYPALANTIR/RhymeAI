@@ -5,8 +5,7 @@ import SwiftUI
 //
 // ON RECORD PRESS — the button stays the same plain 56 pt circle; a single
 // animatable `progress` (0 → 1) crossfades mic.fill into pause.fill in one spring.
-// Tapping it stops and saves the take. The sound-reactive rainbow and the live
-// timer live on the UnBlock pill beside it (`RecordingVoiceGlow`).
+// Tapping it stops and saves the take. The sound-reactive rainbow lives on the UnBlock pill beside it (`RecordingVoiceGlow`).
 //
 // ON STOP PRESS — progress reverses (1 → 0) and the mic glyph returns.
 //
@@ -123,23 +122,19 @@ struct FloatingMicButton: View {
                     progress = isRecording ? 1 : 0
                 }
             }
-            // Permission denied alert lives here so the mic button is self-contained.
+            #if canImport(UIKit)
+            // The Mac workspace handles denial for both the menu and the editor.
             .alert("Microphone Access Denied", isPresented: Bindable(service).permissionDenied) {
                 Button("Open Settings") {
-                    #if canImport(UIKit)
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
-                    #else
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                        NSWorkspace.shared.open(url)
-                    }
-                    #endif
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Allow microphone access in Settings to record voice memos.")
             }
+            #endif
     }
 
     // MARK: - Recording state
@@ -212,16 +207,12 @@ struct FloatingMicButton: View {
         .buttonStyle(.plain)
         .frame(width: Self.diameter, height: Self.diameter)
         .accessibilityLabel(Self.accessibilityLabel(for: recordingState))
-        // The elapsed time is the button's value: VoiceOver reads it on focus without
-        // a new announcement every second (the visible timer sits on UnBlock).
-        .accessibilityValue(isRecordingHere ? formattedElapsed : elsewhereStatus)
+        .accessibilityValue(isRecordingHere ? "Recording" : elsewhereStatus)
+        #if os(macOS)
+        .accessibilityHint(isRecordingElsewhere ? "Opens the song being recorded." : "")
+        #else
         .accessibilityHint(isRecordingElsewhere ? "Shows options to open or stop that recording." : "")
+        #endif
         .accessibilityIdentifier("micButton")
-    }
-
-    // MARK: - Time formatter
-
-    private var formattedElapsed: String {
-        VoiceMemoRecordingBar.elapsedText(service.recordingElapsed)
     }
 }

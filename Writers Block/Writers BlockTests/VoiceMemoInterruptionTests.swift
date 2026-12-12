@@ -54,8 +54,8 @@ struct VoiceMemoInterruptionTests {
         // Paused by an interruption: the bar says so and offers Resume, wherever the writer is.
         #expect(shows(true, true, "a", "a"))
         #expect(shows(true, true, "a", nil))
-        #expect(VoiceMemoRecordingBar.elapsedText(65.9) == "1:05")
-        #expect(VoiceMemoRecordingBar.elapsedText(-1) == "0:00")
+        #expect(VoiceMemoClock.text(65.9) == "1:05")
+        #expect(VoiceMemoClock.text(-1) == "0:00")
     }
 
     @Test @MainActor func onTheMacTheBarShowsEveryRunningTake() {
@@ -85,9 +85,9 @@ struct VoiceMemoInterruptionTests {
         }
         #expect(state(false, nil, "a") == .idle)
         #expect(state(false, nil, nil) == .idle)
-        // The take's own song: the full pill, whose Stop ends it.
+        // The take's own song shows the stop action.
         #expect(state(true, "a", "a") == .recordingHere)
-        // Another song: an idle, disabled mic; the Live Activity stops the take.
+        // Another song keeps its own mic in the busy state.
         #expect(state(true, "a", "b") == .recordingElsewhere)
         // A new song not yet saved is never the take's song.
         #expect(state(true, "a", nil) == .recordingElsewhere)
