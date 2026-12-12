@@ -83,16 +83,15 @@ object DesignTokens {
         val unBlockScribbleWidth = 68.dp
         val unBlockHorizontalPadding = Rhythm.standard
         val recordingIconSize = 24.dp
-        val recordingElapsedMinFontSize = 8.sp
-        val recordingElapsedFontSize = 14.sp
 
         /**
-         * The live timer sits on a tight capsule behind its digits only, so the rainbow
-         * VoiceBeam stays visible around it; 85% surface keeps the digits above 4.5:1
-         * over any glow colour. Matches iOS `FloatingMicButton.timerBackingOpacity`.
+         * While a take records, the UnBlock wordmark dissolves into the rainbow: a soft
+         * fade with a slight scale and blur, within the 500 ms cap. Matches Apple’s `EditorUnBlockButton`.
          */
-        const val recordingTimerBackingAlpha = 0.85f
-        val recordingTimerBackingVerticalPadding = 2.dp
+        const val unBlockDissolveMillis = Motion.settleMillis
+        const val unBlockDissolveScale = 0.92f
+        val unBlockDissolveBlur = 6.dp
+
         val unBlockIconSize = 18.dp
         val unBlockWordmarkGap = 8.dp
     }

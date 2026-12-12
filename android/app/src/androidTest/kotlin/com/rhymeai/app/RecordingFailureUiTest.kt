@@ -217,6 +217,11 @@ class RecordingFailureUiTest {
         compose.onNodeWithTag("focusWritingToggle").performClick()
         compose.onNodeWithTag("micButton").assertContentDescriptionEquals("Stop recording")
 
+        compose.onNodeWithTag("micPauseGlyph", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("unBlockAction")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording"))
+        compose.onNodeWithText("0:03", useUnmergedTree = true).assertDoesNotExist()
+
         // A selection replaces the floating actions while the take keeps recording.
         val editor = compose.onNodeWithTag("lyricsEditor")
         editor.performClick().performTextInput("The harbor lights are burning low")

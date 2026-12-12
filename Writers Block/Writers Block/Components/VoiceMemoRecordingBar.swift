@@ -2,9 +2,9 @@ import SwiftUI
 
 /// A voice memo keeps recording wherever the writer goes: the start screen, the
 /// songs drawer, One Liners, Settings, another song, the background. On iPhone and
-/// iPad the take's own song shows it in the mic pill and everywhere else its Live
+/// iPad the take's own song shows it in the editor controls and everywhere else its Live
 /// Activity does, so this bar appears only when an interruption holds the take
-/// (Resume or Stop), or once one ended it (the notice). The Mac has no pill and no
+/// (Resume or Stop), or once one ended it (the notice). The Mac has no
 /// Live Activity: there the bar shows every running take, on its own song's page
 /// and on any other, where it also offers Open Song.
 struct VoiceMemoRecordingBar: View {
@@ -24,8 +24,8 @@ struct VoiceMemoRecordingBar: View {
     static let isMac = false
     #endif
 
-    /// Whether the bar shows the recording, rather than leaving it to the mic pill
-    /// and the Live Activity. The Mac has neither, so there it shows every take.
+    /// Whether the bar shows the recording, rather than leaving it to the editor controls
+    /// and the Live Activity. On Mac the bar follows every take.
     static func showsRecording(isRecording: Bool, isInterrupted: Bool, recordingProjectId: String?, displayedSong: String?, isMac: Bool = isMac) -> Bool {
         guard isRecording else { return false }
         return isInterrupted || isMac
@@ -34,11 +34,6 @@ struct VoiceMemoRecordingBar: View {
     /// Mac: the bar offers Open Song when the page shows anything but the take's song.
     static func offersOpenSong(recordingProjectId: String?, displayedSong: String?, isMac: Bool = isMac) -> Bool {
         isMac && recordingProjectId != nil && recordingProjectId != displayedSong
-    }
-
-    /// The recording clock as the mic pill shows it, m:ss.
-    static func elapsedText(_ elapsed: TimeInterval) -> String {
-        VoiceMemoClock.text(elapsed)
     }
 
     var body: some View {
@@ -85,19 +80,12 @@ struct VoiceMemoRecordingBar: View {
     private func recordingRow(service: VoiceMemoService, projectId: String) -> some View {
         let songTitle = viewModel.recordingSongTitle(for: projectId)
         Group {
-            // At accessibility sizes the status, song and clock keep the full
+            // At accessibility sizes the status and song keep the full
             // width and the buttons drop to a row of their own, so the song
             // title is not squeezed to a few letters.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                    // Status, then glyph and clock, then the buttons, each on its own
-                    // row, so no word ("Recording", the clock, Stop) breaks inside
-                    // itself even at AX5. Resume and Stop stack when they don't fit.
-                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2, showsClock: false, showsGlyph: false)
-                    HStack(spacing: RhymeAITokens.Spacing.sm) {
-                        recordingGlyph(service: service)
-                        elapsedClock(service: service)
-                    }
+                    recordingStatus(service: service, songTitle: songTitle, titleLineLimit: 2)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: RhymeAITokens.Spacing.sm) {
                             Spacer(minLength: 0)
@@ -125,13 +113,11 @@ struct VoiceMemoRecordingBar: View {
         .accessibilityIdentifier("memoRecordingBar")
     }
 
-    /// The recording glyph, status, song and clock, on one line group.
-    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int, showsClock: Bool = true, showsGlyph: Bool = true) -> some View {
+    /// The recording glyph, status and song, on one line group.
+    private func recordingStatus(service: VoiceMemoService, songTitle: String, titleLineLimit: Int) -> some View {
         let palette = appearance.palette
         return HStack(spacing: RhymeAITokens.Spacing.sm) {
-            if showsGlyph {
-                recordingGlyph(service: service)
-            }
+            recordingGlyph(service: service)
             VStack(alignment: .leading, spacing: 0) {
                 Text(service.isInterrupted ? "Recording paused" : "Recording")
                     .font(.subheadline.weight(.semibold))
@@ -144,9 +130,6 @@ struct VoiceMemoRecordingBar: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: RhymeAITokens.Spacing.xs)
-            if showsClock {
-                elapsedClock(service: service)
-            }
         }
     }
 
@@ -155,15 +138,6 @@ struct VoiceMemoRecordingBar: View {
             .font(.body.weight(.semibold))
             .foregroundStyle(appearance.palette.recording)
             .accessibilityHidden(true)
-    }
-
-    private func elapsedClock(service: VoiceMemoService) -> some View {
-        Text(Self.elapsedText(service.recordingElapsed))
-            .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(appearance.palette.secondaryInk)
-            .lineLimit(1)
-            .fixedSize()
     }
 
     @ViewBuilder

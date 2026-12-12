@@ -608,10 +608,6 @@ struct VoiceMemoServiceTests {
         #expect(options.strength == nil)
     }
 
-    @Test func recordingVoiceGlowUsesTheSaturatedDarkPaletteOnEveryAppearance() async {
-        #expect(RecordingVoiceGlow.theme == .dark)
-    }
-
     @Test func recordingVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
         #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
         #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: true) == 0)

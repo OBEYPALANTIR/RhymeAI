@@ -116,12 +116,9 @@ final class DominantHandUITests: XCTestCase {
         let stop = app.buttons["Stop recording"]
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
 
-        // The mic stays a 56 pt circle with the live timer as its value; it neither widens
-        // into a pill nor pushes UnBlock aside.
-        Thread.sleep(forTimeInterval: 1)
         let width = app.frame.width
-        let timer = stop.value as? String ?? ""
-        XCTAssertNotNil(timer.range(of: "^[0-9]+:[0-9]{2}$", options: .regularExpression), "The recording timer should show, got \(timer)")
+        XCTAssertEqual(stop.value as? String, "Recording")
+        XCTAssertEqual(unblock.value as? String, "Recording")
         XCTAssertEqual(stop.frame.width, 56, accuracy: 1, "The recording mic should stay a circle")
         XCTAssertEqual(stop.frame.height, 56, accuracy: 1)
         assertEdgeGap(stop.frame.minX - editorColumn(in: app).minX, "The mic should stay at the left edge")
