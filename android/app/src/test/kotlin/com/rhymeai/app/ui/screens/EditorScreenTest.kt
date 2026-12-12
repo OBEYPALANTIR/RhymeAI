@@ -7,6 +7,26 @@ import kotlin.test.assertTrue
 
 class EditorScreenTest {
     @Test
+    fun onlyCombinedColoringMountsUnderlinesAndDeletingTheLastWordCanStillFade() {
+        assertTrue(syllableUnderlinesActive(false, true, true, " ", false))
+        assertFalse(syllableUnderlinesActive(false, true, false, "verse", false))
+        assertFalse(syllableUnderlinesActive(false, false, true, "verse", false))
+        assertFalse(syllableUnderlinesActive(true, true, true, "verse", false))
+        assertFalse(syllableUnderlinesActive(false, true, true, "verse", true))
+        assertFalse(syllableUnderlinesActive(false, true, true, "", false))
+    }
+
+    @Test
+    fun cursorFallbackCountsBlankAndWrappedLinesOnlyUpToTheCursor() {
+        val text = "abcd\n\n12345\nxy"
+        val expected = listOf(0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 4)
+        assertEquals(expected, (0..text.length).map { estimateCursorVisualLine(text, it, 4) })
+        assertEquals(0, estimateCursorVisualLine(text, -1, 4))
+        assertEquals(4, estimateCursorVisualLine(text, Int.MAX_VALUE, 4))
+        assertEquals(3, estimateCursorVisualLine("\n\n\n", 3, 1))
+    }
+
+    @Test
     fun `history controls yield to active recording`() {
         assertTrue(historyControlsVisible(editorActionsVisible = true, isRecording = false))
         assertFalse(historyControlsVisible(editorActionsVisible = true, isRecording = true))

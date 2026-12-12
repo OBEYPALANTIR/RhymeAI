@@ -33,8 +33,9 @@ import com.rhymeai.app.data.recording.RecordingTransitions
 import com.rhymeai.app.data.sync.RecordingManifestEntry
 import com.rhymeai.app.data.sync.RecordingRecord
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.log10
@@ -256,7 +257,7 @@ class VoiceMemoService(private val context: Context) {
         try {
             writeMarker(file, id, STATE_RECORDING, 0L)
         } catch (e: Exception) {
-            file.delete()
+            discardUnstartedTake(file)
             throw e
         }
         duringStartForTest?.invoke()
@@ -283,14 +284,13 @@ class VoiceMemoService(private val context: Context) {
                 started
             } catch (e: Exception) {
                 // Release immediately on failure — never leave an orphaned handle.
-                created?.let { runCatching { it.stop() }; it.release() }
-                if (file.exists()) file.delete()
+                created?.let { runCatching { it.stop() }; runCatching { it.release() } }
+                discardUnstartedTake(file)
                 throw e
             }
         }
         if (rec == null) {
-            markerFor(file).delete()
-            file.delete()
+            discardUnstartedTake(file)
             throw IllegalStateException("A one liner is recording")
         }
 
@@ -589,8 +589,6 @@ class VoiceMemoService(private val context: Context) {
         }
     }
 
-    private fun markerFor(take: File) = File(take.parentFile, take.name + MARKER_SUFFIX)
-
     /**
      * A36 for staging (RecordingTransitions.migrateStaging): pre-A36 takes and markers move
      * to their id names through the journaled no-replace move, interrupted imports are set
@@ -843,31 +841,32 @@ class VoiceMemoService(private val context: Context) {
 
     /** Return all memos for [projectId], newest first, with their display names (A36). */
     suspend fun memosForProject(projectId: String): List<VoiceMemo> = withContext(Dispatchers.IO) {
-        val dir = RecordingFiles.memoDirectory(context.filesDir, projectId)
+        val filesDir = context.filesDir
+        val dir = RecordingFiles.memoDirectory(filesDir, projectId)
         // Fails closed: an unfinished move or unreadable tombstones show nothing until they recover.
-        var records = currentRecords()
-        val listed = { RecordingTransitions.listStrictly(dir).filter { RecordingFiles.isMemoFile(it) && it != recordingFile } }
-        // T2.45: a file that appeared after launch gets its record (and first-seen time) before
-        // anything orders it; it is never ordered by its file time.
+        var byPath = currentRecords().associateBy { it.path }
+        var files = memoPaths(filesDir, dir, recordingFile)
+        // T2.45: adopt newly arrived files before ordering them by first-seen time.
         val catalog = catalog
-        if (catalog != null && listed().any { file -> records.none { it.path == RecordingTransitions.relativePath(context.filesDir, file) } }) {
+        if (catalog != null && files.any { (_, path) -> path !in byPath.keys }) {
             try {
-                RecordingTransitions.snapshot(catalog, context.filesDir, emptySet(), setOf(projectId))
-                records = catalog.recordingRecords()
+                RecordingTransitions.snapshot(catalog, filesDir, emptySet(), setOf(projectId))
+                byPath = catalog.recordingRecords().associateBy { it.path }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Its record cannot be written now: still listed (so it can be played, renamed or
-                // trashed, each reporting the failure), ordered by its file time until adopted.
+                // Unadopted files remain playable, ordered by file time until adoption succeeds.
             }
+            // Even a partial adoption can rename files.
+            files = memoPaths(filesDir, dir, recordingFile)
         }
         val hidden = deletedPaths()
-        val byPath = records.filter { it.path != null }.associateBy { it.path }
-        listed()
-            .map { it to byPath[RecordingTransitions.relativePath(context.filesDir, it)] }
-            .filter { (file, _) -> RecordingTransitions.relativePath(context.filesDir, file) !in hidden }
+        files.asSequence()
+            .filter { (_, path) -> path !in hidden }
+            .map { (file, path) -> file to byPath[path] }
             .sortedByDescending { (file, record) -> record?.uploadedAt ?: file.lastModified() }
             .map { (file, record) -> memoFromFile(file, record?.displayName ?: file.name, record?.uploadedAt) }
+            .toList()
     }
 
     /**
@@ -973,6 +972,10 @@ class VoiceMemoService(private val context: Context) {
 
     /** All trashed recordings across every project, newest deletion first. */
     suspend fun trashedMemos(): List<TrashedVoiceMemo> = withContext(Dispatchers.IO) {
+        trashedMemoMetadata().map { it.copy(durationMs = probeAudioDurationMs(it.file)) }
+    }
+
+    private suspend fun trashedMemoMetadata(): List<TrashedVoiceMemo> = withContext(Dispatchers.IO) {
         // Strict: a Trash folder that cannot be read throws, so expiry reports it unfinished.
         val root = RecordingFiles.trashRoot(context.filesDir)
         val records = currentRecords()
@@ -984,10 +987,12 @@ class VoiceMemoService(private val context: Context) {
                 RecordingTransitions.listStrictly(dir)
                     .filter {
                         RecordingTransitions.isRegularFileStrictly(it) &&
-                            it.extension.lowercase(Locale.ROOT) in RecordingFiles.SUPPORTED_AUDIO_EXTENSIONS &&
-                            RecordingTransitions.relativePath(context.filesDir, it) !in hidden
+                            it.extension.lowercase(Locale.ROOT) in RecordingFiles.SUPPORTED_AUDIO_EXTENSIONS
                     }
-                    .mapNotNull { file -> trashedMemoFromFile(file, dir.name, byPath[RecordingTransitions.relativePath(context.filesDir, file)]) }
+                    .mapNotNull { file ->
+                        val path = RecordingTransitions.relativePath(context.filesDir, file)
+                        if (path in hidden) null else trashedMemoFromFile(file, dir.name, byPath[path])
+                    }
             }
             .sortedByDescending { it.deletedAt }
     }
@@ -1117,7 +1122,7 @@ class VoiceMemoService(private val context: Context) {
      */
     suspend fun purgeExpiredTrashedMemos(now: Long = System.currentTimeMillis()): Boolean {
         var complete = true
-        for (memo in trashedMemos().filter { it.deleteAfter <= now }) {
+        for (memo in trashedMemoMetadata().filter { it.deleteAfter <= now }) {
             if (!deleteFromTrash(memo, expiresBy = now) && memo.file.exists()) complete = false
         }
         return complete
@@ -1125,7 +1130,7 @@ class VoiceMemoService(private val context: Context) {
 
     /** Earliest deleteAfter among trashed recordings, or null when trash is empty. */
     suspend fun nextTrashedMemoExpiry(): Long? =
-        trashedMemos().minOfOrNull { it.deleteAfter }
+        trashedMemoMetadata().minOfOrNull { it.deleteAfter }
 
     /**
      * Rename [memo] to [newBasename] (without extension). The basename is sanitized:
@@ -1203,19 +1208,6 @@ class VoiceMemoService(private val context: Context) {
     // Internal helpers
     // ---------------------------------------------------------------------------
 
-    private fun trashedMemoFromFile(file: File, projectId: String, record: com.rhymeai.app.data.sync.RecordingRecord?): TrashedVoiceMemo? {
-        // A pre-A36 Trash file (not yet migrated) still carries its time and name in its file name.
-        val legacy = if (record == null) parseTrashedName(file.name) else null
-        if (record == null && legacy == null && RecordingFiles.idOf(file) == null) return null
-        return TrashedVoiceMemo(
-            file = file,
-            projectId = projectId,
-            originalName = record?.displayName ?: legacy?.second ?: file.name,
-            deletedAt = record?.trashedAt ?: legacy?.first ?: file.lastModified(),
-            durationMs = probeAudioDurationMs(file)
-        )
-    }
-
     /** Remove a project's trash folder once its last recording leaves it. */
     private fun cleanUpEmptyTrashDir(dir: File?) {
         if (dir != null && dir.isDirectory && dir.listFiles()?.isEmpty() == true) {
@@ -1269,12 +1261,38 @@ class VoiceMemoService(private val context: Context) {
     }
 
     companion object {
-        private val LABEL_FORMAT = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+        internal fun memoPaths(filesDir: File, dir: File, recordingFile: File?): List<Pair<File, String>> =
+            RecordingTransitions.listStrictly(dir)
+                .filter { RecordingFiles.isMemoFile(it) && it != recordingFile }
+                .map { it to RecordingTransitions.relativePath(filesDir, it) }
+
+        internal fun trashedMemoFromFile(file: File, projectId: String, record: RecordingRecord?): TrashedVoiceMemo? {
+            // A pre-A36 Trash file (not yet migrated) still carries its time and name in its file name.
+            val legacy = if (record == null) parseTrashedName(file.name) else null
+            if (record == null && legacy == null && RecordingFiles.idOf(file) == null) return null
+            return TrashedVoiceMemo(
+                file = file,
+                projectId = projectId,
+                originalName = record?.displayName ?: legacy?.second ?: file.name,
+                deletedAt = record?.trashedAt ?: legacy?.first ?: file.lastModified(),
+                durationMs = 0L
+            )
+        }
+
+        private val LABEL_FORMAT = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ROOT)
+
         /** Separates the deletion timestamp from the original name in trash filenames. */
         const val TRASH_NAME_SEPARATOR = "__"
 
         /** Beside each staged take: its id, state and finish time (A27). */
         private const val MARKER_SUFFIX = ".take"
+        private fun markerFor(take: File) = File(take.parentFile, take.name + MARKER_SUFFIX)
+
+        internal fun discardUnstartedTake(file: File) {
+            markerFor(file).delete()
+            file.delete()
+        }
+
         private const val STATE_RECORDING = "recording"
         private const val STATE_FINISHED = "finished"
         private const val STATE_FAILED = "failed"
@@ -1306,7 +1324,7 @@ class VoiceMemoService(private val context: Context) {
         internal fun projectIdOfTake(take: File): String? = take.parentFile?.name
 
         fun formatMemoLabel(timestampMs: Long): String =
-            LABEL_FORMAT.format(Date(timestampMs))
+            LABEL_FORMAT.withLocale(Locale.getDefault()).format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))
 
         private const val POSITION_TICK_MS = 200L
 

@@ -19,6 +19,29 @@ class SyncMergerTest {
         )
 
     @Test
+    fun tiedEditsCompareTitleThenLyricsThenThemeInBothDirections() {
+        for (repaired in listOf(true, false)) {
+            val lower = project("p", "line", 100L).copy(precedenceRepaired = repaired)
+            for (higher in listOf(
+                lower.copy(title = "q", lyrics = "a"),
+                lower.copy(lyrics = "next"),
+                lower.copy(theme = "blue")
+            )) {
+                for ((a, b) in listOf(lower to higher, higher to lower)) {
+                    val active = SyncMerger.merge(SyncBlob(projects = listOf(a)), SyncBlob(projects = listOf(b)))
+                    assertEquals(if (repaired) lower else higher, active.projects.single())
+                    val trash = SyncMerger.merge(
+                        SyncBlob(trashed = listOf(TrashedSongProject(a, deletedAt = 300L))),
+                        SyncBlob(trashed = listOf(TrashedSongProject(b, deletedAt = 200L)))
+                    ).trashed.single()
+                    assertEquals(higher, trash.project)
+                    assertEquals(300L, trash.deletedAt)
+                }
+            }
+        }
+    }
+
+    @Test
     fun lastWriterWinsKeepsHigherUpdatedAtVersion() {
         val local = SyncBlob(projects = listOf(project("a", "old lyrics", updatedAt = 100L)))
         val remote = SyncBlob(projects = listOf(project("a", "new lyrics", updatedAt = 200L)))

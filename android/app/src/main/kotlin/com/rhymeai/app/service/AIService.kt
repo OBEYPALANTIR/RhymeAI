@@ -15,14 +15,19 @@ import com.rhymeai.app.util.SectionMap
 import com.rhymeai.app.util.SectionRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -92,7 +97,9 @@ enum class AIModel(val id: String, val displayName: String, val provider: AIProv
     }
 }
 
-class AIService {
+class AIService internal constructor(private val openConnection: (String) -> HttpURLConnection) {
+    constructor() : this({ URL(it).openConnection() as HttpURLConnection })
+
     // Opt-in observer for synthetic parser tests; no production sink or file logging.
     internal data class LocalSuggestionDecision(
         val rawLine: String,
@@ -136,6 +143,8 @@ class AIService {
         "The provider returned lines, but none matched the requested ${rhymeType.name.lowercase()} rhyme. Try another rhyme type."
     )
 
+    private class ProviderStatusException(code: Int) : RuntimeException(userFacingStatusMessage(code))
+
     private companion object {
         const val SUGGESTION_COUNT = 6
         /** Local rule (PARITY.md): fewer than [SUGGESTION_COUNT] survivors retries once; fewer than this after that is an error. */
@@ -162,7 +171,7 @@ class AIService {
 
         fun userFacingProviderException(error: Throwable): RuntimeException {
             if (error is CancellationException) throw error
-            if (error is NoMatchingRhymesException) return error
+            if (error is NoMatchingRhymesException || error is ProviderStatusException) return error
             val causes = error.causes()
             val rawMessage = causes.joinToString(" ") { cause ->
                 "${cause::class.java.simpleName} ${cause.message.orEmpty()}"
@@ -456,23 +465,20 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
                 constraint,
                 sectionRef
             )
-            when (provider) {
-                AIProvider.GEMINI -> streamGemini(apiKey, modelId, prompt, constraint).collect { emit(it) }
-                AIProvider.OPENAI -> streamOpenAI(apiKey, modelId, prompt, constraint).collect { emit(it) }
-                AIProvider.CLAUDE -> streamClaude(apiKey, modelId, prompt, constraint).collect { emit(it) }
+            val stream = when (provider) {
+                AIProvider.GEMINI -> streamGemini(apiKey, modelId, prompt, constraint)
+                AIProvider.OPENAI -> streamOpenAI(apiKey, modelId, prompt, constraint)
+                AIProvider.CLAUDE -> streamClaude(apiKey, modelId, prompt, constraint)
                 AIProvider.LOCAL -> error("unreachable")
             }
+            stream.catch { throw userFacingProviderException(it) }.collect { emit(it) }
         }
     }.flowOn(Dispatchers.IO)
 
     private fun streamGemini(apiKey: String, modelId: String, prompt: String, constraint: SuggestionRhymeConstraint? = null): Flow<SuggestedLine> = flow {
-        try {
-            val model = GenerativeModel(modelName = modelId, apiKey = apiKey)
-            val tokens = model.generateContentStream(prompt).mapNotNull { it.text }
-            emitLinesFromTokens(tokens, constraint)
-        } catch (error: Throwable) {
-            throw userFacingProviderException(error)
-        }
+        val model = GenerativeModel(modelName = modelId, apiKey = apiKey)
+        val tokens = model.generateContentStream(prompt).mapNotNull { it.text }
+        emitLinesFromTokens(tokens, constraint)
     }
 
     private fun streamOpenAI(apiKey: String, modelId: String, prompt: String, constraint: SuggestionRhymeConstraint? = null): Flow<SuggestedLine> = flow {
@@ -746,26 +752,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         headers: Map<String, String>,
         body: String
     ): Flow<String> = flow {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.connectTimeout = 30000
-            connection.readTimeout = 60000
-            headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-
-            OutputStreamWriter(connection.outputStream, "UTF-8").use { it.write(body) }
-
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                // Drain the error stream so the connection can clean up, but do not
-                // surface the body — provider error payloads can echo back the
-                // request URL or the API key into user-visible text. A drain failure
-                // must not mask the mapped status message either.
-                runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }
-                throw RuntimeException(userFacingStatusMessage(code))
-            }
-
+        withPost(url, headers, body) { connection ->
             connection.inputStream.bufferedReader().use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
@@ -777,8 +764,6 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
                     emit(payload)
                 }
             }
-        } finally {
-            connection.disconnect()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -1088,19 +1073,6 @@ $outputRules
     private fun isSingleWordSelection(selection: String): Boolean =
         selection.trim().matches(Regex("[\\p{L}\\p{N}'-]+"))
 
-    private suspend fun callGeminiRaw(apiKey: String, modelId: String, prompt: String): String {
-        return try {
-            generateGeminiText(
-                apiKey = apiKey,
-                modelId = modelId,
-                prompt = prompt,
-                responseMimeType = "application/json"
-            ).orEmpty()
-        } catch (error: Throwable) {
-            throw userFacingProviderException(error)
-        }
-    }
-
     private suspend fun callOpenAIRaw(apiKey: String, modelId: String, prompt: String): String {
         val responseText = httpPost(
             url = "https://api.openai.com/v1/chat/completions",
@@ -1136,13 +1108,16 @@ $outputRules
         apiKey: String,
         modelId: String,
         prompt: String
-    ): String =
+    ): String = try {
         when (provider) {
-            AIProvider.GEMINI -> callGeminiRaw(apiKey, modelId, prompt)
+            AIProvider.GEMINI -> generateGeminiText(apiKey, modelId, prompt, responseMimeType = "application/json").orEmpty()
             AIProvider.OPENAI -> callOpenAIRaw(apiKey, modelId, prompt)
             AIProvider.CLAUDE -> callClaudeRaw(apiKey, modelId, prompt)
             AIProvider.LOCAL -> error("unreachable")
         }
+    } catch (error: Throwable) {
+        throw userFacingProviderException(error)
+    }
 
     private suspend fun callLocalRewrite(
         action: RewriteAction,
@@ -1549,30 +1524,44 @@ $endWordRule
 
     private suspend fun httpPost(url: String, headers: Map<String, String>, body: String): String =
         withContext(Dispatchers.IO) {
-            val connection = URL(url).openConnection() as HttpURLConnection
-            try {
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.connectTimeout = 30000
-                connection.readTimeout = 60000
-                headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-
-                OutputStreamWriter(connection.outputStream, "UTF-8").use { it.write(body) }
-
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val response = stream.bufferedReader().use { it.readText() }
-
-                if (code !in 200..299) {
-                    // Drop the response body — provider error payloads can echo
-                    // back the request URL or the API key.
-                    throw RuntimeException(userFacingStatusMessage(code))
-                }
-                response
-            } finally {
-                connection.disconnect()
+            withPost(url, headers, body) { connection ->
+                connection.inputStream.bufferedReader().use { it.readText() }
             }
         }
+
+    private suspend inline fun <T> withPost(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+        read: (HttpURLConnection) -> T
+    ): T {
+        val context = currentCoroutineContext()
+        val connection = openConnection(url)
+        // A blocked read keeps the caller's job from completing. A child with no work of
+        // its own completes immediately on cancellation and can disconnect that read.
+        val lifetime = Job(context.job)
+        lifetime.invokeOnCompletion { runCatching { connection.disconnect() } }
+        try {
+            context.ensureActive()
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 30000
+            connection.readTimeout = 60000
+            headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+            OutputStreamWriter(connection.outputStream, "UTF-8").use { it.write(body) }
+
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                // Never surface provider payloads or let a missing/broken error body mask the status.
+                runCatching { connection.errorStream?.close() }
+                throw ProviderStatusException(code)
+            }
+            return read(connection)
+        } finally {
+            lifetime.complete()
+            context.ensureActive()
+        }
+    }
 
     /**
      * Keeps long songs inside the on-device context window without dropping the

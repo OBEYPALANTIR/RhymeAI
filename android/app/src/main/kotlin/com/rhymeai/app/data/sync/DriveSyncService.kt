@@ -98,6 +98,8 @@ sealed class SyncResult {
     /** Any recoverable network / HTTP failure. */
     data class NetworkError(val message: String) : SyncResult()
 
+    data object LocalStorageError : SyncResult()
+
     /** The manifest failed its hash or shape checks; it was neither merged nor overwritten. */
     data object CorruptRemote : SyncResult()
 
@@ -454,11 +456,9 @@ class RealDriveClient internal constructor(
                     putJsonObject("appProperties") { appProperties.forEach { (key, value) -> put(key, value) } }
                 }
             }.toString()
-            val body = buildMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
             val conn = openMultipart("$uploadBase/files?uploadType=multipart&fields=id", "POST", accessToken)
-            conn.doOutput = true
-            conn.outputStream.use { it.write(body) }
             try {
+                conn.writeMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     throwHttpFailure("Drive upload", code, conn.errorBody())
@@ -486,11 +486,9 @@ class RealDriveClient internal constructor(
                     putJsonObject("appProperties") { appProperties.forEach { (key, value) -> put(key, value) } }
                 }
             }.toString()
-            val body = buildMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
             val conn = openMultipart("$uploadBase/files/$fileId?uploadType=multipart", "PATCH", accessToken)
-            conn.doOutput = true
-            conn.outputStream.use { it.write(body) }
             try {
+                conn.writeMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     throwHttpFailure("Drive update", code, conn.errorBody())
@@ -625,13 +623,16 @@ class RealDriveClient internal constructor(
         return conn
     }
 
-    private fun buildMultipart(metadataBytes: ByteArray, mimeType: String, contentBytes: ByteArray): ByteArray {
+    private fun HttpURLConnection.writeMultipart(metadataBytes: ByteArray, mimeType: String, contentBytes: ByteArray) {
         val nl = "\r\n"
         val prefix = "--$MULTIPART_BOUNDARY${nl}Content-Type: application/json; charset=UTF-8$nl$nl".toByteArray(Charsets.UTF_8)
         val middle = "$nl--$MULTIPART_BOUNDARY$nl".toByteArray(Charsets.UTF_8)
         val contentHeader = "Content-Type: $mimeType$nl$nl".toByteArray(Charsets.UTF_8)
         val suffix = "$nl--$MULTIPART_BOUNDARY--$nl".toByteArray(Charsets.UTF_8)
-        return prefix + metadataBytes + middle + contentHeader + contentBytes + suffix
+        val parts = arrayOf(prefix, metadataBytes, middle, contentHeader, contentBytes, suffix)
+        doOutput = true
+        setFixedLengthStreamingMode(parts.sumOf { it.size.toLong() })
+        outputStream.use { stream -> parts.forEach { stream.write(it) } }
     }
 
     private fun parseDriveFiles(body: kotlinx.serialization.json.JsonObject): List<DriveFileMetadata> {
@@ -1474,7 +1475,7 @@ class DriveSyncService(
         } catch (e: DriveNetworkException) {
             onFailure(SyncResult.NetworkError(e.message ?: "Drive request failed — check your connection."))
         } catch (_: IOException) {
-            onFailure(SyncResult.NetworkError("Drive backup failed — check your connection."))
+            onFailure(SyncResult.LocalStorageError)
         } catch (e: Exception) {
             onFailure(SyncResult.UnknownError(e))
         }
