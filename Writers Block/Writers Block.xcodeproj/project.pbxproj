@@ -416,8 +416,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
 			requirement = {
-				kind = revision;
-				revision = 9194b0e215390773abbc753da506b35a081ad501;
+				branch = main;
+				kind = branch;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

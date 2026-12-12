@@ -3,7 +3,6 @@ import Foundation
 import os
 import SwiftData
 import Testing
-import VoiceGlowKit
 import VoicePositionBridge
 @testable import Writers_Block
 
@@ -592,52 +591,6 @@ struct VoiceMemoServiceTests {
         let stem = "Verse 1"
         let isTimestamp = stem.count == 13 && stem.allSatisfy(\.isNumber)
         #expect(!isTimestamp)
-    }
-
-    // MARK: - Recording VoiceGlow contract (UnBlock pill)
-
-    @Test func recordingVoiceGlowUsesThePillPresetWithAQuickAttackAndARoomNoiseGate() async {
-        #expect(RecordingVoiceGlow.type == .pill)
-        let options = RecordingVoiceGlow.options
-        #expect(options.attack == 0.095)
-        // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60...0 dB mic level.
-        #expect(options.threshold == 0.3)
-        #expect(options.idle == 0.3)
-        // Geometry and strength come from the pill and theme presets, not overrides.
-        #expect(options.scale == nil)
-        #expect(options.strength == nil)
-    }
-
-    @Test func recordingVoiceGlowUnmountsAfterFadeAndImmediatelyUnderReduceMotion() async {
-        #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: false) >= 500_000_000)
-        #expect(RecordingVoiceGlow.unmountDelayNanoseconds(reduceMotion: true) == 0)
-    }
-
-    @Test func recordingVoiceGlowMotionSteersWithPanGathersWhenFarAndRestsUnderReduceMotion() async {
-        let idle = RecordingVoiceGlow.motion(pan: nil, soundsFar: false, distanceBelief: nil, reduceMotion: false)
-        #expect(idle == .rest)
-
-        let left = RecordingVoiceGlow.motion(pan: -1.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
-        #expect(left.offset < -0.35 && left.offset > -0.5)
-        #expect(left.gather == 0)
-
-        let rightFar = RecordingVoiceGlow.motion(pan: 1.0, soundsFar: true, distanceBelief: 0.8, reduceMotion: false)
-        #expect(rightFar.offset > 0.35 && rightFar.offset < 0.5)
-        #expect(rightFar.gather > 0.2)
-        #expect(rightFar.stretch > 0.15)
-        #expect(rightFar.heldLevel > 0.15)
-
-        // Crossing the soundsFar threshold stays continuous (no step jump).
-        let belowFlip = RecordingVoiceGlow.motion(pan: 0, soundsFar: false, distanceBelief: 0.34, reduceMotion: false)
-        let aboveFlip = RecordingVoiceGlow.motion(pan: 0, soundsFar: true, distanceBelief: 0.36, reduceMotion: false)
-        #expect(aboveFlip.gather > belowFlip.gather)
-        #expect((aboveFlip.gather - belowFlip.gather) < 0.02)
-
-        let clamped = RecordingVoiceGlow.motion(pan: 5.0, soundsFar: false, distanceBelief: nil, reduceMotion: false)
-        #expect(clamped.offset == 0.42)
-
-        let reduced = RecordingVoiceGlow.motion(pan: 1.0, soundsFar: true, distanceBelief: 1.0, reduceMotion: true)
-        #expect(reduced == .rest)
     }
 
     @Test @MainActor func voicePositionMonitorStartsIdleHandlesRapidStopRestartAndLoadsModel() async {

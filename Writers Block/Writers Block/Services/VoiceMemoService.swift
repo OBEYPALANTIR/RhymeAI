@@ -130,7 +130,7 @@ final class VoiceMemoService {
     /// Why a recording ended without the writer stopping it. Writable so the
     /// indicator's OK can clear it.
     var notice: String?
-    // Normalised amplitude 0..1 for the mic pill's VoiceGlow effect. Updated at
+    // Normalised amplitude 0..1 for the UnBlock pill's VoiceGlow effect. Updated at
     // ~30 Hz while recording; resets to 0 when recording stops. Untracked by
     // @Observable so metering ticks do not trigger SwiftUI view invalidations
     // while VoiceGlow's TimelineView samples `levelProvider` each frame.
@@ -670,7 +670,7 @@ final class VoiceMemoService {
         // Poll AVAudioRecorder at ~30 Hz for amplitude. dB range is approximately
         // -160..0 dB (silence to full scale); we map -60..0 → 0..1 so typical
         // speech registers clearly. Pass the unsmoothed reading through so
-        // VoiceGlow's own attack/release follower (0.095s / 0.86s) owns the curve.
+        // VoiceGlow applies its own attack and release to the normalized samples.
         meteringTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.audioRecorder?.updateMeters()
