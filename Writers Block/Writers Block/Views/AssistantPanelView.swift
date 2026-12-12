@@ -41,7 +41,8 @@ struct AssistantPanelView: View {
         }
         .task {
             while !Task.isCancelled {
-                readiness = LocalReadiness.current()
+                let next = LocalReadiness.current()
+                if next != readiness { readiness = next }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
