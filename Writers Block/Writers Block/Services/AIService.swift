@@ -476,7 +476,8 @@ struct AIService {
         }
     }
 
-    private func cleanSuggestionLine(_ line: String) -> String? {
+    /// One cloud suggestion line cleaned, or nil when it is not a lyric line.
+    func cleanSuggestionLine(_ line: String) -> String? {
         var cleaned = stripLocalModelArtifacts(line)
         if cleaned.hasPrefix("```json") { cleaned = String(cleaned.dropFirst(7)) }
         if cleaned.hasPrefix("```") { cleaned = String(cleaned.dropFirst(3)) }
@@ -499,7 +500,8 @@ struct AIService {
             cleaned = String(cleaned.dropFirst().dropLast())
         }
         cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|one suggestion|no numbering|keep each|you are rhymeai)"#
+        // Prompt echoes and assistant preambles, as Android `promptEchoPattern` drops them.
+        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not|keep each|you are rhymeai|sure[, ]|here are|i can(?:not|'t)|as an ai)"#
         if cleaned.range(of: promptEcho, options: [.regularExpression, .caseInsensitive]) != nil {
             return nil
         }

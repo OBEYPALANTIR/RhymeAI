@@ -124,23 +124,40 @@ enum DeletionStore {
     /// Stores a tombstone, keeping the newest time per identity. Every record of that
     /// identity takes it, so one without a time is superseded, and duplicates go.
     static func upsert(_ deletion: SyncDeletion, in context: ModelContext) throws {
-        try deletion.validate()
-        if let recordingId = deletion.recordingId {
-            let matching = try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).filter { $0.deletion.identity == deletion.identity }
-            if let first = matching.first {
-                first.deletedAt = max(matching.map(\.deletedAt).max() ?? 0, deletion.deletedAt)
-                matching.dropFirst().forEach(context.delete)
+        try upsertBatch([deletion], in: context)
+    }
+
+    /// `upsert` for many tombstones, reading each record type once. Every tombstone
+    /// is validated before any record changes; a repeated identity in the batch
+    /// collapses onto one record with the newest time.
+    static func upsertBatch(_ deletions: [SyncDeletion], in context: ModelContext) throws {
+        guard !deletions.isEmpty else { return }
+        for deletion in deletions { try deletion.validate() }
+        var recordings = Dictionary(grouping: try context.fetch(FetchDescriptor<SyncRecordingDeletion>()), by: \.deletion.identity)
+        var songs = Dictionary(grouping: try context.fetch(FetchDescriptor<SyncDeletionRecord>()), by: \.deletion.identity)
+        for deletion in deletions {
+            let identity = deletion.identity
+            if let recordingId = deletion.recordingId {
+                if let matching = recordings[identity], let first = matching.first {
+                    first.deletedAt = max(matching.map(\.deletedAt).max() ?? 0, deletion.deletedAt)
+                    matching.dropFirst().forEach(context.delete)
+                    recordings[identity] = [first]
+                } else {
+                    let row = SyncRecordingDeletion(projectId: deletion.projectId, recordingId: recordingId,
+                                                    fileName: deletion.fileName ?? "", deletedAt: deletion.deletedAt)
+                    context.insert(row)
+                    recordings[identity] = [row]
+                }
             } else {
-                context.insert(SyncRecordingDeletion(projectId: deletion.projectId, recordingId: recordingId,
-                                                     fileName: deletion.fileName ?? "", deletedAt: deletion.deletedAt))
-            }
-        } else {
-            let matching = try context.fetch(FetchDescriptor<SyncDeletionRecord>()).filter { $0.deletion.identity == deletion.identity }
-            if let first = matching.first {
-                first.deletedAt = max(matching.map(\.deletedAt).max() ?? 0, deletion.deletedAt)
-                matching.dropFirst().forEach(context.delete)
-            } else {
-                context.insert(SyncDeletionRecord(projectId: deletion.projectId, fileName: deletion.fileName, deletedAt: deletion.deletedAt))
+                if let matching = songs[identity], let first = matching.first {
+                    first.deletedAt = max(matching.map(\.deletedAt).max() ?? 0, deletion.deletedAt)
+                    matching.dropFirst().forEach(context.delete)
+                    songs[identity] = [first]
+                } else {
+                    let row = SyncDeletionRecord(projectId: deletion.projectId, fileName: deletion.fileName, deletedAt: deletion.deletedAt)
+                    context.insert(row)
+                    songs[identity] = [row]
+                }
             }
         }
     }

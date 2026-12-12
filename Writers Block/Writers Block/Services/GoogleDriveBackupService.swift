@@ -144,9 +144,18 @@ protocol OAuthAccessTokenProvider: AnyObject {
     var isConfigured: Bool { get }
     var hasRefreshToken: Bool { get }
     func accessToken(interactive: Bool) async throws -> String
+    /// A new access token in place of one Drive refused mid-run (401), even while
+    /// the stored one still looks usable.
+    func refreshedAccessToken(interactive: Bool) async throws -> String
     /// Revokes the grant at Google, then forgets the tokens whatever the
     /// outcome. False when the revoke request failed.
     func revokeAndForget() async -> Bool
+}
+
+extension OAuthAccessTokenProvider {
+    func refreshedAccessToken(interactive: Bool) async throws -> String {
+        try await accessToken(interactive: interactive)
+    }
 }
 
 final class RealDriveAppDataClient: DriveAppDataClient {
@@ -540,10 +549,24 @@ final class GoogleDriveOAuthService: NSObject, OAuthAccessTokenProvider, ASWebAu
             return token.accessToken
         }
         if let refreshToken = tokenStore.loadToken()?.refreshToken, !refreshToken.isEmpty {
-            return try await refreshAccessToken(refreshToken: refreshToken, clientID: clientID).accessToken
+            do {
+                return try await refreshAccessToken(refreshToken: refreshToken, clientID: clientID).accessToken
+            } catch BackupError.authorizationRequired where interactive {
+                // The grant is dead and its token is gone; sign in again below.
+            }
         }
         guard interactive else { throw BackupError.authorizationRequired }
         return try await authorize(clientID: clientID, redirectScheme: redirectScheme).accessToken
+    }
+
+    func refreshedAccessToken(interactive: Bool) async throws -> String {
+        // Drop the refused access token (keeping the refresh token) so the next
+        // lookup refreshes instead of returning it again.
+        if var stored = tokenStore.loadToken() {
+            stored.expiresAt = .distantPast
+            try? tokenStore.saveToken(stored)
+        }
+        return try await accessToken(interactive: interactive)
     }
 
     func revokeAndForget() async -> Bool {
@@ -660,6 +683,12 @@ final class GoogleDriveOAuthService: NSObject, OAuthAccessTokenProvider, ASWebAu
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw BackupError.invalidResponse }
             guard (200...299).contains(http.statusCode) else {
+                // A refresh grant Google refuses (400 `invalid_grant`, 401) never
+                // works again: forget it so the next attempt signs in afresh.
+                if body["grant_type"] == "refresh_token", [400, 401].contains(http.statusCode) {
+                    tokenStore.deleteToken()
+                    throw BackupError.authorizationRequired
+                }
                 let text = String(data: data, encoding: .utf8) ?? ""
                 throw Self.httpError(statusCode: http.statusCode, body: text)
             }
@@ -1037,8 +1066,7 @@ final class BackupService {
 
     func backupNow(modelContext: ModelContext) async throws {
         try await recordingFailure {
-            let accessToken = try await oauthProvider.accessToken(interactive: true)
-            try await sync(modelContext: modelContext, accessToken: accessToken, restore: false)
+            try await syncRenewingExpiredToken(modelContext: modelContext, interactive: true, restore: false)
         }
     }
 
@@ -1054,24 +1082,38 @@ final class BackupService {
 
     func restoreNow(modelContext: ModelContext, draftHandoff: BackupDraftHandoff) async throws {
         try await recordingFailure {
-            let accessToken = try await oauthProvider.accessToken(interactive: true)
-            try await sync(modelContext: modelContext, accessToken: accessToken, restore: true,
-                           draftHandoff: draftHandoff)
+            try await syncRenewingExpiredToken(modelContext: modelContext, interactive: true, restore: true,
+                                               draftHandoff: draftHandoff)
         }
     }
 
     func backupInBackgroundIfPossible(modelContext: ModelContext) async {
         guard isConnected else { return }
         try? await recordingFailure {
-            let accessToken = try await oauthProvider.accessToken(interactive: false)
-            try await sync(modelContext: modelContext, accessToken: accessToken, restore: false)
+            try await syncRenewingExpiredToken(modelContext: modelContext, interactive: false, restore: false)
         }
     }
 
     func migrateLegacyBackup(passphrase: String, modelContext: ModelContext) async throws {
         try await recordingFailure {
-            let accessToken = try await oauthProvider.accessToken(interactive: true)
-            try await sync(modelContext: modelContext, accessToken: accessToken, restore: false, enteredPassphrase: passphrase)
+            try await syncRenewingExpiredToken(modelContext: modelContext, interactive: true, restore: false,
+                                               enteredPassphrase: passphrase)
+        }
+    }
+
+    /// One sync, run once more with a renewed access token when Drive refuses the
+    /// token partway through (401): a token can lapse during a long run. A restore
+    /// whose merge was already committed here is not run a second time.
+    private func syncRenewingExpiredToken(modelContext: ModelContext, interactive: Bool, restore: Bool,
+                                          enteredPassphrase: String? = nil, draftHandoff: BackupDraftHandoff? = nil) async throws {
+        let accessToken = try await oauthProvider.accessToken(interactive: interactive)
+        do {
+            try await sync(modelContext: modelContext, accessToken: accessToken, restore: restore,
+                           enteredPassphrase: enteredPassphrase, draftHandoff: draftHandoff)
+        } catch BackupError.authorizationRequired where draftHandoff?.outcome == nil {
+            let renewed = try await oauthProvider.refreshedAccessToken(interactive: interactive)
+            try await sync(modelContext: modelContext, accessToken: renewed, restore: restore,
+                           enteredPassphrase: enteredPassphrase, draftHandoff: draftHandoff)
         }
     }
 
@@ -2426,7 +2468,7 @@ final class BackupService {
         let deletedProjectIds = Set(blob.deletions.filter(\.isSongTombstone).map(\.projectId))
             .subtracting(mergedActiveIds).subtracting(mergedTrashIds)
 
-        for deletion in blob.deletions { try DeletionStore.upsert(deletion, in: modelContext) }
+        try DeletionStore.upsertBatch(blob.deletions, in: modelContext)
         // A song a tombstone without a time still names (none with a time superseded
         // it above) is left exactly as it is here: not changed, removed or brought back (T5.24).
         let held = try library.held(in: modelContext)
