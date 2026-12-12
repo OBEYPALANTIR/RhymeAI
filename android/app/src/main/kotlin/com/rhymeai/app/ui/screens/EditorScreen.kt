@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.shape.CircleShape
@@ -219,7 +220,8 @@ import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.LocalLyricSelectionBackground
-import com.rhymeai.app.ui.motion.MicPillVoiceBeamOptions
+import com.rhymeai.app.ui.motion.RecordingVoiceBeamDarkGlow
+import com.rhymeai.app.ui.motion.RecordingVoiceBeamOptions
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.PunchUpPlasmaMath
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
@@ -1019,6 +1021,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             ) { recording -> if (recording) 1f else 0f }
 
                             val pillShape = RoundedCornerShape(DesignTokens.Radius.pill)
+                            val appAppearance = LocalAppAppearance.current
 
                             val unBlockButton: @Composable () -> Unit = {
                                 val unBlockInteractionSource = remember { MutableInteractionSource() }
@@ -1047,6 +1050,19 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    // While a take records into this song, the pill is the
+                                    // sound-reactive rainbow, driven by the live mic level.
+                                    if (recordingOtherSong == null) {
+                                        VoiceBeamOverlay(
+                                            active = voiceBeamActive,
+                                            levelProvider = { liveAmplitude[0].toDouble() },
+                                            dark = RecordingVoiceBeamDarkGlow,
+                                            cornerRadius = DesignTokens.Radius.pill,
+                                            options = RecordingVoiceBeamOptions,
+                                            reducedMotion = !animationsEnabled,
+                                            modifier = Modifier.matchParentSize()
+                                        )
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
@@ -1064,18 +1080,34 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 .clipToBounds()
                                         ) {
                                             Row(
-                                                modifier = Modifier.requiredWidth(unBlockExpandedWordmarkWidth),
+                                                modifier = Modifier
+                                                    .requiredWidth(unBlockExpandedWordmarkWidth)
+                                                    .graphicsLayer { alpha = 1f - recProgress.value },
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Spacer(Modifier.width(DesignTokens.EditorChrome.unBlockWordmarkGap))
                                                 UnBlockWordmark()
+                                            }
+                                            // The live timer takes the wordmark's place while recording.
+                                            if (isRecordingHere || recProgress.value > 0f) {
+                                                RecordingTimerLabel(
+                                                    elapsedMs = memoService.recordingElapsedMs,
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                        .padding(start = DesignTokens.EditorChrome.unBlockWordmarkGap)
+                                                        .graphicsLayer {
+                                                            val progress = recProgress.value
+                                                            alpha = progress
+                                                            scaleX = 0.84f + 0.16f * progress
+                                                            scaleY = scaleX
+                                                        }
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            val appAppearance = LocalAppAppearance.current
                             val recordingAccent = recordingAccentColor(appAppearance.isDark)
                             val micButton: @Composable () -> Unit = {
                                 val micInteractionSource = remember { MutableInteractionSource() }
@@ -1086,6 +1118,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     else -> R.string.voice_memo_open_sheet
                                 })
                                 val busyDescription = recordingOtherSong?.let { stringResource(R.string.voice_memo_recording_in, it) }
+                                    ?: if (isRecordingHere) stringResource(R.string.voice_memo_recording_state) else null
                                 FrostedChromePillSurface(
                                     shape = CircleShape,
                                     modifier = Modifier
@@ -1152,18 +1185,6 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                             if (busyDescription != null) stateDescription = busyDescription
                                         }
                                 ) {
-                                    if (recordingOtherSong == null) {
-                                        VoiceBeamOverlay(
-                                            active = voiceBeamActive,
-                                            levelProvider = { liveAmplitude[0].toDouble() },
-                                            dark = appAppearance.isDark,
-                                            cornerRadius = DesignTokens.EditorChrome.micCornerRadius,
-                                            options = MicPillVoiceBeamOptions,
-                                            reducedMotion = !animationsEnabled,
-                                            modifier = Modifier.matchParentSize()
-                                        )
-                                    }
-
                                     Icon(
                                         imageVector = Icons.Default.Mic,
                                         contentDescription = null,
@@ -1179,48 +1200,22 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 scaleY = scaleX
                                             }
                                     )
-                                    Box(
-                                        contentAlignment = Alignment.Center,
+                                    // While this song records, the plain circle shows Pause.
+                                    Icon(
+                                        imageVector = Icons.Default.Pause,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurface,
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .fillMaxSize()
-                                            .padding(4.dp)
+                                            .size(DesignTokens.EditorChrome.recordingIconSize)
+                                            .testTag("micPauseGlyph")
                                             .graphicsLayer {
                                                 val progress = if (recordingOtherSong == null) recProgress.value else 0f
                                                 alpha = progress
                                                 scaleX = 0.84f + 0.16f * progress
                                                 scaleY = scaleX
                                             }
-                                            .clearAndSetSemantics { }
-                                    ) {
-                                        BasicText(
-                                            text = com.rhymeai.app.service.VoiceMemoService.formatDuration(
-                                                memoService.recordingElapsedMs
-                                            ),
-                                            style = LocalTextStyle.current.merge(TabularDigits).copy(
-                                                color = colorScheme.onSurface,
-                                                fontWeight = FontWeight.SemiBold,
-                                                letterSpacing = 0.sp
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            autoSize = TextAutoSize.StepBased(
-                                                minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
-                                                maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
-                                            ),
-                                            modifier = Modifier
-                                                .background(
-                                                    colorScheme.surface.copy(
-                                                        alpha = DesignTokens.EditorChrome.recordingTimerBackingAlpha
-                                                    ),
-                                                    RoundedCornerShape(percent = 50)
-                                                )
-                                                .padding(
-                                                    horizontal = DesignTokens.Spacing.xs,
-                                                    vertical = DesignTokens.EditorChrome.recordingTimerBackingVerticalPadding
-                                                )
-                                        )
-                                    }
+                                    )
                                 }
                             }
 
@@ -2101,6 +2096,38 @@ private fun SavedFlourish(
             cap = StrokeCap.Round
         )
     }
+}
+
+@Composable
+private fun RecordingTimerLabel(elapsedMs: Long, modifier: Modifier = Modifier) {
+    val colorScheme = MaterialTheme.colorScheme
+    // Tabular digits on a tight capsule behind the digits only, so the rainbow stays
+    // visible around them; spoken state lives on the mic, so the timer stays silent.
+    BasicText(
+        text = com.rhymeai.app.service.VoiceMemoService.formatDuration(elapsedMs),
+        style = LocalTextStyle.current.merge(TabularDigits).copy(
+            color = colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.sp
+        ),
+        maxLines = 1,
+        softWrap = false,
+        autoSize = TextAutoSize.StepBased(
+            minFontSize = DesignTokens.EditorChrome.recordingElapsedMinFontSize,
+            maxFontSize = DesignTokens.EditorChrome.recordingElapsedFontSize
+        ),
+        modifier = modifier
+            .testTag("unBlockRecordingTimer")
+            .clearAndSetSemantics { }
+            .background(
+                colorScheme.surface.copy(alpha = DesignTokens.EditorChrome.recordingTimerBackingAlpha),
+                RoundedCornerShape(percent = 50)
+            )
+            .padding(
+                horizontal = DesignTokens.Spacing.xs,
+                vertical = DesignTokens.EditorChrome.recordingTimerBackingVerticalPadding
+            )
+    )
 }
 
 @Composable

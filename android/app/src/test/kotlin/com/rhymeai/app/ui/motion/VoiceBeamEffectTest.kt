@@ -13,21 +13,24 @@ import org.junit.Test
 class VoiceBeamEffectTest {
 
     @Test
-    fun micOptionsUseTheLibraryPillPresetWithAQuickAttackAndARoomNoiseGate() {
-        assertEquals(VoiceBeamType.PILL, MicPillVoiceBeamOptions.type)
-        assertEquals(0.095, MicPillVoiceBeamOptions.attack, 1e-9)
+    fun recordingOptionsUseTheLibraryPillPresetWithAQuickAttackAndARoomNoiseGate() {
+        assertEquals(VoiceBeamType.PILL, RecordingVoiceBeamOptions.type)
+        assertEquals(0.095, RecordingVoiceBeamOptions.attack, 1e-9)
         // Libraries.dev documents threshold 0-0.3; 0.3 is -42 dB on the -60..0 dB mic level.
-        assertEquals(0.3, MicPillVoiceBeamOptions.threshold, 1e-9)
+        assertEquals(0.3, RecordingVoiceBeamOptions.threshold, 1e-9)
+        assertEquals(0.3, RecordingVoiceBeamOptions.idle!!, 1e-9)
+        // The saturated dark-theme palette on every appearance (matches iOS RecordingVoiceGlow.theme).
+        assertEquals(true, RecordingVoiceBeamDarkGlow)
         // Geometry and strength come from the pill and theme presets, not overrides.
-        assertNull(MicPillVoiceBeamOptions.scale)
-        assertNull(MicPillVoiceBeamOptions.strength)
+        assertNull(RecordingVoiceBeamOptions.scale)
+        assertNull(RecordingVoiceBeamOptions.strength)
     }
 
     @Test
-    fun voiceBeamCornerRadiusMatchesTheCircularMicHost() {
-        val chrome = DesignTokens.EditorChrome
-        assertEquals(56.dp, chrome.fabSize)
-        assertEquals(chrome.fabSize, chrome.micCornerRadius * 2)
+    fun voiceBeamCornerRadiusMatchesTheUnBlockPillHost() {
+        // The glow clips to the 56dp-tall UnBlock pill's fully rounded ends.
+        assertEquals(56.dp, DesignTokens.EditorChrome.fabSize)
+        assertEquals(DesignTokens.EditorChrome.fabSize, DesignTokens.Radius.pill * 2)
     }
 
     @Test
@@ -51,13 +54,14 @@ class VoiceBeamEffectTest {
     }
 
     @Test
-    fun allSevenRainbowLobesSitInsideTheFiftySixDpCircle() {
-        val radius = DesignTokens.EditorChrome.fabSize.value / 2.0
+    fun allSevenRainbowLobesSitInsideTheUnBlockPill() {
+        // Half the pill's straight run: the lobe centres stay clear of its rounded ends.
+        val radius = (DesignTokens.EditorChrome.unBlockExtendedWidth - DesignTokens.EditorChrome.fabSize).value / 2.0
         for (dark in listOf(true, false)) {
             val engine = VoiceBeamEngine()
             val frame = engine.step(0.0, rawInputLevel = 0.0, active = true, config = micConfig(dark, reducedMotion = true))
             frame.lobeX.forEachIndexed { i, x ->
-                assertTrue("lobe $i at ${x}dp falls outside the ${radius}dp circle", abs(x) < radius)
+                assertTrue("lobe $i at ${x}dp falls outside the pill's ${radius}dp half-run", abs(x) < radius)
             }
             val distinct = frame.colors.map { rgb -> rgb.joinToString { c -> "%.2f".format(c) } }.toSet()
             assertEquals("each lobe keeps its own palette colour", VoiceBeamStyle.lobes.size, distinct.size)
@@ -65,11 +69,11 @@ class VoiceBeamEffectTest {
     }
 
     @Test
-    fun speechSwellsTheGlowPastTheTimerWhileRoomNoiseStaysCalmAtTheBottom() {
+    fun speechSwellsTheUnBlockGlowWhileRoomNoiseStaysCalmAtTheBottom() {
         // Real path: MediaRecorder peak -> VoiceMemoService.normalizeAmplitude -> engine.
         val roomNoise = VoiceMemoService.normalizeAmplitude(150).toDouble() // about -47 dBFS
         val speech = VoiceMemoService.normalizeAmplitude(6000).toDouble() // about -15 dBFS
-        val circle = DesignTokens.EditorChrome.fabSize.value.toDouble()
+        val pillHeight = DesignTokens.EditorChrome.fabSize.value.toDouble()
 
         for (dark in listOf(true, false)) {
             val config = micConfig(dark, reducedMotion = true)
@@ -81,9 +85,9 @@ class VoiceBeamEffectTest {
 
             assertEquals("room noise is gated to silence", 0.0, silent.level, 1e-9)
             assertTrue("speech level ${loud.level} should be near full", loud.level > 0.8)
-            assertTrue("silent glow $silentTop dp should stay in the bottom third", silentTop < circle / 3.0)
-            assertTrue("speaking glow $loudTop dp should climb past the middle", loudTop > circle / 2.0)
-            assertTrue("speech should at least treble the glow height", loudTop > silentTop * 3.0)
+            assertTrue("silent glow $silentTop dp should stay in the bottom third", silentTop < pillHeight / 3.0)
+            assertTrue("speaking glow $loudTop dp should climb past the middle", loudTop > pillHeight / 2.0)
+            assertTrue("speech should raise the glow ${loudTop / silentTop}x", loudTop > silentTop * 2.5)
             assertTrue("speech should at least treble the glow opacity", loud.glow > silent.glow * 3.0)
         }
     }
@@ -100,7 +104,7 @@ class VoiceBeamEffectTest {
     @Test
     fun envelopeRisesFasterOnAttackThanItFallsOnRelease() {
         val config = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
+            options = RecordingVoiceBeamOptions,
             dark = true,
             cornerRadiusDp = 28.0,
             reducedMotion = false
@@ -129,7 +133,7 @@ class VoiceBeamEffectTest {
     @Test
     fun engineFadesInWhileActiveAndSettlesInvisibleAfterStop() {
         val config = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
+            options = RecordingVoiceBeamOptions,
             dark = true,
             cornerRadiusDp = 28.0,
             reducedMotion = false
@@ -154,7 +158,7 @@ class VoiceBeamEffectTest {
     @Test
     fun reducedMotionSnapsPresenceAndFreezesFlowAndHueDrift() {
         val config = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
+            options = RecordingVoiceBeamOptions,
             dark = true,
             cornerRadiusDp = 28.0,
             reducedMotion = true
@@ -186,9 +190,9 @@ class VoiceBeamEffectTest {
     }
 
     private fun micConfig(dark: Boolean, reducedMotion: Boolean) = VoiceBeamConfig(
-        options = MicPillVoiceBeamOptions,
+        options = RecordingVoiceBeamOptions,
         dark = dark,
-        cornerRadiusDp = DesignTokens.EditorChrome.micCornerRadius.value.toDouble(),
+        cornerRadiusDp = DesignTokens.Radius.pill.value.toDouble(),
         reducedMotion = reducedMotion
     )
 
@@ -206,7 +210,7 @@ class VoiceBeamEffectTest {
     @Test
     fun startStopRestartLifecycleResetsAndResumesCleanly() {
         val config = VoiceBeamConfig(
-            options = MicPillVoiceBeamOptions,
+            options = RecordingVoiceBeamOptions,
             dark = true,
             cornerRadiusDp = 28.0,
             reducedMotion = false

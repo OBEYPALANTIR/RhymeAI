@@ -73,19 +73,28 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Libraries.dev VoiceBeam options for the 56dp circular editor mic: the library's
- * `pill` type preset (tuned for a ~150x44 recording chip, so all seven rainbow lobes
- * fit inside the circle and the glow climbs from the bottom edge as the voice rises),
- * with the theme's own strength. Two documented knobs are retuned for a mic level:
- * a quick 0.095 s attack, and a 0.3 noise gate (about -42 dB on the -60..0 dB level
- * both platforms feed in) so room noise reads as silence and speech clearly swells.
- * Matches iOS `FloatingMicButton.voiceGlowType` / `voiceGlowOptions`.
+ * Libraries.dev VoiceBeam options for the UnBlock pill while a take records: the
+ * library's `pill` type preset (tuned for a ~150x44 recording chip, close to the
+ * 56dp-tall UnBlock pill) with the theme's own strength. Three documented knobs are
+ * retuned for a mic level: a quick 0.095 s attack, a 0.3 noise gate (about -42 dB on
+ * the -60..0 dB level both platforms feed in) so room noise reads as silence and
+ * speech clearly swells, and a 0.3 idle so the silent glow still breathes faintly.
+ * Matches iOS `RecordingVoiceGlow.type` / `options`.
  */
-internal val MicPillVoiceBeamOptions = VoiceBeamOptions(
+internal val RecordingVoiceBeamOptions = VoiceBeamOptions(
     type = VoiceBeamType.PILL,
     threshold = 0.3,
-    attack = 0.095
+    attack = 0.095,
+    idle = 0.3
 )
+
+/**
+ * The recording glow uses the dark-theme preset on every appearance: its saturated
+ * palette reads as a rainbow on the light frosted pill too, where the light theme's
+ * pastel lobes and white epicentre wash read as a faint tint (compared on the
+ * emulator). Matches iOS `RecordingVoiceGlow.theme`.
+ */
+internal const val RecordingVoiceBeamDarkGlow = true
 
 /** Host presets from Libraries.dev `voice-glow` (`VoiceGlowType`); `mobile` is not ported. */
 internal enum class VoiceBeamType { STANDARD, PILL }
@@ -1071,7 +1080,7 @@ internal fun VoiceBeamOverlay(
     levelProvider: () -> Double,
     dark: Boolean,
     cornerRadius: Dp,
-    options: VoiceBeamOptions = MicPillVoiceBeamOptions,
+    options: VoiceBeamOptions = RecordingVoiceBeamOptions,
     reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {

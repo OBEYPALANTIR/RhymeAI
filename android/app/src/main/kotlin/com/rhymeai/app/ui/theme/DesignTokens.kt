@@ -79,7 +79,6 @@ object DesignTokens {
     object EditorChrome {
         val saveStatusStrokeWidth = 2.dp
         val fabSize = 56.dp
-        val micCornerRadius = fabSize / 2
         val unBlockExtendedWidth = 144.dp
         val unBlockScribbleWidth = 68.dp
         val unBlockHorizontalPadding = Rhythm.standard
