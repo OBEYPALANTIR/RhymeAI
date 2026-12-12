@@ -101,6 +101,7 @@
     <string name="voice_memo_retry">Retry</string>
     <string name="voice_memo_save_failed_waiting">Couldn\'t save the recording. It waits in the song\'s recordings; free up storage, then tap Retry there.</string>
     <string name="voice_memo_recording_in">Recording in %1$s</string>
+    <string name="voice_memo_recording_state">Recording</string>
     <string name="voice_memo_notification_channel">Voice memo recording</string>
     <string name="voice_memo_notification_title">Recording voice memo · %1$s</string>
     <string name="voice_memo_notification_stop">Stop</string>
