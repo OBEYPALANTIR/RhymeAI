@@ -22,12 +22,13 @@ object LyricsExporter {
     fun buildTxt(project: SongProject): ByteArray {
         val title = project.title.ifBlank { "Untitled" }
         val theme = project.theme.takeIf { it.isNotBlank() }
+        val lyrics = project.lyrics.replace("\r\n", "\n").replace("\r", "\n")
         val header = buildString {
             append(title)
             if (theme != null) append("\nTheme: ").append(theme)
             append("\n\n")
         }
-        return (header + project.lyrics).toByteArray(Charsets.UTF_8)
+        return (header + lyrics).toByteArray(Charsets.UTF_8)
     }
 
     fun buildJson(project: SongProject): ByteArray {

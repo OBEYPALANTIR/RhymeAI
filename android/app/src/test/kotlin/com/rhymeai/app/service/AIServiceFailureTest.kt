@@ -96,6 +96,23 @@ class AIServiceFailureTest {
         }
     }
 
+    @Test
+    fun claudeMidStreamErrorPreservesDedicatedMessageThroughStreamSuggestions() = runBlocking {
+        val sse = buildString {
+            append("data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"We bend like branches\\n\"}}\n\n")
+            append("data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"private provider detail\"}}\n\n")
+        }
+        val service = AIService {
+            object : Connection(200) {
+                override fun getInputStream(): InputStream = sse.byteInputStream(Charsets.UTF_8)
+            }
+        }
+        val error = assertFailsWith<IllegalStateException> {
+            service.request(AIProvider.CLAUDE, stream = true)
+        }
+        assertEquals("Claude could not finish the response. Try again.", error.message)
+    }
+
 
     @Test
     fun cloudStreamSurfacesNoKeyBeforeNetworkWork() = runBlocking {
