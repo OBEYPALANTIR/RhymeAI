@@ -133,8 +133,14 @@ enum DeletionStore {
     static func upsertBatch(_ deletions: [SyncDeletion], in context: ModelContext) throws {
         guard !deletions.isEmpty else { return }
         for deletion in deletions { try deletion.validate() }
-        var recordings = Dictionary(grouping: try context.fetch(FetchDescriptor<SyncRecordingDeletion>()), by: \.deletion.identity)
-        var songs = Dictionary(grouping: try context.fetch(FetchDescriptor<SyncDeletionRecord>()), by: \.deletion.identity)
+        let hasRecordings = deletions.contains { $0.recordingId != nil }
+        let hasSongs = deletions.contains { $0.recordingId == nil }
+        var recordings = hasRecordings
+            ? Dictionary(grouping: try context.fetch(FetchDescriptor<SyncRecordingDeletion>()), by: \.deletion.identity)
+            : [:]
+        var songs = hasSongs
+            ? Dictionary(grouping: try context.fetch(FetchDescriptor<SyncDeletionRecord>()), by: \.deletion.identity)
+            : [:]
         for deletion in deletions {
             let identity = deletion.identity
             if let recordingId = deletion.recordingId {

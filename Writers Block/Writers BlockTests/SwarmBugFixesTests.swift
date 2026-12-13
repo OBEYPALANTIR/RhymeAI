@@ -49,6 +49,16 @@ struct SwarmBugFixesTests {
         #expect(store.loadToken()?.refreshToken == "dead-refresh")
     }
 
+    @Test func aNonRevocation400DuringRefreshKeepsTheRefreshToken() async throws {
+        let (service, store) = oauthService(stored: Self.expired, status: 400, body: #"{"error":"invalid_request"}"#)
+
+        await #expect(throws: BackupError.network("OAuth token request failed (400).")) {
+            try await service.accessToken(interactive: false)
+        }
+
+        #expect(store.loadToken()?.refreshToken == "dead-refresh")
+    }
+
     @Test func aRenewedTokenReplacesOneDriveRefusedWhileItStillLookedUsable() async throws {
         let usable = OAuthToken(accessToken: "refused-access", refreshToken: "live-refresh", expiresAt: Date().addingTimeInterval(3_000))
         let (service, store) = oauthService(stored: usable, status: 200,
