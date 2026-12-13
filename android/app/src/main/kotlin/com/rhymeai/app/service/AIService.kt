@@ -144,6 +144,7 @@ class AIService internal constructor(private val openConnection: (String) -> Htt
     )
 
     private class ProviderStatusException(code: Int) : RuntimeException(userFacingStatusMessage(code))
+    private class ClaudeStreamInterruptedException(message: String) : IllegalStateException(message)
 
     private companion object {
         const val SUGGESTION_COUNT = 6
@@ -171,7 +172,10 @@ class AIService internal constructor(private val openConnection: (String) -> Htt
 
         fun userFacingProviderException(error: Throwable): RuntimeException {
             if (error is CancellationException) throw error
-            if (error is NoMatchingRhymesException || error is ProviderStatusException) return error
+            if (error is NoMatchingRhymesException ||
+                error is ProviderStatusException ||
+                error is ClaudeStreamInterruptedException
+            ) return error
             val causes = error.causes()
             val rawMessage = causes.joinToString(" ") { cause ->
                 "${cause::class.java.simpleName} ${cause.message.orEmpty()}"
@@ -594,7 +598,7 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
     private fun parseClaudeStreamToken(payload: String): String? {
         val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return null
         return when ((obj["type"] as? JsonPrimitive)?.content) {
-            "error" -> throw IllegalStateException("Claude could not finish the response. Try again.")
+            "error" -> throw ClaudeStreamInterruptedException("Claude could not finish the response. Try again.")
             "content_block_delta" -> runCatching {
                 obj["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
             }.getOrNull()

@@ -202,6 +202,47 @@ class LyricsExporterTest {
     }
 
     @Test
+    fun txtExportNormalizesCrLfAndCrAndWhitespaceOnlyTitle() {
+        val project = SongProject(
+            title = "   ",
+            lyrics = "line one\r\n\r\nline two\rline three",
+            theme = ""
+        )
+
+        val txt = LyricsExporter.buildTxt(project).decodeToString()
+
+        assertEquals(
+            "Untitled\n\nline one\n\nline two\nline three",
+            txt
+        )
+    }
+
+    @Test
+    fun lrcExportNormalizesCrLfAndCrWithoutTimestampingBlankLines() {
+        val project = SongProject(
+            title = "   ",
+            lyrics = "  line one  \r\n\r\nline two\r   \r\nline three",
+            theme = ""
+        )
+
+        val lrc = LyricsExporter.buildLrc(project).decodeToString()
+
+        assertEquals(
+            "[ti:Untitled]\n" +
+                "[ar:Unknown]\n" +
+                "[al:RhymeAI]\n" +
+                "[length:00:00.00]\n" +
+                "\n" +
+                "[00:00.00]  line one\n" +
+                "\n" +
+                "[00:00.00]line two\n" +
+                "\n" +
+                "[00:00.00]line three\n",
+            lrc
+        )
+    }
+
+    @Test
     fun wrapLineEmitsOverflowRowWhenNothingFits() {
         // Not even one character fits; the remainder must still come out in
         // one row instead of looping forever.
