@@ -683,10 +683,15 @@ final class GoogleDriveOAuthService: NSObject, OAuthAccessTokenProvider, ASWebAu
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw BackupError.invalidResponse }
             guard (200...299).contains(http.statusCode) else {
-                // A refresh grant Google refuses (400 `invalid_grant`, 401) never
-                // works again: forget it so the next attempt signs in afresh.
-                if body["grant_type"] == "refresh_token", [400, 401].contains(http.statusCode) {
-                    tokenStore.deleteToken()
+                // A refresh grant Google rejects as revoked/invalid (400 `invalid_grant`/
+                // `unauthorized_client`, or 401) never works again: forget that grant if it
+                // is still the stored token so the next attempt signs in afresh without
+                // clobbering a concurrent re-sign-in.
+                if body["grant_type"] == "refresh_token",
+                   http.statusCode == 401 || (http.statusCode == 400 && Self.isRevokedRefreshGrant(data)) {
+                    if preservingRefreshToken == nil || tokenStore.loadToken()?.refreshToken == preservingRefreshToken {
+                        tokenStore.deleteToken()
+                    }
                     throw BackupError.authorizationRequired
                 }
                 let text = String(data: data, encoding: .utf8) ?? ""
@@ -716,6 +721,14 @@ final class GoogleDriveOAuthService: NSObject, OAuthAccessTokenProvider, ASWebAu
         default:
             return .network(error.localizedDescription)
         }
+    }
+
+    private static func isRevokedRefreshGrant(_ data: Data) -> Bool {
+        struct OAuthErrorBody: Decodable { let error: String? }
+        guard let code = try? JSONDecoder().decode(OAuthErrorBody.self, from: data).error?.lowercased() else {
+            return false
+        }
+        return code == "invalid_grant" || code == "unauthorized_client"
     }
 
     private static func httpError(statusCode: Int, body: String) -> BackupError {

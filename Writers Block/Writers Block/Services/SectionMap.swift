@@ -129,13 +129,16 @@ nonisolated struct SectionMap {
             let inner = trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
             if !inner.isEmpty, !inner.contains("\n") { return inner }
         }
-        // Bare form: the whole line is a known keyword, then optionally whitespace and
-        // an ASCII number, so "Verse is king" and "Verse2" stay lyric lines.
-        return trimmed.range(of: Self.bareHeaderPattern, options: [.regularExpression, .caseInsensitive]) != nil ? trimmed : nil
+        // Bare form: the whole line is a known keyword, then optionally ASCII whitespace
+        // and ASCII digits, so "Verse is king" and "Verse2" stay lyric lines.
+        let nsRange = NSRange(location: 0, length: trimmed.utf16.count)
+        return Self.bareHeaderRegex.firstMatch(in: trimmed, range: nsRange) != nil ? trimmed : nil
     }
 
-    private static let bareHeaderPattern =
-        #"^(verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro|refrain|interlude)(\s+[0-9]+)?$"#
+    private static let bareHeaderRegex = try! NSRegularExpression(
+        pattern: #"^(?:verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro|refrain|interlude)(?:[ \t]+[0-9]+)?$"#,
+        options: [.caseInsensitive]
+    )
 
     static func lyricContent(_ lyrics: String) -> String {
         lyrics.components(separatedBy: "\n")
