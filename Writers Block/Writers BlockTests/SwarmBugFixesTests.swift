@@ -351,9 +351,13 @@ struct SwarmBugFixesTests {
 
     // MARK: Assistant preambles are dropped as on Android
 
-    @Test(arguments: ["Sure, here you go", "Sure here you go", "Here are six lines", "Here are the next-line suggestions:",
+    @Test(arguments: ["Sure, here you go", "Sure here you go", "Here are six lines", "Here are three suggestions:",
+                      "Here are my suggestions:", "Here are twelve lines", "Here are the next-line suggestions:",
                       "I can't help with that", "I can’t help with that", "I can't know the exact melody, but:",
-                      "I cannot do that", "As an AI, I write", "Return only the lines", "Do not number them"])
+                      "I cannot do that", "As an AI, I write", "Return only the lines", "Do not number them",
+                      "Do not resolve or conclude the song, do not sum it up, and no grand statements.",
+                      "Do not copy any existing lyric line.",
+                      "Do not apologize, explain limitations, or restate the rules."])
     func assistantPreamblesAreDropped(line: String) {
         #expect(AIService().cleanSuggestionLine(line) == nil)
     }
@@ -377,6 +381,13 @@ struct SwarmBugFixesTests {
         let ba = SyncMerger.mergeProjects(local: [precomposed], remote: [decomposed]).first
         #expect(ab?.lyrics == "Zulu")
         #expect(ba?.lyrics == "Zulu")
+
+        // UTF-16 ordering places supplementary-plane emoji (U+D83C...) below high-BMP U+FF01,
+        // opposite Unicode scalar order; both platforms must pick the same winner.
+        let emoji = SyncSongProject(id: "u", title: "\u{1F3B5}", lyrics: "Emoji", theme: "", updatedAt: now)
+        let highBmp = SyncSongProject(id: "u", title: "\u{FF01}", lyrics: "Fullwidth", theme: "", updatedAt: now)
+        #expect(SyncMerger.mergeProjects(local: [emoji], remote: [highBmp]).first?.lyrics == "Fullwidth")
+        #expect(SyncMerger.mergeProjects(local: [highBmp], remote: [emoji]).first?.lyrics == "Fullwidth")
     }
 }
 

@@ -300,5 +300,12 @@ class SyncMergerTest {
         val ba = SyncMerger.merge(SyncBlob(projects = listOf(precomposed)), SyncBlob(projects = listOf(decomposed))).projects.single()
         assertEquals("Zulu", ab.lyrics)
         assertEquals("Zulu", ba.lyrics)
+
+        // UTF-16 ordering places supplementary-plane emoji (0xD83C...) below high-BMP 0xFF01,
+        // matching Apple SyncMerger.compareCanonicalUTF16.
+        val emoji = SongProject(id = "u", title = "\uD83C\uDFB5", lyrics = "Emoji", theme = "", updatedAt = 500L)
+        val highBmp = SongProject(id = "u", title = "\uFF01", lyrics = "Fullwidth", theme = "", updatedAt = 500L)
+        assertEquals("Fullwidth", SyncMerger.merge(SyncBlob(projects = listOf(emoji)), SyncBlob(projects = listOf(highBmp))).projects.single().lyrics)
+        assertEquals("Fullwidth", SyncMerger.merge(SyncBlob(projects = listOf(highBmp)), SyncBlob(projects = listOf(emoji))).projects.single().lyrics)
     }
 }

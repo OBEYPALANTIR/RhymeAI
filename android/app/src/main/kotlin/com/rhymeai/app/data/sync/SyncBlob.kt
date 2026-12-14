@@ -499,7 +499,7 @@ object SyncMerger {
         }
     }
 
-    // Compare NFC-normalized UTF-16 code units identically to Apple `SyncModels.compareCanonicalText`
+    // Compare NFC-normalized UTF-16 code units identically to Apple `SyncMerger.compareCanonicalSongText`
     // so NFD vs NFC accents and emoji converge when edit times tie. Only active repairs prefer smaller text.
     private fun canonicalText(value: String): String =
         java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
