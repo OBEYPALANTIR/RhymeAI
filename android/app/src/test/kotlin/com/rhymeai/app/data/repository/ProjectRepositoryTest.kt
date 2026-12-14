@@ -1616,15 +1616,23 @@ class ProjectRepositoryTest {
     }
 
     @Test
-    fun unavailableKeysDefaultLaunchSettingsWithoutRemovingLegacyKeysOrReportingSuccess() = withRepository { store, repo ->
+    fun unavailableKeysPreserveReadablePreferencesWithoutRemovingLegacyKeysOrReportingSuccess() = withRepository { store, repo ->
         repo.saveSelectedProvider("OPENAI")
+        val savedToggles = ProjectRepository.EditorToggles(
+            useWholeSongContext = false,
+            isBeatGridEnabled = true
+        )
+        repo.saveEditorToggles(savedToggles)
         val legacy = stringPreferencesKey("openai_api_key")
         store.edit { it[legacy] = "legacy" }
         val keys = EncryptedPrefsKeyStore { throw java.security.KeyStoreException("locked") }
         val locked = ProjectRepository(store, keys)
-        var warned = false
-        assertEquals(LaunchSettings(), locked.loadLaunchSettings { warned = true })
-        assertTrue(warned)
+        var warnings = 0
+        val loaded = locked.loadLaunchSettings { warnings++ }
+        assertEquals(1, warnings)
+        assertEquals(AIProvider.OPENAI, loaded.provider)
+        assertEquals(savedToggles, loaded.toggles)
+        assertEquals(emptyMap<String, Boolean>(), loaded.keyPresence)
         assertEquals("", keys.getKey("OPENAI"))
         assertEquals("legacy", store.data.first()[legacy])
         var published: Boolean? = null

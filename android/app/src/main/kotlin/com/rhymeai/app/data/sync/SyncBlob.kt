@@ -499,12 +499,22 @@ object SyncMerger {
         }
     }
 
-    // Match Apple's text ordering when neither edit time wins. Only active repairs prefer smaller text.
+    // Compare NFC-normalized UTF-16 code units identically to Apple `SyncModels.compareCanonicalText`
+    // so NFD vs NFC accents and emoji converge when edit times tie. Only active repairs prefer smaller text.
+    private fun canonicalText(value: String): String =
+        java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
+
     private fun winsEdit(candidate: SongProject, held: SongProject, inTrash: Boolean): Boolean {
         if (candidate.updatedAt != held.updatedAt || candidate.precedenceRepaired != held.precedenceRepaired) {
             return supersedes(candidate.updatedAt, candidate.precedenceRepaired, held.updatedAt, held.precedenceRepaired)
         }
-        val order = compareValuesBy(candidate, held, SongProject::title, SongProject::lyrics, SongProject::theme)
+        val order = compareValuesBy(
+            candidate,
+            held,
+            { canonicalText(it.title) },
+            { canonicalText(it.lyrics) },
+            { canonicalText(it.theme) }
+        )
         return if (candidate.precedenceRepaired && !inTrash) order < 0 else order > 0
     }
 

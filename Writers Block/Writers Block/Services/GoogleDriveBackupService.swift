@@ -683,12 +683,13 @@ final class GoogleDriveOAuthService: NSObject, OAuthAccessTokenProvider, ASWebAu
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw BackupError.invalidResponse }
             guard (200...299).contains(http.statusCode) else {
-                // A refresh grant Google rejects as revoked/invalid (400 `invalid_grant`/
-                // `unauthorized_client`, or 401) never works again: forget that grant if it
-                // is still the stored token so the next attempt signs in afresh without
-                // clobbering a concurrent re-sign-in.
+                // A refresh grant Google rejects as revoked/invalid (400 or 401 with
+                // `invalid_grant` / `unauthorized_client`) never works again: forget that grant
+                // if it is still the stored token so the next attempt signs in afresh without
+                // clobbering a concurrent re-sign-in or wiping tokens on a 401 `invalid_client`.
                 if body["grant_type"] == "refresh_token",
-                   http.statusCode == 401 || (http.statusCode == 400 && Self.isRevokedRefreshGrant(data)) {
+                   (http.statusCode == 400 || http.statusCode == 401),
+                   Self.isRevokedRefreshGrant(data) {
                     if preservingRefreshToken == nil || tokenStore.loadToken()?.refreshToken == preservingRefreshToken {
                         tokenStore.deleteToken()
                     }
