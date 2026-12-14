@@ -1155,7 +1155,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     else -> R.string.voice_memo_open_sheet
                                 })
                                 val busyDescription = recordingOtherSong?.let { stringResource(R.string.voice_memo_recording_in, it) }
-                                    ?: if (isRecordingHere) recordingStateDescription else null
+                                    ?: if (isRecordingHere) {
+                                        "$recordingStateDescription, ${VoiceMemoService.formatDuration(memoService.recordingElapsedMs)}"
+                                    } else {
+                                        null
+                                    }
                                 FrostedChromePillSurface(
                                     shape = CircleShape,
                                     modifier = Modifier

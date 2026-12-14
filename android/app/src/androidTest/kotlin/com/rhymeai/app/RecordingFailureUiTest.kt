@@ -216,7 +216,9 @@ class RecordingFailureUiTest {
         compose.onNodeWithTag("micButton").assertDoesNotExist()
         assertTrue(service.isRecording)
         compose.onNodeWithTag("focusWritingToggle").performClick()
-        compose.onNodeWithTag("micButton").assertContentDescriptionEquals("Stop recording")
+        compose.onNodeWithTag("micButton")
+            .assertContentDescriptionEquals("Stop recording")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording, 0:03"))
 
         compose.onNodeWithTag("micPauseGlyph", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("unBlockAction")
