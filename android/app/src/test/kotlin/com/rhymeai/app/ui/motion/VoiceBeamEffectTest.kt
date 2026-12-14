@@ -206,6 +206,8 @@ class VoiceBeamEffectTest {
         assertTrue(VoiceBeamEngine.edgeEnvelope(span / 2.0, span) < 0.1)
     }
 
+    // EditorScreen passes dark = true in both themes so pale frost keeps the saturated spectrum,
+    // switching only between RecordingVoiceBeamOptions and LightRecordingVoiceBeamOptions.
     private fun micConfig(dark: Boolean, reducedMotion: Boolean) = VoiceBeamConfig(
         options = if (dark) RecordingVoiceBeamOptions else LightRecordingVoiceBeamOptions,
         dark = true,

@@ -81,7 +81,9 @@ struct RecordingVoiceGlowTests {
 
         // The stock pill keeps every lobe inside the middle of the pill.
         let stock = Self.speak(Self.config(dark: dark, reducedMotion: false, options: VoiceGlowOptions()), frames: 150).last!
-        #expect(Self.litLobeOffsets(stock).allSatisfy { abs($0) < edge })
+        let stockOffsets = Self.litLobeOffsets(stock)
+        #expect(!stockOffsets.isEmpty, "stock pill should light at least one lobe during speech")
+        #expect(stockOffsets.allSatisfy { abs($0) < edge })
     }
 
     @Test func speechKeepsTheColoursDriftingUnlessReduceMotionIsOn() {

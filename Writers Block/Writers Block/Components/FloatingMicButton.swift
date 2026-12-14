@@ -82,6 +82,18 @@ struct FloatingMicButton: View {
         }
     }
 
+    static func accessibilityValue(
+        for state: RecordingState,
+        elapsed: TimeInterval,
+        elsewhereStatus: String
+    ) -> String {
+        switch state {
+        case .idle: ""
+        case .recordingHere: "Recording, \(VoiceMemoClock.text(elapsed))"
+        case .recordingElsewhere: elsewhereStatus
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appAppearanceStyle) private var appearance
 
@@ -207,7 +219,15 @@ struct FloatingMicButton: View {
         .buttonStyle(.plain)
         .frame(width: Self.diameter, height: Self.diameter)
         .accessibilityLabel(Self.accessibilityLabel(for: recordingState))
-        .accessibilityValue(isRecordingHere ? "Recording" : elsewhereStatus)
+        // Read the live elapsed time on focus without spamming live announcements every second
+        // (the visual timer sits on the UnBlock pill with `.accessibilityHidden(true)`).
+        .accessibilityValue(
+            Self.accessibilityValue(
+                for: recordingState,
+                elapsed: service.recordingElapsed,
+                elsewhereStatus: elsewhereStatus
+            )
+        )
         #if os(macOS)
         .accessibilityHint(isRecordingElsewhere ? "Opens the song being recorded." : "")
         #else
