@@ -82,14 +82,15 @@ struct FloatingMicButton: View {
         }
     }
 
+    /// Keep the focused mic button's value static while recording so VoiceOver never
+    /// speaks ticks into a live take; the UnBlock pill carries the elapsed time instead.
     static func accessibilityValue(
         for state: RecordingState,
-        elapsed: TimeInterval,
         elsewhereStatus: String
     ) -> String {
         switch state {
         case .idle: ""
-        case .recordingHere: "Recording, \(VoiceMemoClock.text(elapsed))"
+        case .recordingHere: "Recording"
         case .recordingElsewhere: elsewhereStatus
         }
     }
@@ -219,12 +220,9 @@ struct FloatingMicButton: View {
         .buttonStyle(.plain)
         .frame(width: Self.diameter, height: Self.diameter)
         .accessibilityLabel(Self.accessibilityLabel(for: recordingState))
-        // Read the live elapsed time on focus without spamming live announcements every second
-        // (the visual timer sits on the UnBlock pill with `.accessibilityHidden(true)`).
         .accessibilityValue(
             Self.accessibilityValue(
                 for: recordingState,
-                elapsed: service.recordingElapsed,
                 elsewhereStatus: elsewhereStatus
             )
         )

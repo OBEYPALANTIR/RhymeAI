@@ -52,8 +52,13 @@ struct RecordingVoiceGlow: View {
 }
 
 /// The take's clock as m:ss, centred over the rainbow while the UnBlock pill records.
-/// The button keeps its own label and "Recording" value for VoiceOver.
+/// The visual text is hidden from accessibility because the UnBlock button exposes the
+/// formatted elapsed time with `.updatesFrequently`.
 struct RecordingElapsedTimer: View {
+    static func accessibilityValue(isRecording: Bool, elapsed: TimeInterval) -> String {
+        isRecording ? "Recording, \(VoiceMemoClock.text(elapsed))" : ""
+    }
+
     @Environment(\.appAppearanceStyle) private var appearance
     @State private var displayedElapsed: TimeInterval = 0
     let service: VoiceMemoService
@@ -68,7 +73,6 @@ struct RecordingElapsedTimer: View {
             .foregroundStyle(appearance.palette.primaryInk)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .accessibilityIdentifier("unblockRecordingTimer")
             .onAppear {
                 displayedElapsed = service.recordingElapsed
             }

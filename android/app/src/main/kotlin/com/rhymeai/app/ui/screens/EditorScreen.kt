@@ -1117,30 +1117,33 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                             }
                                         }
                                     }
-                                    if (isRecordingHere || unBlockDissolve.value > 0.01f) {
+                                    val unBlockDissolving by remember {
+                                        derivedStateOf { unBlockDissolve.value > 0.01f }
+                                    }
+                                    if (isRecordingHere || unBlockDissolving) {
                                         // The service resets on stop. Hold the last tick through the fade.
+                                        // Leave semantics unmasked (without liveRegion) so TalkBack reads the
+                                        // elapsed time when focusing UnBlock without speaking into the mic.
                                         var lastTick by remember { mutableStateOf(0L) }
                                         val elapsed = if (isRecordingHere) memoService.recordingElapsedMs else lastTick
                                         SideEffect { lastTick = elapsed }
-                                        Box(Modifier.clearAndSetSemantics { }) {
-                                            Text(
-                                                text = VoiceMemoService.formatDuration(elapsed),
-                                                style = unBlockTextStyle.copy(
-                                                    fontSize = 14.sp,
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                color = colorScheme.onBackground,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.testTag("recordingTimer").graphicsLayer {
-                                                    val dissolve = unBlockDissolve.value
-                                                    alpha = dissolve
-                                                    val scale = DesignTokens.EditorChrome.unBlockDissolveScale
-                                                    scaleX = scale + (1f - scale) * dissolve
-                                                    scaleY = scaleX
-                                                }
-                                            )
-                                        }
+                                        Text(
+                                            text = VoiceMemoService.formatDuration(elapsed),
+                                            style = unBlockTextStyle.copy(
+                                                fontSize = 14.sp,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = colorScheme.onBackground,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.testTag("recordingTimer").graphicsLayer {
+                                                val dissolve = unBlockDissolve.value
+                                                alpha = dissolve
+                                                val scale = DesignTokens.EditorChrome.unBlockDissolveScale
+                                                scaleX = scale + (1f - scale) * dissolve
+                                                scaleY = scaleX
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1155,11 +1158,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     else -> R.string.voice_memo_open_sheet
                                 })
                                 val busyDescription = recordingOtherSong?.let { stringResource(R.string.voice_memo_recording_in, it) }
-                                    ?: if (isRecordingHere) {
-                                        "$recordingStateDescription, ${VoiceMemoService.formatDuration(memoService.recordingElapsedMs)}"
-                                    } else {
-                                        null
-                                    }
+                                    ?: if (isRecordingHere) recordingStateDescription else null
                                 FrostedChromePillSurface(
                                     shape = CircleShape,
                                     modifier = Modifier

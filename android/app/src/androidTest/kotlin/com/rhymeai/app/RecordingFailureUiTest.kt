@@ -218,7 +218,7 @@ class RecordingFailureUiTest {
         compose.onNodeWithTag("focusWritingToggle").performClick()
         compose.onNodeWithTag("micButton")
             .assertContentDescriptionEquals("Stop recording")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording, 0:03"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording"))
 
         compose.onNodeWithTag("micPauseGlyph", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("unBlockAction")
