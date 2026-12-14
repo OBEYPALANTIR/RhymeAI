@@ -1051,10 +1051,8 @@ struct AIService {
             // A mid-stream error event ends the reply; its message is not shown, as with HTTP errors.
             if chunk["type"] as? String == "error" {
                 let errorType = (chunk["error"] as? [String: Any])?["type"] as? String
-                if errorType == "rate_limit_error" {
-                    throw AIServiceError.apiError(statusCode: 429, message: userFacingStatusMessage(for: 429))
-                }
-                throw AIServiceError.apiError(statusCode: 500, message: "Claude could not finish the response. Try again.")
+                let status = errorType == "rate_limit_error" ? 429 : 500
+                throw AIServiceError.apiError(statusCode: status, message: userFacingStatusMessage(for: status))
             }
             guard chunk["type"] as? String == "content_block_delta",
                   let delta = chunk["delta"] as? [String: Any],

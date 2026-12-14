@@ -1662,7 +1662,6 @@ class DriveSyncService(
             // Another device wrote while recordings uploaded: merge its manifest before writing ours.
             if (manifestVersions(token) != remote.versions) {
                 seen = gathered
-                onSeen(gathered)
                 return@repeat
             }
             val manifestId = remote.primary?.id?.also {
