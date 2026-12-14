@@ -1847,7 +1847,13 @@ struct EditorUnBlockButton: View {
         }
         .buttonStyle(.rhymePress)
         .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
-        .accessibilityValue(isRecordingCurrentSong ? "Recording" : "")
+        .accessibilityValue(
+            RecordingElapsedTimer.accessibilityValue(
+                isRecording: isRecordingCurrentSong,
+                elapsed: service.recordingElapsed
+            )
+        )
+        .accessibilityAddTraits(isRecordingCurrentSong ? .updatesFrequently : [])
         .accessibilityIdentifier("unblockButton")
     }
 }

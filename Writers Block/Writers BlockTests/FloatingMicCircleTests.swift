@@ -59,12 +59,11 @@ struct FloatingMicCircleTests {
         #expect(FloatingMicButton.accessibilityLabel(for: .recordingElsewhere) == "Recording in another song")
     }
 
-    @Test func accessibilityValueIncludesElapsedTimeWhileRecordingHere() {
-        #expect(FloatingMicButton.accessibilityValue(for: .idle, elapsed: 3, elsewhereStatus: "") == "")
-        #expect(FloatingMicButton.accessibilityValue(for: .recordingHere, elapsed: 3.4, elsewhereStatus: "") == "Recording, 0:03")
-        #expect(FloatingMicButton.accessibilityValue(for: .recordingHere, elapsed: 65, elsewhereStatus: "") == "Recording, 1:05")
+    @Test func accessibilityValueStaysStaticWhileRecordingHere() {
+        #expect(FloatingMicButton.accessibilityValue(for: .idle, elsewhereStatus: "") == "")
+        #expect(FloatingMicButton.accessibilityValue(for: .recordingHere, elsewhereStatus: "") == "Recording")
         #expect(
-            FloatingMicButton.accessibilityValue(for: .recordingElsewhere, elapsed: 3, elsewhereStatus: "Recording in Chorus")
+            FloatingMicButton.accessibilityValue(for: .recordingElsewhere, elsewhereStatus: "Recording in Chorus")
                 == "Recording in Chorus"
         )
     }

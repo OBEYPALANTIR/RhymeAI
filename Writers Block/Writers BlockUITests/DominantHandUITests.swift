@@ -118,7 +118,7 @@ final class DominantHandUITests: XCTestCase {
 
         let width = app.frame.width
         XCTAssertEqual(stop.value as? String, "Recording")
-        XCTAssertEqual(unblock.value as? String, "Recording")
+        XCTAssertEqual(unblock.value as? String, "Recording, 0:03")
         XCTAssertEqual(stop.frame.width, 56, accuracy: 1, "The recording mic should stay a circle")
         XCTAssertEqual(stop.frame.height, 56, accuracy: 1)
         assertEdgeGap(stop.frame.minX - editorColumn(in: app).minX, "The mic should stay at the left edge")

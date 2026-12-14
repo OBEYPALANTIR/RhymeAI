@@ -100,6 +100,9 @@ struct RecordingVoiceGlowTests {
         #expect(VoiceMemoClock.text(59.99) == "0:59")
         #expect(VoiceMemoClock.text(60) == "1:00")
         #expect(VoiceMemoClock.text(605) == "10:05")
+        #expect(RecordingElapsedTimer.accessibilityValue(isRecording: false, elapsed: 3) == "")
+        #expect(RecordingElapsedTimer.accessibilityValue(isRecording: true, elapsed: 3.4) == "Recording, 0:03")
+        #expect(RecordingElapsedTimer.accessibilityValue(isRecording: true, elapsed: 65) == "Recording, 1:05")
     }
 
     @Test(arguments: [true, false])
