@@ -477,6 +477,11 @@ struct AIService {
     }
 
     /// One cloud suggestion line cleaned, or nil when it is not a lyric line.
+    /// Shared prompt-echo and assistant-preamble filter aligned with Android `promptEchoPattern`.
+    /// Phrases that can begin real lyrics (`Do not`, `Sure `, `Here are`, `I can't`) require
+    /// assistant-preamble context so real lyric lines are not stripped.
+    private static let promptEchoPattern = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not (?:number|include|repeat|add|use|output|explain|write|mention|return)\b|keep each|you are rhymeai|sure(?:,|\s+here\b)|here are (?:(?:\d+|six|some|a few|your)\b|the\b.*:\s*$)|i can(?:not|['’]t) (?:(?:help|do that|assist|fulfill|provide|generate|write|comply|complete)\b|.*:\s*$)|as an ai)"#
+
     func cleanSuggestionLine(_ line: String) -> String? {
         var cleaned = stripLocalModelArtifacts(line)
         if cleaned.hasPrefix("```json") { cleaned = String(cleaned.dropFirst(7)) }
@@ -500,9 +505,8 @@ struct AIService {
             cleaned = String(cleaned.dropFirst().dropLast())
         }
         cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Prompt echoes and assistant preambles, as Android `promptEchoPattern` drops them.
-        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not|keep each|you are rhymeai|sure[, ]|here are|i can(?:not|'t)|as an ai)"#
-        if cleaned.range(of: promptEcho, options: [.regularExpression, .caseInsensitive]) != nil {
+        // Prompt echoes and assistant preambles, aligned with Android `promptEchoPattern`.
+        if cleaned.range(of: Self.promptEchoPattern, options: [.regularExpression, .caseInsensitive]) != nil {
             return nil
         }
         if containsLocalControlMarker(cleaned) {
@@ -1047,8 +1051,10 @@ struct AIService {
             // A mid-stream error event ends the reply; its message is not shown, as with HTTP errors.
             if chunk["type"] as? String == "error" {
                 let errorType = (chunk["error"] as? [String: Any])?["type"] as? String
-                let status = errorType == "rate_limit_error" ? 429 : 500
-                throw AIServiceError.apiError(statusCode: status, message: userFacingStatusMessage(for: status))
+                if errorType == "rate_limit_error" {
+                    throw AIServiceError.apiError(statusCode: 429, message: userFacingStatusMessage(for: 429))
+                }
+                throw AIServiceError.apiError(statusCode: 500, message: "Claude could not finish the response. Try again.")
             }
             guard chunk["type"] as? String == "content_block_delta",
                   let delta = chunk["delta"] as? [String: Any],
@@ -2563,8 +2569,7 @@ struct AIService {
         guard !cleaned.isEmpty else { return nil }
         let markerOnly = #"^(?:_?response>|_?model_response>|assistant_response>|model_response>|<?/?(?:start|end)_?(?:of_?)?turn>?\w*|<[^>]+>|user|model|assistant)\s*$"#
         guard cleaned.range(of: markerOnly, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
-        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not|keep each|you are rhymeai|sure[, ]|here are|i can(?:not|'t)|as an ai)"#
-        guard cleaned.range(of: promptEcho, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        guard cleaned.range(of: Self.promptEchoPattern, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
         guard !containsLocalControlMarker(cleaned), cleaned.count <= maxLength else { return nil }
         return cleaned
     }

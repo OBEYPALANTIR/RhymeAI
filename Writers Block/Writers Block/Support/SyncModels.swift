@@ -898,6 +898,27 @@ enum SyncMerger {
         return byIdentity.values.sorted { $0.identity < $1.identity }
     }
 
+    /// Compare NFC-normalized UTF-16 code units so equal-timestamp tie-breaks match Android
+    /// `SyncBlob.winsEdit` identically across NFD/NFC accents and emoji.
+    private static func compareCanonicalUTF16(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let a = lhs.precomposedStringWithCanonicalMapping.utf16
+        let b = rhs.precomposedStringWithCanonicalMapping.utf16
+        if a.lexicographicallyPrecedes(b) { return .orderedAscending }
+        if b.lexicographicallyPrecedes(a) { return .orderedDescending }
+        return .orderedSame
+    }
+
+    private static func compareCanonicalSongText(
+        _ lhs: (title: String, lyrics: String, theme: String),
+        _ rhs: (title: String, lyrics: String, theme: String)
+    ) -> ComparisonResult {
+        for (a, b) in [(lhs.title, rhs.title), (lhs.lyrics, rhs.lyrics), (lhs.theme, rhs.theme)] {
+            let order = compareCanonicalUTF16(a, b)
+            if order != .orderedSame { return order }
+        }
+        return .orderedSame
+    }
+
     static func mergeProjects(local: [SyncSongProject], remote: [SyncSongProject]) -> [SyncSongProject] {
         var byId: [String: SyncSongProject] = [:]
         for project in local + remote {
@@ -905,10 +926,18 @@ enum SyncMerger {
                 // A37: an edit beats a repair; of two repairs the smaller time stands.
                 if existing.precedenceRepaired != project.precedenceRepaired {
                     if !existing.precedenceRepaired { continue }
-                } else if existing.precedenceRepaired {
-                    if (existing.updatedAt, existing.title, existing.lyrics, existing.theme) <= (project.updatedAt, project.title, project.lyrics, project.theme) { continue }
-                } else if (existing.updatedAt, existing.title, existing.lyrics, existing.theme) >= (project.updatedAt, project.title, project.lyrics, project.theme) {
-                    continue
+                } else if existing.updatedAt != project.updatedAt {
+                    if existing.precedenceRepaired ? (existing.updatedAt < project.updatedAt) : (existing.updatedAt > project.updatedAt) {
+                        continue
+                    }
+                } else {
+                    let order = compareCanonicalSongText(
+                        (existing.title, existing.lyrics, existing.theme),
+                        (project.title, project.lyrics, project.theme)
+                    )
+                    if existing.precedenceRepaired ? (order != .orderedDescending) : (order != .orderedAscending) {
+                        continue
+                    }
                 }
             }
             byId[project.id] = project
@@ -930,7 +959,10 @@ enum SyncMerger {
                 merged.trashedAtRepaired = trashed.trashedAtRepaired
             }
             let edit = standingTime((trashed.updatedAt, trashed.precedenceRepaired), over: (merged.updatedAt, merged.precedenceRepaired))
-            if edit == true || (edit == nil && (trashed.title, trashed.lyrics, trashed.theme) > (merged.title, merged.lyrics, merged.theme)) {
+            if edit == true || (edit == nil && compareCanonicalSongText(
+                (trashed.title, trashed.lyrics, trashed.theme),
+                (merged.title, merged.lyrics, merged.theme)
+            ) == .orderedDescending) {
                 merged.updatedAt = trashed.updatedAt
                 merged.precedenceRepaired = trashed.precedenceRepaired
                 merged.title = trashed.title

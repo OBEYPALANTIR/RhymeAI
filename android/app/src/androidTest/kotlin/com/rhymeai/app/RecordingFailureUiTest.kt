@@ -222,6 +222,7 @@ class RecordingFailureUiTest {
 
         compose.onNodeWithTag("micPauseGlyph", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("unBlockAction")
+            .assertContentDescriptionEquals("Open AI suggestions, 0:03")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recording"))
         compose.onNodeWithTag("recordingTimer", useUnmergedTree = true)
             .assertIsDisplayed()

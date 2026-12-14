@@ -1387,79 +1387,115 @@ class DriveSyncService(
     ): SyncResult =
         withContext(Dispatchers.IO) {
             guarded({ it }) {
-                val token = when (val auth = authorizer.authorize()) {
-                    is DriveAuthorization.Granted -> auth.accessToken
-                    is DriveAuthorization.NeedsConsent -> return@guarded SyncResult.AuthorizationRequired(auth.pendingIntent)
-                    DriveAuthorization.Unavailable -> return@guarded SyncResult.NotConfigured
-                    is DriveAuthorization.Failed -> return@guarded SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
-                }
-                // Only Restore may touch local recordings, so only it finishes an interrupted restore.
-                if (mode == Mode.RESTORE) RecordingFileStore.recoverInterruptedRestores(filesDir)
-                val legacyFile = unmigratedLegacyFile(token)
-                val storedPassphrase = secureKeyStore.getKey(LEGACY_PASSPHRASE_KEY)
-                val passphrase = typedPassphrase ?: storedPassphrase.takeIf { it.isNotEmpty() }?.toCharArray()
-                var legacy: SyncBlob? = null
-                var move: LegacyMove? = null
-                when (decideLegacyBackupAction(legacyFile != null, passphrase != null)) {
-                    LegacyBackupAction.MIGRATE -> {
-                        legacy = openLegacyManifest(token, legacyFile!!, passphrase!!)
-                        if (legacy == null && typedPassphrase != null) return@guarded SyncResult.WrongPassphrase
-                        if (legacy != null) move = moveLegacyRecordings(token, legacy, passphrase)
+                var committedLocally = false
+                val trackedAroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? =
+                    if (mode == Mode.RESTORE) {
+                        { commit ->
+                            val markAndCommit: suspend () -> Unit = {
+                                commit()
+                                committedLocally = true
+                            }
+                            if (aroundCommit != null) aroundCommit(markAndCommit) else markAndCommit()
+                        }
+                    } else {
+                        aroundCommit
                     }
-                    LegacyBackupAction.FORGET_PASSPHRASE -> if (storedPassphrase.isNotEmpty()) {
-                        secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+                var retriedAuth = false
+                while (true) {
+                    val token = when (val auth = authorizer.authorize()) {
+                        is DriveAuthorization.Granted -> auth.accessToken
+                        is DriveAuthorization.NeedsConsent -> return@guarded SyncResult.AuthorizationRequired(auth.pendingIntent)
+                        DriveAuthorization.Unavailable -> return@guarded SyncResult.NotConfigured
+                        is DriveAuthorization.Failed -> return@guarded SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
                     }
-                    LegacyBackupAction.OFFER_MIGRATION, LegacyBackupAction.NONE -> Unit
-                }
-
-                val setAsideBefore = repository.recoveredSongs().size
-                // Migration merges into Drive only; this device changes only on Restore.
-                val outcome = pushMerge(
-                    token = token,
-                    repository = repository,
-                    applyLocally = mode == Mode.RESTORE,
-                    // Every older recording, with its original time, joins the gathered inputs so
-                    // tombstones resolve against all of them at once.
-                    extraRemote = legacy?.let(::legacyInputs),
-                    requireRemote = mode == Mode.RESTORE,
-                    unlistable = legacy?.recordings.orEmpty().map { it.identityKey }.filterNot { it in move?.moved.orEmpty() }.toSet(),
-                    aroundCommit = aroundCommit
-                ) ?: return@guarded SyncResult.NoBackup
-
-                var migrated = false
-                var unmovedSongs = 0
-                var unmovedRecordings = 0
-                if (legacy != null && move != null) {
-                    // Checked against the older backup with its times established exactly as the merge saw them.
-                    val established = repository.establishPrecedence(listOf(legacyInputs(legacy)), now()).single()
-                    unmovedSongs = unpreservedLegacySongs(established, outcome.written)
-                    unmovedRecordings = unverifiedLegacyRecordings(token, established, outcome.written)
-                    if (unmovedSongs == 0 && unmovedRecordings == 0) {
-                        // The older backup's files are never deleted: another older device may still
-                        // write to them. This device remembers which version it moved and stops
-                        // offering it; a newer version is offered again.
-                        secureKeyStore.setKey(LEGACY_MIGRATED_KEY, legacyVersionKey(legacyFile!!))
-                        secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
-                        migrated = true
+                    try {
+                        return@guarded runWithToken(token, repository, mode, typedPassphrase, trackedAroundCommit)
+                    } catch (expired: DriveAuthException) {
+                        // A token can lapse partway through a sync: forget the stale cached token
+                        // and retry once before surfacing re-auth, unless Restore already committed.
+                        authorizer.forget(token)
+                        if (retriedAuth || committedLocally) throw expired
+                        retriedAuth = true
                     }
                 }
-                SyncResult.Success(
-                    merged = outcome.committed,
-                    skippedLargeRecordings = outcome.skippedLarge,
-                    damagedRecordings = outcome.damaged + (move?.damaged ?: 0),
-                    legacyBackupPresent = legacyFile != null && !migrated,
-                    migratedLegacyBackup = migrated,
-                    unmovedLegacySongs = unmovedSongs,
-                    unmovedLegacyRecordings = unmovedRecordings,
-                    unmigratedRecordings = outcome.notMigrated,
-                    conflictingRecordings = outcome.conflicting,
-                    songsSetAside = repository.recoveredSongs().size - setAsideBefore,
-                    deletedRecordingsKeptInDrive = outcome.keptDeleted,
-                    missingRecordings = outcome.missing,
-                    restoredRecordings = outcome.restored
-                )
+                @Suppress("UNREACHABLE_CODE")
+                error("unreachable")
             }
         }
+
+    private suspend fun runWithToken(
+        token: String,
+        repository: ProjectRepository,
+        mode: Mode,
+        typedPassphrase: CharArray?,
+        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)?
+    ): SyncResult {
+        // Only Restore may touch local recordings, so only it finishes an interrupted restore.
+        if (mode == Mode.RESTORE) RecordingFileStore.recoverInterruptedRestores(filesDir)
+        val legacyFile = unmigratedLegacyFile(token)
+        val storedPassphrase = secureKeyStore.getKey(LEGACY_PASSPHRASE_KEY)
+        val passphrase = typedPassphrase ?: storedPassphrase.takeIf { it.isNotEmpty() }?.toCharArray()
+        var legacy: SyncBlob? = null
+        var move: LegacyMove? = null
+        when (decideLegacyBackupAction(legacyFile != null, passphrase != null)) {
+            LegacyBackupAction.MIGRATE -> {
+                legacy = openLegacyManifest(token, legacyFile!!, passphrase!!)
+                if (legacy == null && typedPassphrase != null) return SyncResult.WrongPassphrase
+                if (legacy != null) move = moveLegacyRecordings(token, legacy, passphrase)
+            }
+            LegacyBackupAction.FORGET_PASSPHRASE -> if (storedPassphrase.isNotEmpty()) {
+                secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+            }
+            LegacyBackupAction.OFFER_MIGRATION, LegacyBackupAction.NONE -> Unit
+        }
+
+        val setAsideBefore = repository.recoveredSongs().size
+        // Migration merges into Drive only; this device changes only on Restore.
+        val outcome = pushMerge(
+            token = token,
+            repository = repository,
+            applyLocally = mode == Mode.RESTORE,
+            // Every older recording, with its original time, joins the gathered inputs so
+            // tombstones resolve against all of them at once.
+            extraRemote = legacy?.let(::legacyInputs),
+            requireRemote = mode == Mode.RESTORE,
+            unlistable = legacy?.recordings.orEmpty().map { it.identityKey }.filterNot { it in move?.moved.orEmpty() }.toSet(),
+            aroundCommit = aroundCommit
+        ) ?: return SyncResult.NoBackup
+
+        var migrated = false
+        var unmovedSongs = 0
+        var unmovedRecordings = 0
+        if (legacy != null && move != null) {
+            // Checked against the older backup with its times established exactly as the merge saw them.
+            val established = repository.establishPrecedence(listOf(legacyInputs(legacy)), now()).single()
+            unmovedSongs = unpreservedLegacySongs(established, outcome.written)
+            unmovedRecordings = unverifiedLegacyRecordings(token, established, outcome.written)
+            if (unmovedSongs == 0 && unmovedRecordings == 0) {
+                // The older backup's files are never deleted: another older device may still
+                // write to them. This device remembers which version it moved and stops
+                // offering it; a newer version is offered again.
+                secureKeyStore.setKey(LEGACY_MIGRATED_KEY, legacyVersionKey(legacyFile!!))
+                secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+                migrated = true
+            }
+        }
+        return SyncResult.Success(
+            merged = outcome.committed,
+            skippedLargeRecordings = outcome.skippedLarge,
+            damagedRecordings = outcome.damaged + (move?.damaged ?: 0),
+            legacyBackupPresent = legacyFile != null && !migrated,
+            migratedLegacyBackup = migrated,
+            unmovedLegacySongs = unmovedSongs,
+            unmovedLegacyRecordings = unmovedRecordings,
+            unmigratedRecordings = outcome.notMigrated,
+            conflictingRecordings = outcome.conflicting,
+            songsSetAside = repository.recoveredSongs().size - setAsideBefore,
+            deletedRecordingsKeptInDrive = outcome.keptDeleted,
+            missingRecordings = outcome.missing,
+            restoredRecordings = outcome.restored
+        )
+    }
 
     private suspend fun <T> guarded(onFailure: (SyncResult) -> T, block: suspend () -> T): T =
         try {

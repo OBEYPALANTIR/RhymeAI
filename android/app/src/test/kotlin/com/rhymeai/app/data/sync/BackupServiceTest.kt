@@ -3339,4 +3339,56 @@ class BackupServiceTest {
             com.rhymeai.app.recoveryNotice(summary)
         )
     }
+
+    @Test
+    fun aTokenThatLapsesMidRunIsForgottenAndRetriedOnce() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        val tokens = ArrayDeque(listOf("stale", "fresh"))
+        val forgotten = mutableListOf<String>()
+        val retryingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization =
+                DriveAuthorization.Granted(tokens.removeFirst())
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val lapsingDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                if (accessToken == "stale") throw DriveAuthException("Drive authorization expired (401)")
+                return drive.listFilesByNamePrefix(accessToken, namePrefix)
+            }
+        }
+        val retryingService = DriveSyncService(filesDir, keys, lapsingDrive, retryingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.Success>(retryingService.backUp(repository))
+        assertEquals(listOf("stale"), forgotten)
+        assertEquals(listOf("here"), result.merged.projects.map { it.id })
+    }
+
+    @Test
+    fun aSecondUnauthorizedResponseFailsWithoutLooping() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        var authorizations = 0
+        val forgotten = mutableListOf<String>()
+        val failingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization {
+                authorizations++
+                return DriveAuthorization.Granted("bad-$authorizations")
+            }
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val alwaysUnauthorizedDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                throw DriveAuthException("Drive authorization expired (401)")
+            }
+        }
+        val failingService = DriveSyncService(filesDir, keys, alwaysUnauthorizedDrive, failingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.NetworkError>(failingService.backUp(repository))
+        assertEquals("Drive authorization expired — tap Back up now to sign in again.", result.message)
+        assertEquals(2, authorizations)
+        assertEquals(listOf("bad-1", "bad-2"), forgotten)
+    }
 }

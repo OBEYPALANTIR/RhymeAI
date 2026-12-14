@@ -598,7 +598,13 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
     private fun parseClaudeStreamToken(payload: String): String? {
         val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return null
         return when ((obj["type"] as? JsonPrimitive)?.content) {
-            "error" -> throw ClaudeStreamInterruptedException("Claude could not finish the response. Try again.")
+            "error" -> {
+                val errorType = runCatching {
+                    obj["error"]?.jsonObject?.get("type")?.jsonPrimitive?.content
+                }.getOrNull()
+                if (errorType == "rate_limit_error") throw ProviderStatusException(429)
+                throw ClaudeStreamInterruptedException("Claude could not finish the response. Try again.")
+            }
             "content_block_delta" -> runCatching {
                 obj["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.content
             }.getOrNull()
@@ -1519,8 +1525,10 @@ $endWordRule
         pattern = "```|<[^>\\n]+>|(?:^|\\s)<?/?(?:start|end)_?(?:of_?)?turn>?|(?:^|\\s)(?:assistant|model|user)(?:_response)?>|<[a-z_/]{0,16}$",
         options = setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
+    // Phrases that can begin real lyrics (`Do not`, `Sure `, `Here are`, `I can't`) require
+    // assistant-preamble context so real lyric lines are not stripped. Aligned with Apple AIService.
     private val promptEchoPattern = Regex(
-        pattern = "^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not|keep each|you are rhymeai|sure[, ]|here are|i can(?:not|'t)|as an ai)",
+        pattern = "^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not (?:number|include|repeat|add|use|output|explain|write|mention|return)\\b|keep each|you are rhymeai|sure(?:,|\\s+here\\b)|here are (?:(?:\\d+|six|some|a few|your)\\b|the\\b.*:\\s*$)|i can(?:not|['’]t) (?:(?:help|do that|assist|fulfill|provide|generate|write|comply|complete)\\b|.*:\\s*$)|as an ai)",
         option = RegexOption.IGNORE_CASE
     )
     private val normalizedLinePattern = Regex("[^a-z0-9]+")

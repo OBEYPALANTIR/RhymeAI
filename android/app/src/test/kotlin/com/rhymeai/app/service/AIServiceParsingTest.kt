@@ -27,6 +27,48 @@ class AIServiceParsingTest {
         assertEquals("Claude could not finish the response. Try again.", error.message)
     }
 
+    @Test
+    fun claudeRateLimitMidStreamMapsToRateLimitMessage() = runBlocking<Unit> {
+        val failure = """{"type":"error","error":{"type":"rate_limit_error","message":"private rate detail"}}"""
+        val error = assertFailsWith<RuntimeException> {
+            AIService().claudeSuggestionsFromPayloads(flowOf(failure)).toList()
+        }
+        assertEquals("Provider rate limit reached — wait a moment and retry.", error.message)
+    }
+
+    @Test
+    fun suggestionStreamDropsAssistantPreamblesWithoutDroppingRealLyricOpeners() {
+        val raw = """
+            Sure, here you go
+            Sure here you go
+            Here are six lines
+            I can't help with that
+            I can’t help with that
+            I cannot do that
+            As an AI, I write
+            Return only the lines
+            Do not number them
+            I can't let go of yesterday
+            I cannot sleep tonight
+            Do not fade away
+            Sure as the sun will rise
+            Here are scars we carry
+            Sure! Here they are
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                "I can't let go of yesterday",
+                "I cannot sleep tonight",
+                "Do not fade away",
+                "Sure as the sun will rise",
+                "Here are scars we carry",
+                "Sure! Here they are"
+            ),
+            streamedLines(raw)
+        )
+    }
+
     private val dictionary = PronunciationDictionary.fromLines(
         sequenceOf(
             "glow\tG L OW1",

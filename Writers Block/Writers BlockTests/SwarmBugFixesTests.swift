@@ -59,6 +59,16 @@ struct SwarmBugFixesTests {
         #expect(store.loadToken()?.refreshToken == "dead-refresh")
     }
 
+    @Test func aNonRevocation401DuringRefreshKeepsTheRefreshToken() async throws {
+        let (service, store) = oauthService(stored: Self.expired, status: 401, body: #"{"error":"invalid_client"}"#)
+
+        await #expect(throws: BackupError.authorizationRequired) {
+            try await service.accessToken(interactive: false)
+        }
+
+        #expect(store.loadToken()?.refreshToken == "dead-refresh")
+    }
+
     @Test func aRenewedTokenReplacesOneDriveRefusedWhileItStillLookedUsable() async throws {
         let usable = OAuthToken(accessToken: "refused-access", refreshToken: "live-refresh", expiresAt: Date().addingTimeInterval(3_000))
         let (service, store) = oauthService(stored: usable, status: 200,
@@ -341,16 +351,32 @@ struct SwarmBugFixesTests {
 
     // MARK: Assistant preambles are dropped as on Android
 
-    @Test(arguments: ["Sure, here you go", "Sure here you go", "Here are six lines", "I can't help with that", "I cannot do that",
-                      "As an AI, I write", "Return only the lines", "Do not number them"])
+    @Test(arguments: ["Sure, here you go", "Sure here you go", "Here are six lines", "Here are the next-line suggestions:",
+                      "I can't help with that", "I can’t help with that", "I can't know the exact melody, but:",
+                      "I cannot do that", "As an AI, I write", "Return only the lines", "Do not number them"])
     func assistantPreamblesAreDropped(line: String) {
         #expect(AIService().cleanSuggestionLine(line) == nil)
     }
 
-    /// Android's `promptEchoPattern` keeps these, so iOS does too.
-    @Test(arguments: ["Surely the night is long", "Here we are again", "Sure! Here they are"])
+    /// Real lyric openers and lines that only start like a preamble stay on both platforms.
+    @Test(arguments: ["Surely the night is long", "Here we are again", "Sure! Here they are",
+                      "I can't let go of yesterday", "I cannot sleep tonight", "Do not fade away",
+                      "Sure as the sun will rise", "Here are scars we carry"])
     func lyricLinesThatOnlyStartLikeAPreambleStay(line: String) {
         #expect(AIService().cleanSuggestionLine(line) == line)
+    }
+
+    // MARK: Equal-time sync tie-breaks converge across Unicode normalization
+
+    @Test func equalTimeSyncMergeConvergesOnCanonicalUnicodeTitle() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let decomposed = SyncSongProject(id: "s", title: "Cafe\u{0301}", lyrics: "Zulu", theme: "", updatedAt: now)
+        let precomposed = SyncSongProject(id: "s", title: "Café", lyrics: "Alpha", theme: "", updatedAt: now)
+
+        let ab = SyncMerger.mergeProjects(local: [decomposed], remote: [precomposed]).first
+        let ba = SyncMerger.mergeProjects(local: [precomposed], remote: [decomposed]).first
+        #expect(ab?.lyrics == "Zulu")
+        #expect(ba?.lyrics == "Zulu")
     }
 }
 

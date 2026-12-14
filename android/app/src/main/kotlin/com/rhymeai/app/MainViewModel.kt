@@ -368,13 +368,27 @@ internal data class LaunchSettings(
     val toggles: ProjectRepository.EditorToggles = ProjectRepository.EditorToggles()
 )
 
-internal suspend fun ProjectRepository.loadLaunchSettings(onFailure: () -> Unit): LaunchSettings =
-    recoverStorageFailure({
-        onFailure()
-        LaunchSettings()
+internal suspend fun ProjectRepository.loadLaunchSettings(onFailure: () -> Unit): LaunchSettings {
+    var warned = false
+    fun reportFailure() {
+        if (!warned) {
+            warned = true
+            onFailure()
+        }
+    }
+    // Isolate Keystore failures from DataStore preference reads so a locked Keystore never
+    // resets readable editor toggles or causes an unrelated toggle save to overwrite them.
+    val presence = recoverStorageFailure({
+        reportFailure()
+        emptyMap()
     }) {
         ensureApiKeysMigrated()
-        val presence = withContext(Dispatchers.IO) { apiKeySnapshot().mapValues { it.value.isNotEmpty() } }
+        withContext(Dispatchers.IO) { apiKeySnapshot().mapValues { it.value.isNotEmpty() } }
+    }
+    return recoverStorageFailure({
+        reportFailure()
+        LaunchSettings(keyPresence = presence)
+    }) {
         val provider = AIProvider.fromName(selectedProviderFlow.first())
         val modelId = modelIdFlow.first()
         val models = AIModel.modelsForProvider(provider)
@@ -386,6 +400,7 @@ internal suspend fun ProjectRepository.loadLaunchSettings(onFailure: () -> Unit)
             toggles = editorTogglesFlow.first()
         )
     }
+}
 
 internal suspend fun ProjectRepository.saveKeyAndPublishPresence(
     provider: AIProvider, key: String, publish: (Boolean) -> Unit

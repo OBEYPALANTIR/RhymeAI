@@ -291,4 +291,14 @@ class SyncMergerTest {
         val merged = SyncMerger.merge(SyncBlob(trashed = listOf(repairedSong)), SyncBlob(trashed = listOf(laterTrash))).trashed.single()
         assertEquals(500L to "old", merged.deletedAt to merged.project.lyrics)
     }
+
+    @Test
+    fun equalTimeMergeConvergesAcrossCanonicalUnicodeNormalization() {
+        val decomposed = SongProject(id = "s", title = "Cafe\u0301", lyrics = "Zulu", theme = "", updatedAt = 500L)
+        val precomposed = SongProject(id = "s", title = "Caf\u00e9", lyrics = "Alpha", theme = "", updatedAt = 500L)
+        val ab = SyncMerger.merge(SyncBlob(projects = listOf(decomposed)), SyncBlob(projects = listOf(precomposed))).projects.single()
+        val ba = SyncMerger.merge(SyncBlob(projects = listOf(precomposed)), SyncBlob(projects = listOf(decomposed))).projects.single()
+        assertEquals("Zulu", ab.lyrics)
+        assertEquals("Zulu", ba.lyrics)
+    }
 }
