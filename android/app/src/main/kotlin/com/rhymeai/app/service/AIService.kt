@@ -1528,7 +1528,7 @@ $endWordRule
     // Phrases that can begin real lyrics (`Do not`, `Sure `, `Here are`, `I can't`) require
     // assistant-preamble context so real lyric lines are not stripped. Aligned with Apple AIService.
     private val promptEchoPattern = Regex(
-        pattern = "^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not (?:number|include|repeat|add|use|output|explain|write|mention|return)\\b|keep each|you are rhymeai|sure(?:,|\\s+here\\b)|here are (?:(?:\\d+|six|some|a few|your)\\b|the\\b.*:\\s*$)|i can(?:not|['’]t) (?:(?:help|do that|assist|fulfill|provide|generate|write|comply|complete)\\b|.*:\\s*$)|as an ai)",
+        pattern = "^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not (?:number|include|repeat|add|use|output|explain|write|mention|return|resolve|copy|apologize)\\b|keep each|you are rhymeai|sure(?:,|\\s+here\\b)|here are (?:(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|some|a few|my|your)\\b|.*:\\s*$)|i can(?:not|['’]t) (?:(?:help|do that|assist|fulfill|provide|generate|write|comply|complete)\\b|.*:\\s*$)|as an ai)",
         option = RegexOption.IGNORE_CASE
     )
     private val normalizedLinePattern = Regex("[^a-z0-9]+")

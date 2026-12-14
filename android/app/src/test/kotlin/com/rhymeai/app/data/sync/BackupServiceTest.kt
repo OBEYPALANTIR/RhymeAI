@@ -3391,4 +3391,32 @@ class BackupServiceTest {
         assertEquals(2, authorizations)
         assertEquals(listOf("bad-1", "bad-2"), forgotten)
     }
+
+    @Test
+    fun aRestoreThatAlreadyCommittedLocallyDoesNotRetryAfterUnauthorized() = runBlocking<Unit> {
+        putRemote(SyncBlob(projects = listOf(song("remote"))))
+        var authorizations = 0
+        val forgotten = mutableListOf<String>()
+        val authDouble = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization {
+                authorizations++
+                return DriveAuthorization.Granted("tok-$authorizations")
+            }
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val restoreService = DriveSyncService(filesDir, keys, drive, authDouble, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.NetworkError>(
+            restoreService.restore(repository) { commit ->
+                commit()
+                throw DriveAuthException("Drive authorization expired (401)")
+            }
+        )
+        assertEquals("Drive authorization expired — tap Back up now to sign in again.", result.message)
+        assertEquals(1, authorizations)
+        assertEquals(listOf("tok-1"), forgotten)
+        assertEquals(listOf("remote"), repository.projectsFlow.first().map { it.id })
+    }
 }

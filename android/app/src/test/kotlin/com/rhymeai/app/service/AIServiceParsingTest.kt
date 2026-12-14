@@ -42,12 +42,20 @@ class AIServiceParsingTest {
             Sure, here you go
             Sure here you go
             Here are six lines
+            Here are three suggestions:
+            Here are my suggestions:
+            Here are twelve lines
+            Here are the next-line suggestions:
             I can't help with that
             I can’t help with that
+            I can't know the exact melody, but:
             I cannot do that
             As an AI, I write
             Return only the lines
             Do not number them
+            Do not resolve or conclude the song, do not sum it up, and no grand statements.
+            Do not copy any existing lyric line.
+            Do not apologize, explain limitations, or restate the rules.
             I can't let go of yesterday
             I cannot sleep tonight
             Do not fade away
