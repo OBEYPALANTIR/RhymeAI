@@ -1388,6 +1388,7 @@ class DriveSyncService(
         withContext(Dispatchers.IO) {
             guarded({ it }) {
                 var committedLocally = false
+                var carriedSeen: SyncBlob? = null
                 val trackedAroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? =
                     if (mode == Mode.RESTORE) {
                         { commit ->
@@ -1400,26 +1401,36 @@ class DriveSyncService(
                     } else {
                         aroundCommit
                     }
-                var retriedAuth = false
-                while (true) {
+                suspend fun attempt(): SyncResult {
                     val token = when (val auth = authorizer.authorize()) {
                         is DriveAuthorization.Granted -> auth.accessToken
-                        is DriveAuthorization.NeedsConsent -> return@guarded SyncResult.AuthorizationRequired(auth.pendingIntent)
-                        DriveAuthorization.Unavailable -> return@guarded SyncResult.NotConfigured
-                        is DriveAuthorization.Failed -> return@guarded SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
+                        is DriveAuthorization.NeedsConsent -> return SyncResult.AuthorizationRequired(auth.pendingIntent)
+                        DriveAuthorization.Unavailable -> return SyncResult.NotConfigured
+                        is DriveAuthorization.Failed -> return SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
                     }
-                    try {
-                        return@guarded runWithToken(token, repository, mode, typedPassphrase, trackedAroundCommit)
+                    return try {
+                        runWithToken(
+                            token = token,
+                            repository = repository,
+                            mode = mode,
+                            typedPassphrase = typedPassphrase,
+                            aroundCommit = trackedAroundCommit,
+                            initialSeen = carriedSeen,
+                            onSeen = { carriedSeen = it }
+                        )
                     } catch (expired: DriveAuthException) {
-                        // A token can lapse partway through a sync: forget the stale cached token
-                        // and retry once before surfacing re-auth, unless Restore already committed.
                         authorizer.forget(token)
-                        if (retriedAuth || committedLocally) throw expired
-                        retriedAuth = true
+                        throw expired
                     }
                 }
-                @Suppress("UNREACHABLE_CODE")
-                error("unreachable")
+                try {
+                    attempt()
+                } catch (expired: DriveAuthException) {
+                    // A token can lapse partway through a sync: retry once with a renewed token
+                    // while carrying forward every merge input already seen, unless Restore committed.
+                    if (committedLocally) throw expired
+                    attempt()
+                }
             }
         }
 
@@ -1428,7 +1439,9 @@ class DriveSyncService(
         repository: ProjectRepository,
         mode: Mode,
         typedPassphrase: CharArray?,
-        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)?
+        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)?,
+        initialSeen: SyncBlob?,
+        onSeen: (SyncBlob) -> Unit
     ): SyncResult {
         // Only Restore may touch local recordings, so only it finishes an interrupted restore.
         if (mode == Mode.RESTORE) RecordingFileStore.recoverInterruptedRestores(filesDir)
@@ -1460,7 +1473,9 @@ class DriveSyncService(
             extraRemote = legacy?.let(::legacyInputs),
             requireRemote = mode == Mode.RESTORE,
             unlistable = legacy?.recordings.orEmpty().map { it.identityKey }.filterNot { it in move?.moved.orEmpty() }.toSet(),
-            aroundCommit = aroundCommit
+            aroundCommit = aroundCommit,
+            initialSeen = initialSeen,
+            onSeen = onSeen
         ) ?: return SyncResult.NoBackup
 
         var migrated = false
@@ -1541,11 +1556,13 @@ class DriveSyncService(
         extraRemote: SyncBlob?,
         requireRemote: Boolean,
         unlistable: Set<String> = emptySet(),
-        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? = null
+        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? = null,
+        initialSeen: SyncBlob? = null,
+        onSeen: (SyncBlob) -> Unit = {}
     ): PushOutcome? {
         // Every input seen by an earlier attempt (its local, remote and any conflicting
-        // read-back) is carried forward unresolved, so nothing seen once is dropped.
-        var seen: SyncBlob? = null
+        // read-back) is carried forward unresolved, including across a mid-run token renewal.
+        var seen: SyncBlob? = initialSeen
         repeat(MAX_MANIFEST_WRITE_ATTEMPTS) {
             val base = repository.snapshotLocalSyncBase()
             // A17: Back up never moves a file; one still awaiting its A36 rename is left out and reported.
@@ -1564,6 +1581,7 @@ class DriveSyncService(
             val localFiles = scannedFiles.map { file -> established[file.entry.id]?.let { file.copy(entry = it) } ?: file }
             val liveFiles = localFiles.filterNot { it.inTrash }
             val gathered = SyncMerger.gather(*inputs.toTypedArray())
+            onSeen(gathered)
             var merged = SyncMerger.resolve(gathered).copy(savedByClientId = clientId())
             // A41: a song from any input whose repaired time lost to a tombstone is kept aside on
             // this device before the manifest that held it is overwritten.
@@ -1644,6 +1662,7 @@ class DriveSyncService(
             // Another device wrote while recordings uploaded: merge its manifest before writing ours.
             if (manifestVersions(token) != remote.versions) {
                 seen = gathered
+                onSeen(gathered)
                 return@repeat
             }
             val manifestId = remote.primary?.id?.also {
@@ -1653,7 +1672,9 @@ class DriveSyncService(
             // Read back: another device may have written between our read and our write.
             val readBack = driveClient.downloadFile(token, manifestId, MAX_SYNC_BLOB_BYTES)
             if (BackupManifest.hashOf(readBack) != BackupManifest.hashOf(bytes)) {
-                seen = SyncMerger.gather(*repository.establishPrecedence(listOf(gathered, BackupManifest.decode(readBack)), now()).toTypedArray())
+                val combined = SyncMerger.gather(*repository.establishPrecedence(listOf(gathered, BackupManifest.decode(readBack)), now()).toTypedArray())
+                seen = combined
+                onSeen(combined)
                 return@repeat
             }
             // Duplicate manifests are kept, never deleted: another device may write one after our

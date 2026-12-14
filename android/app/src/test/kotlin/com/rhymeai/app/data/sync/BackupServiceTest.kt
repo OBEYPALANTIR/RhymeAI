@@ -3419,4 +3419,40 @@ class BackupServiceTest {
         assertEquals(listOf("tok-1"), forgotten)
         assertEquals(listOf("remote"), repository.projectsFlow.first().map { it.id })
     }
+
+    @Test
+    fun aConflictingReadBackIsPreservedAcrossMidRunTokenRenewal() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        putRemote(SyncBlob(projects = listOf(song("initial"))))
+        val tokens = ArrayDeque(listOf("stale", "fresh"))
+        val forgotten = mutableListOf<String>()
+        val retryingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization = DriveAuthorization.Granted(tokens.removeFirst())
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        var injectedConflict = false
+        drive.afterManifestWrite = {
+            // Another writer overwrites Drive before our read-back with song "raced".
+            putRemote(SyncBlob(projects = listOf(song("raced"))))
+            injectedConflict = true
+        }
+        val conflictThenExpireDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                if (injectedConflict && accessToken == "stale" && namePrefix == BackupManifest.FILE_NAME) {
+                    // Before the renewed retry reads Drive, a third writer replaces Drive with a stale snapshot lacking "raced".
+                    putRemote(SyncBlob(projects = listOf(song("stale-peer"))))
+                    throw DriveAuthException("Drive authorization expired (401)")
+                }
+                return drive.listFilesByNamePrefix(accessToken, namePrefix)
+            }
+        }
+        val retryingService = DriveSyncService(filesDir, keys, conflictThenExpireDrive, retryingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.Success>(retryingService.backUp(repository))
+        assertEquals(listOf("stale"), forgotten)
+        assertEquals(setOf("here", "initial", "raced", "stale-peer"), result.merged.projects.map { it.id }.toSet())
+        assertEquals(setOf("here", "initial", "raced", "stale-peer"), remote().projects.map { it.id }.toSet())
+    }
 }
