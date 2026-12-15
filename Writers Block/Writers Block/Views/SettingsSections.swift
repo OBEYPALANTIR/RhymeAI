@@ -203,9 +203,13 @@ struct SettingsLocalModelSection: View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.md) {
             localStatusRow
             if AIService.ggufRunner.hasResidentModel {
-                Button("Unload Model") {
+                Button {
                     Task { await AIService.unloadGGUFRunner() }
+                } label: {
+                    Text("Unload Model").font(SettingsMetrics.actionFont)
+                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
                 }
+                .buttonStyle(.bordered)
                 .disabled(inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
                 .accessibilityIdentifier("unloadModel")
             }
@@ -526,10 +530,14 @@ struct SettingsEditorSection: View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
             editorGroup("Editor font size", systemImage: "textformat.size") {
                 let size = EditorFontScale.clamped(CGFloat(fontSize))
-                Text("\(Int(size)) pt").monospacedDigit()
-                ViewThatFits(in: .horizontal) {
-                    HStack { zoomButtons(size) }
-                    VStack(alignment: .leading) { zoomButtons(size) }
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    Text("\(Int(size)) pt").monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: RhymeAITokens.Spacing.sm) { zoomButtons(size) }
+                        VStack(alignment: .leading) { zoomButtons(size) }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(SettingsMetrics.actionFont)
                 }
             }
             #if !os(macOS)
@@ -629,13 +637,16 @@ struct SettingsEditorSection: View {
         Binding(get: { value }, set: setter)
     }
 
-    /// One Editor & Analysis card: heading, then its items on the shared group rhythm.
     @ViewBuilder private func zoomButtons(_ size: CGFloat) -> some View {
-        Button("Smaller") { EditorFontScale.zoomOut() }.disabled(size <= EditorFontScale.minSize)
-        Button("Actual Size") { EditorFontScale.reset() }.disabled(size == EditorFontScale.defaultSize)
-        Button("Bigger") { EditorFontScale.zoomIn() }.disabled(size >= EditorFontScale.maxSize)
+        Button(action: EditorFontScale.zoomOut) { Text("Smaller").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size <= EditorFontScale.minSize)
+        Button(action: EditorFontScale.reset) { Text("Actual Size").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size == EditorFontScale.defaultSize)
+        Button(action: EditorFontScale.zoomIn) { Text("Bigger").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size >= EditorFontScale.maxSize)
     }
 
+    /// One Editor & Analysis card: heading, then its items on the shared group rhythm.
     private func editorGroup<Content: View>(
         _ title: String,
         systemImage: String,
@@ -718,8 +729,8 @@ private struct QuarantineRecoveryView: View {
                 ForEach(recordings) { item in
                     Text(item.url.lastPathComponent).font(.body)
                     Text(item.modified.formatted()).font(.caption)
-                    HStack {
-                        Menu("Restore to Song") {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                        Menu {
                             ForEach(songs) { song in
                                 Button(destinationTitle(song)) {
                                     failure = nil
@@ -732,10 +743,17 @@ private struct QuarantineRecoveryView: View {
                                     }
                                 }
                             }
+                        } label: {
+                            Label("Restore to Song", systemImage: "arrow.uturn.backward")
+                                .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
                         }
                         .disabled(songs.isEmpty)
-                        Button("Delete Forever", role: .destructive) { pendingDelete = item }
+                        Button(role: .destructive) { pendingDelete = item } label: {
+                            Label("Delete Forever", systemImage: "trash")
+                                .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                        }
                     }
+                    .font(SettingsMetrics.actionFont)
                     .disabled(working)
                     Divider()
                 }
