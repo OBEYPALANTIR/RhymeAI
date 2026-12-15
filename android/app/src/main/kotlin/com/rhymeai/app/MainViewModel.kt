@@ -587,6 +587,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (projectId == null || projectId == currentProjectId) title else projects.firstOrNull { it.id == projectId }?.title
     )
 
+    /** The song a running take belongs to, as the recording bar names it; null when nothing records. */
+    val voiceMemoRecordingSongTitle: String?
+        get() = voiceMemoService.recordingProjectId?.takeIf { voiceMemoService.isRecording }?.let(::memoSongTitle)
+
     /** TalkBack explains which song owns the disabled mic. */
     val voiceMemoOtherSongTitle: String?
         get() = if (voiceMemoService.isRecording) {

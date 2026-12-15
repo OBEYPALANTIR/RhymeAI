@@ -14,6 +14,15 @@ internal object VoiceMemoSession {
     fun otherSong(recordingProjectId: String?, shownProjectId: String?): String? =
         recordingProjectId?.takeIf { it != shownProjectId }
 
+    /**
+     * Whether the in-app recording bar shows (Apple `VoiceMemoRecordingBar`): a take records
+     * while a screen other than the editor covers it (start screen, songs drawer, templates,
+     * Settings). The editor shows the take in its own controls, One Liners has its own capture,
+     * and the notification covers the background.
+     */
+    fun showsRecordingBar(isRecording: Boolean, recordingProjectId: String?, offEditorScreen: Boolean, oneLinersShown: Boolean): Boolean =
+        isRecording && recordingProjectId != null && offEditorScreen && !oneLinersShown
+
     fun isRecordingHere(isRecording: Boolean, otherSongTitle: String?): Boolean =
         isRecording && otherSongTitle == null
 
