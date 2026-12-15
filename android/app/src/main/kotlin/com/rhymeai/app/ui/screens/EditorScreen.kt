@@ -1805,7 +1805,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     synonymsError = viewModel.inspectorSynonymsError,
                     onReplace = { replacement -> viewModel.applyInspectorReplacement(replacement) },
                     onRetrySynonyms = { viewModel.retryInspectorSynonyms() },
-                    onDismiss = { viewModel.dismissInspector() }
+                    onDismiss = { viewModel.dismissInspector() },
+                    synonymsRecovery = viewModel.inspectorSynonymsRecovery,
+                    onOpenSettings = { viewModel.openSettingsFromInspector() }
                 )
             }
         }

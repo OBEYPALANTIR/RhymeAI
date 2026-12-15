@@ -11,7 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.rhymeai.app.MainViewModel
@@ -24,13 +27,27 @@ import com.rhymeai.app.ui.theme.raisedSurface
 import java.text.DateFormat
 import java.util.Date
 
+/** The notebook's "Keep a line for later" field (Apple `SongNotebookView`). */
+internal object NotebookDraft {
+    fun canKeep(draft: String): Boolean = draft.isNotBlank()
+
+    /**
+     * Keeps [draft] (trimmed) through [keep] and returns what the field shows next: empty once
+     * the line is kept, the same text when it is blank or the notebook refused it.
+     */
+    fun submit(draft: String, keep: (String) -> Boolean): String =
+        if (canKeep(draft) && keep(draft.trim())) "" else draft
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SongNotebookSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     var versionsSelected by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<DraftVersion?>(null) }
     var removing by remember { mutableStateOf<LyricAlternate?>(null) }
+    var draft by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     val cardShape = CardDefaults.shape
     val cardColors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface)
     ModalBottomSheet(
@@ -63,7 +80,36 @@ fun SongNotebookSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
             if (versionsSelected) {
                 TextButton(onClick = viewModel::saveDraftVersion, enabled = viewModel.notebookError == null && !viewModel.restoringDraft) { Text("Save version") }
             } else {
-                TextButton(onClick = viewModel::keepSelectedLyrics, enabled = viewModel.notebookError == null && !(viewModel.pendingRewriteRange ?: viewModel.lyricsFieldValue.selection).collapsed) { Text("Keep selected lyrics") }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Keep a line for later") },
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = DesignTokens.Spacing.sm)
+                        // The placeholder names the empty field; once typed text hides it, the description keeps it named.
+                        .semantics { if (draft.isNotEmpty()) contentDescription = "Keep a line for later" }
+                        .testTag("notebookDraftField")
+                )
+                FlowRow {
+                    TextButton(
+                        onClick = {
+                            val next = NotebookDraft.submit(draft, viewModel::keepAlternate)
+                            if (next.isEmpty()) focusManager.clearFocus()
+                            draft = next
+                        },
+                        enabled = viewModel.notebookError == null && NotebookDraft.canKeep(draft),
+                        modifier = Modifier.testTag("keepAlternateDraft")
+                    ) { Text("Keep alternate") }
+                    TextButton(onClick = viewModel::keepSelectedLyrics, enabled = viewModel.notebookError == null && !(viewModel.pendingRewriteRange ?: viewModel.lyricsFieldValue.selection).collapsed) { Text("Keep selected lyrics") }
+                }
+                Text(
+                    "Up to 50 alternates stay with this song on this device. Keeping a line does not change your lyrics.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             LazyColumn(
                 Modifier

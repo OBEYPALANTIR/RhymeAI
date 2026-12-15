@@ -1,7 +1,9 @@
 package com.rhymeai.app.ui.components
 
 import android.content.Context
+import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -18,7 +20,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.rhymeai.app.service.RecordingBatchImport
 import com.rhymeai.app.service.VoiceMemo
 import com.rhymeai.app.service.VoiceMemoService
 import androidx.compose.ui.graphics.Color
@@ -33,11 +37,55 @@ import kotlinx.coroutines.launch
 /**
  * The system picker opens on Recent, which skips the media Audio root (it has no FLAG_SUPPORTS_RECENTS),
  * so a first import showed an empty "No items" screen on devices full of audio. Start on Audio instead.
+ * Several files can be picked at once, as on the Mac.
  */
-internal object OpenAudioDocument : ActivityResultContracts.OpenDocument() {
+internal object OpenAudioDocuments : ActivityResultContracts.OpenMultipleDocuments() {
     val audioRoot = DocumentsContract.buildRootUri("com.android.providers.media.documents", "audio_root")
     override fun createIntent(context: Context, input: Array<String>) =
         super.createIntent(context, input).putExtra(DocumentsContract.EXTRA_INITIAL_URI, audioRoot)
+}
+
+/** The picked document's file name, for naming a file that did not import. */
+internal fun audioDocumentName(context: Context, uri: Uri): String =
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Recording"
+
+/** The recordings sheets' search field. */
+@Composable
+internal fun RecordingsSearchField(search: String, onSearchChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = search, onValueChange = onSearchChange,
+        placeholder = { Text("Search recordings") }, singleLine = true,
+        // The placeholder names the empty field; once typed text hides it, the description keeps the field named.
+        modifier = Modifier.fillMaxWidth().semantics { if (search.isNotEmpty()) contentDescription = "Search recordings" },
+        shape = RoundedCornerShape(DesignTokens.Radius.lg),
+        // A raised search field, as in the songs drawer: borderless at rest, outlined when focused.
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outline else Color.Transparent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    )
+}
+
+/** Moves [memo] to Trash with an Undo snackbar; [onChanged] refreshes the list after each move. */
+internal suspend fun trashRecordingWithUndo(
+    service: VoiceMemoService,
+    memo: VoiceMemo,
+    snackbar: SnackbarHostState,
+    onChanged: () -> Unit
+) {
+    val trashed = service.trashMemo(memo)
+    onChanged()
+    if (trashed == null) snackbar.showSnackbar("Could not move recording to Trash. Check free storage, then try again.")
+    else if (snackbar.showSnackbar("Recording moved to Trash", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+        val restored = service.restoreTrashedMemo(trashed)
+        onChanged()
+        if (!restored) snackbar.showSnackbar("Could not restore recording; it is still in Trash. Check free storage, then try again.")
+    }
 }
 
 /** A library bound to the song that opened it, including while the picker is away. */
@@ -113,17 +161,18 @@ fun SongRecordingsDialog(
     val failed = waitingTakes.count { it.failed }
     val unsaved = waitingTakes.size - waiting - failed
     DisposableEffect(service) { onDispose { service.stopPlayback() } }
-    val picker = rememberLauncherForActivityResult(OpenAudioDocument) { uri ->
-        if (uri != null) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(OpenAudioDocuments) { uris ->
+        if (uris.isNotEmpty()) {
             importing = true
             scope.launch {
                 try {
-                    service.importRecording(projectId, uri)
-                    revision++
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    snackbar.showSnackbar("Could not import recording. Choose a playable M4A, MP3, WAV, or AAC file up to 100 MB.")
+                    val outcome = RecordingBatchImport.importAll(uris, { audioDocumentName(context, it) }) { uri ->
+                        service.importRecording(projectId, uri)
+                        // Each file shows as it lands, so a long batch is visibly moving.
+                        revision++
+                    }
+                    RecordingBatchImport.failureMessage(uris.size, outcome)?.let { snackbar.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Long) }
                 } finally {
                     importing = false
                 }
@@ -164,20 +213,7 @@ fun SongRecordingsDialog(
                 TextButton(onClick = { closeSheet() }, modifier = Modifier.testTag("recordingsDone")) { Text("Done") }
             }
             Spacer(Modifier.height(DesignTokens.Spacing.sm))
-            OutlinedTextField(
-                value = search, onValueChange = { search = it },
-                placeholder = { Text("Search recordings") }, singleLine = true,
-                // The placeholder names the empty field; once typed text hides it, the description keeps the field named.
-                modifier = Modifier.fillMaxWidth().semantics { if (search.isNotEmpty()) contentDescription = "Search recordings" },
-                shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                // A raised search field, as in the songs drawer: borderless at rest, outlined when focused.
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outline else Color.Transparent,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
+            RecordingsSearchField(search) { search = it }
             if (waitingTakes.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     listOfNotNull(
@@ -280,16 +316,7 @@ fun SongRecordingsDialog(
                         },
                         onMemoListChanged = { revision++ },
                         onTrashRequest = { target ->
-                            scope.launch {
-                                val trashed = service.trashMemo(target)
-                                revision++
-                                if (trashed == null) snackbar.showSnackbar("Could not move recording to Trash. Check free storage, then try again.")
-                                else if (snackbar.showSnackbar("Recording moved to Trash", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                                    val restored = service.restoreTrashedMemo(trashed)
-                                    revision++
-                                    if (!restored) snackbar.showSnackbar("Could not restore recording; it is still in Trash. Check free storage, then try again.")
-                                }
-                            }
+                            scope.launch { trashRecordingWithUndo(service, target, snackbar) { revision++ } }
                         }
                     )
                 }

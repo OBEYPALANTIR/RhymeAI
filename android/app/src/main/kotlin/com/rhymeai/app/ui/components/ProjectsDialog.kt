@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Restore
@@ -192,6 +193,7 @@ fun ProjectsDrawer(
     val animationsEnabled = LocalAnimationsEnabled.current
     var isClosing by remember { mutableStateOf(false) }
     var showTrashBin by remember { mutableStateOf(false) }
+    var showLibraryRecordings by remember { mutableStateOf(false) }
     val trashTransition = remember { MutableTransitionState(false) }
     var isTrashBinClosing by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -475,6 +477,14 @@ fun ProjectsDrawer(
                                         )
                                     }
                                 }
+                                if (service != null) {
+                                    item(key = "openRecordings") {
+                                        RecordingsDrawerCard(
+                                            onClick = { showLibraryRecordings = true },
+                                            modifier = Modifier.padding(bottom = DesignTokens.Rhythm.related)
+                                        )
+                                    }
+                                }
                                 if (projects.isEmpty()) {
                                     item {
                                         EmptyDrawerState(
@@ -609,6 +619,15 @@ fun ProjectsDrawer(
                     trashedOneLiners = trashedOneLiners,
                     onRestoreOneLiner = onRestoreOneLiner,
                     onDeleteOneLinerForever = onDeleteOneLinerForever
+                )
+            }
+
+            if (showLibraryRecordings && service != null) {
+                LibraryRecordingsSheet(
+                    projects = projects,
+                    service = service,
+                    onOpenSong = { project -> closeDrawer { onLoadProject(project) } },
+                    onDismiss = { showLibraryRecordings = false }
                 )
             }
 
@@ -1758,6 +1777,53 @@ private fun OneLinersDrawerCard(oneLiners: List<OneLiner>, onClick: () -> Unit, 
                 Text("One Liners", fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                 Text(
                     subtitle,
+                    fontSize = DesignTokens.Typography.caption,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** Opens every song's recordings in one sheet (the Mac sidebar's Recordings, the iOS drawer's Recordings tab). */
+@Composable
+private fun RecordingsDrawerCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colorScheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(DesignTokens.Radius.lg)
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = DesignTokens.Touch.minTarget)
+            .raisedSurface(SurfaceLevel.Raised, shape, topHighlight = true)
+            .testTag("openLibraryRecordings"),
+        shape = shape,
+        color = Color.Transparent
+    ) {
+        Row(
+            modifier = Modifier.padding(DesignTokens.Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(DesignTokens.Touch.minTarget)
+                    .background(colorScheme.surface, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Recordings", fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
+                Text(
+                    "Voice memos from every song",
                     fontSize = DesignTokens.Typography.caption,
                     color = colorScheme.onSurfaceVariant,
                     maxLines = 1,

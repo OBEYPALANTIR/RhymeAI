@@ -143,6 +143,13 @@ class AIService internal constructor(private val openConnection: (String) -> Htt
         "The provider returned lines, but none matched the requested ${rhymeType.name.lowercase()} rhyme. Try another rhyme type."
     )
 
+    /**
+     * The request cannot run until the writer finishes setup in Settings: no API key for a cloud
+     * provider, or no local model loaded. Mirrors iOS `AIServiceError.noApiKey`, whose recovery is
+     * "Open Settings" rather than Retry.
+     */
+    internal class SetupRequiredException(message: String) : IllegalStateException(message)
+
     private class ProviderStatusException(code: Int) : RuntimeException(userFacingStatusMessage(code))
     private class ClaudeStreamInterruptedException(message: String) : IllegalStateException(message)
 
@@ -788,15 +795,12 @@ Respond with exactly $requestCount lines, one suggestion per line. No numbering,
         val target = word.trim()
         if (target.isBlank()) return emptyList()
         if (provider != AIProvider.LOCAL && apiKey.isBlank()) {
-            throw IllegalStateException("No API key set. Go to Settings to add your ${provider.displayName} API key.")
+            throw SetupRequiredException("No API key set. Go to Settings to add your ${provider.displayName} API key.")
         }
 
         val raw = if (provider == AIProvider.LOCAL) {
-            val service = localModelService
-                ?: throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
-            if (!service.isLoaded) {
-                throw IllegalStateException("No local model loaded. Go to Settings to load a model file.")
-            }
+            val service = localModelService?.takeIf { it.isLoaded }
+                ?: throw SetupRequiredException("No local model loaded. Go to Settings to load a model file.")
             service.generateResponse(buildLocalSynonymsPrompt(target, lineContext, limit), LocalModelService.SYNONYM_TOKENS)
         } else {
             val prompt = buildSynonymsPrompt(target, lineContext, limit)
