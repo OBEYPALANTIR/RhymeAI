@@ -52,6 +52,42 @@ internal fun audioDocumentName(context: Context, uri: Uri): String =
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Recording"
 
+/** The recordings sheets' search field. */
+@Composable
+internal fun RecordingsSearchField(search: String, onSearchChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = search, onValueChange = onSearchChange,
+        placeholder = { Text("Search recordings") }, singleLine = true,
+        // The placeholder names the empty field; once typed text hides it, the description keeps the field named.
+        modifier = Modifier.fillMaxWidth().semantics { if (search.isNotEmpty()) contentDescription = "Search recordings" },
+        shape = RoundedCornerShape(DesignTokens.Radius.lg),
+        // A raised search field, as in the songs drawer: borderless at rest, outlined when focused.
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outline else Color.Transparent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    )
+}
+
+/** Moves [memo] to Trash with an Undo snackbar; [onChanged] refreshes the list after each move. */
+internal suspend fun trashRecordingWithUndo(
+    service: VoiceMemoService,
+    memo: VoiceMemo,
+    snackbar: SnackbarHostState,
+    onChanged: () -> Unit
+) {
+    val trashed = service.trashMemo(memo)
+    onChanged()
+    if (trashed == null) snackbar.showSnackbar("Could not move recording to Trash. Check free storage, then try again.")
+    else if (snackbar.showSnackbar("Recording moved to Trash", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+        val restored = service.restoreTrashedMemo(trashed)
+        onChanged()
+        if (!restored) snackbar.showSnackbar("Could not restore recording; it is still in Trash. Check free storage, then try again.")
+    }
+}
+
 /** A library bound to the song that opened it, including while the picker is away. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -177,20 +213,7 @@ fun SongRecordingsDialog(
                 TextButton(onClick = { closeSheet() }, modifier = Modifier.testTag("recordingsDone")) { Text("Done") }
             }
             Spacer(Modifier.height(DesignTokens.Spacing.sm))
-            OutlinedTextField(
-                value = search, onValueChange = { search = it },
-                placeholder = { Text("Search recordings") }, singleLine = true,
-                // The placeholder names the empty field; once typed text hides it, the description keeps the field named.
-                modifier = Modifier.fillMaxWidth().semantics { if (search.isNotEmpty()) contentDescription = "Search recordings" },
-                shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                // A raised search field, as in the songs drawer: borderless at rest, outlined when focused.
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) MaterialTheme.colorScheme.outline else Color.Transparent,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
+            RecordingsSearchField(search) { search = it }
             if (waitingTakes.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     listOfNotNull(
@@ -293,16 +316,7 @@ fun SongRecordingsDialog(
                         },
                         onMemoListChanged = { revision++ },
                         onTrashRequest = { target ->
-                            scope.launch {
-                                val trashed = service.trashMemo(target)
-                                revision++
-                                if (trashed == null) snackbar.showSnackbar("Could not move recording to Trash. Check free storage, then try again.")
-                                else if (snackbar.showSnackbar("Recording moved to Trash", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                                    val restored = service.restoreTrashedMemo(trashed)
-                                    revision++
-                                    if (!restored) snackbar.showSnackbar("Could not restore recording; it is still in Trash. Check free storage, then try again.")
-                                }
-                            }
+                            scope.launch { trashRecordingWithUndo(service, target, snackbar) { revision++ } }
                         }
                     )
                 }
