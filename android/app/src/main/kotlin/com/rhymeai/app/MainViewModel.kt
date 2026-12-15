@@ -3333,12 +3333,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val bytes = when (format) {
-                        ExportFormat.TXT -> LyricsExporter.buildTxt(project)
-                        ExportFormat.JSON -> LyricsExporter.buildJson(project)
-                        ExportFormat.PDF -> LyricsExporter.buildPdf(project)
-                        ExportFormat.LRC -> LyricsExporter.buildLrc(project)
-                    }
+                    // Built before the destination is opened, so a failed PDF never leaves an empty file.
+                    val bytes = LyricsExporter.exportBytes(project, format)
                     getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
                         ?: throw java.io.IOException("Cannot open destination for writing")
                 }
