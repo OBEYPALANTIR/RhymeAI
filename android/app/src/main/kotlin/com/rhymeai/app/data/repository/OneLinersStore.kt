@@ -422,7 +422,8 @@ class OneLinersStore internal constructor(
             val heldHere = pool.trash.mapTo(HashSet()) { it.line.id }
             val resolved = OneLinerMerger.resolve(gathered, pool.ledger, now, heldHere)
             val heldTrash = pool.trash.associateBy { it.line.id }
-            val lines = resolved.oneLiners.map { it.line }
+            // Stored oldest first, as [add] appends.
+            val lines = resolved.oneLiners.map { it.line }.sortedBy { it.createdAt }
             // A Trash entry this device holds keeps its own deadline; one from a backup gets the usual 30 days.
             val trash = resolved.trashedOneLiners.map { entry ->
                 heldTrash[entry.id]?.takeIf { it.deletedAt == entry.trashedAt } ?: TrashedOneLiner(entry.line, entry.trashedAt!!)

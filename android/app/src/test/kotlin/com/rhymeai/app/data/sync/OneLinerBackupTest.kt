@@ -41,7 +41,7 @@ class OneLinerBackupTest {
         root.deleteRecursively()
     }
 
-    private inner class Device(name: String) {
+    private inner class Device(val name: String) {
         val filesDir = File(root, "$name-files").also { it.mkdirs() }
         private val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(root, "$name.preferences_pb") }
         val repository = ProjectRepository(dataStore, BackupServiceTest.MemoryKeyStore())
@@ -250,7 +250,7 @@ class OneLinerBackupTest {
     // --- Store ---
 
     @Test
-    fun applyKeepsNewerLocalEditsAndRecomputedProsody() = runBlocking {
+    fun applyKeepsNewerLocalEditsAndRecomputedProsody() = runBlocking<Unit> {
         val device = Device("apply")
         val mine = device.store.add("edited on this phone", now = 1_000L)
         val incoming = SyncOneLiner(mine.copy(text = "stale words"), trashedAt = null)
@@ -265,7 +265,7 @@ class OneLinerBackupTest {
     }
 
     @Test
-    fun restoreHereOutlivesAnOlderTrashCopyAndDeleteForeverIsNotUndone() = runBlocking {
+    fun restoreHereOutlivesAnOlderTrashCopyAndDeleteForeverIsNotUndone() = runBlocking<Unit> {
         // The ledger keeps real times (it lapses by the wall clock), so this test uses them too.
         val base = System.currentTimeMillis() - 10_000L
         val device = Device("ledger")
@@ -288,7 +288,7 @@ class OneLinerBackupTest {
     }
 
     @Test
-    fun applyNeverRemovesAudioAndPlacingAudioNeverReplacesOrAcceptsWrongBytes() = runBlocking {
+    fun applyNeverRemovesAudioAndPlacingAudioNeverReplacesOrAcceptsWrongBytes() = runBlocking<Unit> {
         val device = Device("audio")
         val line = device.recorded("with a take", "take-bytes".toByteArray(), createdAt = 1_000L)
         val file = device.store.audioFile(line.audioFileName!!)
@@ -307,7 +307,7 @@ class OneLinerBackupTest {
     // --- Drive ---
 
     @Test
-    fun driveBackupCarriesOneLinersAndTheirAudioToAnotherDevice() = runBlocking {
+    fun driveBackupCarriesOneLinersAndTheirAudioToAnotherDevice() = runBlocking<Unit> {
         val drive = BackupServiceTest.FakeDrive()
         val phone = Device("phone")
         val audio = "riff-take".toByteArray()
@@ -340,7 +340,7 @@ class OneLinerBackupTest {
     }
 
     @Test
-    fun aDeviceWithoutOneLinersKeepsDrivesOneLinersInTheManifest() = runBlocking {
+    fun aDeviceWithoutOneLinersKeepsDrivesOneLinersInTheManifest() = runBlocking<Unit> {
         val drive = BackupServiceTest.FakeDrive()
         val phone = Device("keeper")
         phone.store.add("Keep me", now = 1_000L)
@@ -359,7 +359,7 @@ class OneLinerBackupTest {
     // --- Archive ---
 
     @Test
-    fun exportArchiveCarriesOneLinerAudioAndImportPlacesIt() = runBlocking {
+    fun exportArchiveCarriesOneLinerAudioAndImportPlacesIt() = runBlocking<Unit> {
         val phone = Device("export")
         val audio = "archived-take".toByteArray()
         val withTake = phone.recorded("Neon on the wet street", audio, createdAt = 1_000L)
@@ -386,7 +386,7 @@ class OneLinerBackupTest {
     }
 
     @Test
-    fun anArchiveTakeThatDoesNotMatchItsDigestIsNotPlaced() = runBlocking {
+    fun anArchiveTakeThatDoesNotMatchItsDigestIsNotPlaced() = runBlocking<Unit> {
         val phone = Device("tampered-export")
         val withTake = phone.recorded("Line", "good".toByteArray(), createdAt = 1_000L)
         val snapshot = phone.store.syncSnapshot()
