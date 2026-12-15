@@ -57,6 +57,50 @@ internal fun recommendedGemmaModel(totalRamBytes: Long): GemmaDownload {
 internal fun gemmaModelNeedsMoreMemory(model: GemmaDownload, totalRamBytes: Long): Boolean =
     model.fileName == GEMMA_DOWNLOADS[1].fileName && totalRamBytes < RAM_THRESHOLD_E4B_BYTES
 
+/**
+ * Whether an installed download becomes the selection (Apple `GGUFDownloadManager.finish`).
+ * A provider or model chosen since the download began always wins ([choiceUnchanged] false).
+ * A finished download the device is short on memory for stays installed but unselected;
+ * choosing it is left to an explicit "Use" ([explicitUse]).
+ */
+internal fun installedGemmaTakesSelection(
+    model: GemmaDownload,
+    totalRamBytes: Long,
+    explicitUse: Boolean,
+    choiceUnchanged: Boolean
+): Boolean = choiceUnchanged && (explicitUse || !gemmaModelNeedsMoreMemory(model, totalRamBytes))
+
+/**
+ * The saved model to fall back on when no selection is stored: the first one that is not a
+ * catalog model this device is short on memory for (Apple `GGUFModelSelection.preferredFileName`).
+ * Custom imports are the writer's own choice and always qualify.
+ */
+internal fun fallbackLocalModelId(models: List<com.rhymeai.app.data.model.SavedLocalModel>, totalRamBytes: Long): String? =
+    models.firstOrNull { saved ->
+        saved.isCustom || GEMMA_DOWNLOADS.none { it.fileName == saved.fileName && gemmaModelNeedsMoreMemory(it, totalRamBytes) }
+    }?.id
+
+/** The file name the legacy single-model import used before custom models were named `custom-<uuid>.gguf`. */
+internal const val LEGACY_CUSTOM_MODEL_FILE_NAME = "local_model.gguf"
+
+/**
+ * The file of an imported custom model, or null when [model] is not one this app wrote into
+ * [filesDir] (Apple `GGUFDownloadManager.deleteCustom` guards the same way): never a catalog
+ * download, a path with separators, or a name the importer does not produce.
+ */
+internal fun customLocalModelFile(model: com.rhymeai.app.data.model.SavedLocalModel, filesDir: File): File? {
+    val name = model.fileName
+    if (!model.isCustom || File(name).name != name) return null
+    val importedName = name.startsWith("custom-") && name.endsWith(".gguf")
+    if (!importedName && name != LEGACY_CUSTOM_MODEL_FILE_NAME) return null
+    return File(filesDir, name)
+}
+
+/** Removes an imported model's file; an already missing file counts as removed. */
+internal fun deleteCustomLocalModelFile(file: File) {
+    if (file.exists() && !file.delete()) throw IOException("Could not delete ${file.name}")
+}
+
 internal data class GemmaDownload(
     val label: String,
     val description: String,
