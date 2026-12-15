@@ -24,18 +24,18 @@ struct LyricsTextViewMacTests {
 
     @Test func textSizeControlsUpdateTheLiveEditorAndItsLayout() async throws {
         let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: MacEditorFontScale.storageKey)
-        defer { defaults.set(previous, forKey: MacEditorFontScale.storageKey) }
-        MacEditorFontScale.reset()
+        let previous = defaults.object(forKey: EditorFontScale.storageKey)
+        defer { defaults.set(previous, forKey: EditorFontScale.storageKey) }
+        EditorFontScale.reset()
         let host = try HostedEditor(Fixture(text: "first line\nsecond line\nthird line"))
-        #expect(MacEditorFontScale.isDefault)
+        #expect(EditorFontScale.isDefault)
         #expect(host.textView.font?.pointSize == 16)
         let layout = try #require(host.textView.textLayoutManager)
         layout.ensureLayout(for: layout.documentRange)
         let defaultHeight = layout.usageBoundsForTextContainer.height
 
-        MacEditorFontScale.zoomIn()
-        #expect(MacEditorFontScale.currentSize == 18)
+        EditorFontScale.zoomIn()
+        #expect(EditorFontScale.currentSize == 18)
         #expect(await waitFor { host.layout(); return host.textView.font?.pointSize == 18 })
         #expect((host.textView.typingAttributes[.font] as? NSFont)?.pointSize == 18)
         let storedFont = host.textView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
@@ -43,16 +43,16 @@ struct LyricsTextViewMacTests {
         layout.ensureLayout(for: layout.documentRange)
         #expect(layout.usageBoundsForTextContainer.height > defaultHeight)
 
-        MacEditorFontScale.currentSize = 60
-        MacEditorFontScale.zoomIn()
-        #expect(MacEditorFontScale.currentSize == 32)
-        #expect(!MacEditorFontScale.canZoomIn)
-        MacEditorFontScale.currentSize = 1
-        MacEditorFontScale.zoomOut()
-        #expect(MacEditorFontScale.currentSize == 12)
-        #expect(!MacEditorFontScale.canZoomOut)
-        MacEditorFontScale.reset()
-        #expect(MacEditorFontScale.isDefault)
+        EditorFontScale.currentSize = 60
+        EditorFontScale.zoomIn()
+        #expect(EditorFontScale.currentSize == 32)
+        #expect(!EditorFontScale.canZoomIn)
+        EditorFontScale.currentSize = 1
+        EditorFontScale.zoomOut()
+        #expect(EditorFontScale.currentSize == 12)
+        #expect(!EditorFontScale.canZoomOut)
+        EditorFontScale.reset()
+        #expect(EditorFontScale.isDefault)
         #expect(await waitFor { host.layout(); return host.textView.font?.pointSize == 16 })
     }
 

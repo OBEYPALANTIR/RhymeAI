@@ -514,6 +514,7 @@ struct SettingsLocalModelSection: View {
 }
 
 struct SettingsEditorSection: View {
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -523,6 +524,14 @@ struct SettingsEditorSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
+            editorGroup("Editor font size", systemImage: "textformat.size") {
+                let size = EditorFontScale.clamped(CGFloat(fontSize))
+                Text("\(Int(size)) pt").monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack { zoomButtons(size) }
+                    VStack(alignment: .leading) { zoomButtons(size) }
+                }
+            }
             #if !os(macOS)
             // Puts UnBlock + mic and the One Liners Record + Type on this side.
             // The Mac has no floating clusters, so the setting is iOS-only.
@@ -621,6 +630,12 @@ struct SettingsEditorSection: View {
     }
 
     /// One Editor & Analysis card: heading, then its items on the shared group rhythm.
+    @ViewBuilder private func zoomButtons(_ size: CGFloat) -> some View {
+        Button("Smaller") { EditorFontScale.zoomOut() }.disabled(size <= EditorFontScale.minSize)
+        Button("Actual Size") { EditorFontScale.reset() }.disabled(size == EditorFontScale.defaultSize)
+        Button("Bigger") { EditorFontScale.zoomIn() }.disabled(size >= EditorFontScale.maxSize)
+    }
+
     private func editorGroup<Content: View>(
         _ title: String,
         systemImage: String,

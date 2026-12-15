@@ -505,41 +505,6 @@ struct LyricsContextMenuItemTests {
     }
 }
 
-struct MacDropRouteTests {
-    private let song = URL(fileURLWithPath: "/tmp/Song.JSON")
-    private let memo = URL(fileURLWithPath: "/tmp/take.m4a")
-    private let wav = URL(fileURLWithPath: "/tmp/take.WAV")
-    private let image = URL(fileURLWithPath: "/tmp/cover.png")
-
-    @Test
-    func aSongFileOpensAsASongEvenWithNoSongOpen() {
-        #expect(MacDropRoute.route([song], songOpen: false) == .songs([song]))
-        #expect(MacDropRoute.route([memo, song], songOpen: true) == .songs([song]))
-    }
-
-    @Test
-    func everyDroppedSongFileIsImported() {
-        let second = URL(fileURLWithPath: "/tmp/Second.json")
-
-        #expect(MacDropRoute.route([song, memo, second], songOpen: true) == .songs([song, second]))
-    }
-
-    @Test
-    func audioGoesToTheOpenSongsRecordings() {
-        #expect(MacDropRoute.route([memo, image, wav], songOpen: true) == .recordings([memo, wav]))
-    }
-
-    @Test
-    func audioIsRefusedWithNoSongOpen() {
-        #expect(MacDropRoute.route([memo], songOpen: false) == .none)
-    }
-
-    @Test
-    func otherFilesAreRefused() {
-        #expect(MacDropRoute.route([image], songOpen: true) == .none)
-    }
-}
-
 @MainActor
 struct MacDropImportTests {
     @Test

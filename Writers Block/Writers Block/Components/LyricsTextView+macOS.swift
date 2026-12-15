@@ -118,7 +118,7 @@ final class LyricsNSTextView: NSTextView {
 struct LyricsTextView: NSViewRepresentable {
     @Environment(\.appAppearanceStyle) private var appearance
     @EnvironmentObject private var viewModel: EditorViewModel
-    @AppStorage(MacEditorFontScale.storageKey) private var fontSize = Double(MacEditorFontScale.defaultSize)
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
 
     @Binding var text: String
     var selection: NSRange? = nil
@@ -136,7 +136,7 @@ struct LyricsTextView: NSViewRepresentable {
     var resumesEditingOnCreate: Bool = false
 
     private var lyricsFont: NSFont {
-        .systemFont(ofSize: MacEditorFontScale.clamped(CGFloat(fontSize)), weight: .regular)
+        .systemFont(ofSize: EditorFontScale.clamped(CGFloat(fontSize)), weight: .regular)
     }
 
     /// The editor's text view with ⌘Z and ⇧⌘Z on the lyric history and AppKit's own undo off.

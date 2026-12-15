@@ -275,6 +275,8 @@ struct Writers_BlockApp: App {
         #if os(macOS)
         .defaultSize(width: 1160, height: 780)
         .commands { MacAppCommands(viewModel: viewModel, workspace: workspace) }
+        #else
+        .commands { EditorCommands(viewModel: viewModel) }
         #endif
 
         #if os(macOS)

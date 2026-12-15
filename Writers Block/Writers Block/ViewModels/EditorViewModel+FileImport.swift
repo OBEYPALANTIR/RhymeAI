@@ -23,4 +23,59 @@ extension EditorViewModel {
         _ = try await VoiceMemoService.importMemo(from: url, projectId: projectId, publisher: voiceMemoService.publisher)
         voiceMemoService.onFilesChanged?()
     }
+
+    func importRecordings(_ urls: [URL], projectId: String) async -> [URL] {
+        var failed: [URL] = []
+        for url in urls {
+            if Task.isCancelled { break }
+            do { try await importRecording(at: url, projectId: projectId) }
+            catch is CancellationError { break }
+            catch { failed.append(url) }
+        }
+        return failed
+    }
+
+    #if os(iOS)
+    func importDroppedFiles(_ urls: [URL], opened: () -> Void = {}, report: @escaping (String) -> Void) -> Bool {
+        var seen = Set<URL>()
+        let files = urls.filter { $0.isFileURL && seen.insert($0.standardizedFileURL).inserted }
+        func failures(_ skipped: [URL]) {
+            if !skipped.isEmpty { report("Could not import " + skipped.map(\.lastPathComponent).joined(separator: ", ")) }
+        }
+        switch EditorDropRoute.route(files, songOpen: !showWelcome) {
+        case .songs(let songs):
+            var skipped = files.filter { !songs.contains($0) }
+            for url in songs where (try? importSongFile(at: url)) != true { skipped.append(url) }
+            if skipped.isEmpty { opened() }
+            failures(skipped)
+        case .recordings(let audio):
+            guard let id = ensureProjectForRecording() else { return false }
+            Task {
+                let failed = await importRecordings(audio, projectId: id)
+                failures(files.filter { !audio.contains($0) } + failed)
+            }
+        case .none: return false
+        }
+        return true
+    }
+    #endif
+}
+
+/// Where files dropped on the window go.
+enum EditorDropRoute: Equatable {
+    /// RhymeAI song exports, each opened as a song.
+    case songs([URL])
+    /// Audio for the open song's recordings.
+    case recordings([URL])
+    case none
+
+    static let audioExtensions: Set<String> = ["m4a", "mp3", "wav", "aac"]
+
+    static func route(_ urls: [URL], songOpen: Bool) -> EditorDropRoute {
+        let songs = urls.filter { $0.pathExtension.lowercased() == "json" }
+        if !songs.isEmpty { return .songs(songs) }
+        let audio = urls.filter { audioExtensions.contains($0.pathExtension.lowercased()) }
+        guard songOpen, !audio.isEmpty else { return .none }
+        return .recordings(audio)
+    }
 }
