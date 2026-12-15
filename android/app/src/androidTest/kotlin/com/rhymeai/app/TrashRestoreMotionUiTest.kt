@@ -125,7 +125,7 @@ class TrashRestoreMotionUiTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Harbour Lights").assertDoesNotExist()
         compose.onNodeWithText("Paper Moon").assertDoesNotExist()
-        compose.onNodeWithText("No songs in the Trash Bin.").assertIsDisplayed()
+        compose.onNodeWithText("No songs in Trash.").assertIsDisplayed()
         compose.onNodeWithText("Deleted songs stay here for 30 days.").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("2 songs restored").assertIsDisplayed()

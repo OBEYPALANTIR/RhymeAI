@@ -11,6 +11,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class LyricsExporterTest {
+    @Test
+    fun anEmptyPdfIsRefusedAndOtherFormatsPassThrough() {
+        val project = com.rhymeai.app.data.model.SongProject(id = "s", title = "T", lyrics = "line")
+        kotlin.test.assertFailsWith<java.io.IOException> {
+            LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.PDF) { ByteArray(0) }
+        }
+        val drawn = byteArrayOf(1, 2, 3)
+        kotlin.test.assertContentEquals(drawn, LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.PDF) { drawn })
+        kotlin.test.assertContentEquals(LyricsExporter.buildTxt(project), LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.TXT))
+    }
+
+    @Test
+    fun insertionHighlightMatchesApplesOpacities() {
+        kotlin.test.assertEquals(0.12f, com.rhymeai.app.ui.screens.INSERTION_FILL_ALPHA)
+        kotlin.test.assertEquals(0.45f, com.rhymeai.app.ui.screens.INSERTION_STROKE_ALPHA)
+    }
+
 
     @Test
     fun txtExportUsesUntitledFallbackAndPreservesLyrics() {

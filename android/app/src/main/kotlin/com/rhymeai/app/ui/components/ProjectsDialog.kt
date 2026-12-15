@@ -1288,7 +1288,7 @@ private fun TrashBinPage(
                             item(key = "empty") {
                                 EmptyDrawerState(
                                     icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                                    text = "No songs in the Trash Bin.",
+                                    text = "No songs in Trash.",
                                     caption = "Deleted songs stay here for 30 days.",
                                     animateIn = sawTrashedSongs
                                 )

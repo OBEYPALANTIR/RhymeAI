@@ -1641,7 +1641,15 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         layout.getPathForRange(range.min, range.max.coerceAtMost(viewModel.lyrics.length))
                                     } else null
                                     onDrawBehind {
-                                        if (path != null) drawPath(path, colorScheme.onSurface.copy(alpha = 0.12f * insertionHighlightAlpha.value))
+                                        if (path != null) {
+                                            // A 12% fill with a 45% outline (Apple RewriteHighlightColors insertion opacities).
+                                            val fade = insertionHighlightAlpha.value
+                                            drawPath(path, colorScheme.onSurface.copy(alpha = INSERTION_FILL_ALPHA * fade))
+                                            drawPath(
+                                                path, colorScheme.onSurface.copy(alpha = INSERTION_STROKE_ALPHA * fade),
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                                            )
+                                        }
                                     }
                                 }
                                 .rewriteLoadingHighlight(
@@ -2255,3 +2263,7 @@ internal fun editorTrailingScrollSpace(
         floatingChromeClearance + navigationBarBottom + DesignTokens.Rhythm.section
     )
 }
+
+/** The inserted-line highlight's fill and outline opacity (Apple `insertionFillOpacity` / `insertionStrokeOpacity`). */
+internal const val INSERTION_FILL_ALPHA = 0.12f
+internal const val INSERTION_STROKE_ALPHA = 0.45f
