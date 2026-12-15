@@ -69,6 +69,8 @@ import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.service.AIService
 import com.rhymeai.app.service.LocalModelService
 import com.rhymeai.app.service.LocalModelOperationGate
+import com.rhymeai.app.service.SynonymRecovery
+import com.rhymeai.app.service.SynonymRecoveryAction
 import com.rhymeai.app.service.SyntheticGenerationCapture
 import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.service.VoiceMemoService
@@ -1331,6 +1333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorSynonyms = emptyList()
         inspectorSynonymsLoading = false
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
     }
     /**
      * Surfaces whether each provider has any key stored. The actual key values
@@ -1930,6 +1933,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var inspectorSynonymsLoading by mutableStateOf(false)
         private set
     var inspectorSynonymsError by mutableStateOf<String?>(null)
+        private set
+    /** Retry, or Open Settings when the synonyms need an API key or a local model; null without an error. */
+    var inspectorSynonymsRecovery by mutableStateOf<SynonymRecoveryAction?>(null)
         private set
     private var inspectorSynonymsJob: Job? = null
 
@@ -2638,6 +2644,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorRange = range
         inspectorSynonyms = emptyList()
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
 
         inspectorProsody = null
         inspectorMatches = null
@@ -2666,6 +2673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         synonymsRevision++
         inspectorSynonymsJob?.cancel()
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
         inspectorSynonymsLoading = false
         if (!authorizeCloudAI("synonyms") { fetchInspectorSynonyms(word, range) }) return
         inspectorSynonymsLoading = true
@@ -2689,7 +2697,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (revision == synonymsRevision && isCurrentAIContext(requestContext)) inspectorSynonymsError = e.message ?: "Failed to load synonyms"
+                if (revision == synonymsRevision && isCurrentAIContext(requestContext)) {
+                    inspectorSynonymsError = e.message ?: "Failed to load synonyms"
+                    inspectorSynonymsRecovery = SynonymRecovery.actionFor(e)
+                }
             } finally {
                 if (revision == synonymsRevision) inspectorSynonymsLoading = false
             }
@@ -2721,6 +2732,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         triggerAutoSave()
     }
 
+    /** "Open Settings" from the Word Inspector: closes it and opens Settings on AI & Models (iOS `openSettingsFromInspector`). */
+    fun openSettingsFromInspector() {
+        dismissInspector()
+        openModelSetup()
+    }
+
     fun dismissInspector() {
         synonymsRevision++
         if (cloudAISharingRequest?.purpose == "synonyms") cancelCloudAISharing()
@@ -2733,6 +2750,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorSynonyms = emptyList()
         inspectorSynonymsLoading = false
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
         pendingRewriteRange = null
     }
 
