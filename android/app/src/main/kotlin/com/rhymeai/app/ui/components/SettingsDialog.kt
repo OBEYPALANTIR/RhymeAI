@@ -109,6 +109,7 @@ import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.ui.theme.DesignTokens
@@ -211,6 +212,8 @@ internal fun SettingsDialog(
     onDominantHandChange: (DominantHand) -> Unit = {},
     oneLinerInstantAction: OneLinerInstantAction = OneLinerInstantAction.KEYBOARD,
     onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit = {},
+    editorFontSizeSp: Float = EditorFontSize.DEFAULT_SP,
+    onEditorFontSizeChange: (Float) -> Unit = {},
     /** Opened from "Set up model": start directly on the AI page. */
     openAiSetup: Boolean = false,
     onDismiss: () -> Unit
@@ -468,6 +471,8 @@ internal fun SettingsDialog(
                     onDominantHandChange = onDominantHandChange,
                     oneLinerInstantAction = oneLinerInstantAction,
                     onOneLinerInstantActionChange = onOneLinerInstantActionChange,
+                    editorFontSizeSp = editorFontSizeSp,
+                    onEditorFontSizeChange = onEditorFontSizeChange,
                     useWholeSongContext = useWholeSongContext,
                     onWholeSongContextChange = onWholeSongContextChange,
                     isStressPreviewEnabled = isStressPreviewEnabled,
@@ -1100,6 +1105,8 @@ private fun EditorTogglesSection(
     onDominantHandChange: (DominantHand) -> Unit,
     oneLinerInstantAction: OneLinerInstantAction,
     onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit,
+    editorFontSizeSp: Float,
+    onEditorFontSizeChange: (Float) -> Unit,
     useWholeSongContext: Boolean,
     onWholeSongContextChange: (Boolean) -> Unit,
     isStressPreviewEnabled: Boolean,
@@ -1143,6 +1150,13 @@ private fun EditorTogglesSection(
                     )
                 }
                 DominantHandExampleBox(dominantHand = dominantHand)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Text Size", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                TextSizeControls(sizeSp = editorFontSizeSp, onChange = onEditorFontSizeChange)
+                TextSizeExampleBox(sizeSp = editorFontSizeSp)
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
@@ -1260,6 +1274,37 @@ private fun EditorTogglesSection(
                 BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
             }
         }
+    }
+}
+
+/** Smaller / Actual Size / Bigger, the Mac's View menu text zoom; each stops at its end of the range. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TextSizeControls(sizeSp: Float, onChange: (Float) -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().testTag("editorTextSizeControls"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
+    ) {
+        val buttonModifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget)
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.smaller(sizeSp)) },
+            enabled = EditorFontSize.canShrink(sizeSp),
+            modifier = buttonModifier.testTag("editorTextSmaller"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Smaller") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.DEFAULT_SP) },
+            enabled = !EditorFontSize.isDefault(sizeSp),
+            modifier = buttonModifier.testTag("editorTextActualSize"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Actual Size") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.bigger(sizeSp)) },
+            enabled = EditorFontSize.canGrow(sizeSp),
+            modifier = buttonModifier.testTag("editorTextBigger"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Bigger") }
     }
 }
 
