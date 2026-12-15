@@ -865,6 +865,7 @@ final class EditorViewModel: ObservableObject {
     private var pendingCloudAIAction: (() -> Void)?
     private var pendingCloudAIRequestID: UUID?
     private let keychainStore: KeychainStore
+    private var lineChanges: AnyCancellable?
     private let backupService: CloudBackupServicing?
     private let lyricsHistory = EditHistory<LyricsEditState>()
     private var autoSaveTask: Task<Void, Never>?
@@ -1094,6 +1095,10 @@ final class EditorViewModel: ObservableObject {
         }
         if UITestFlags.isEnabled(UITestFlags.forceSaveFailed) {
             saveStatus = .failed
+        }
+        lineChanges = NotificationCenter.default.publisher(for: OneLinersStore.didChange).sink { [weak self] note in
+            guard let self, let container = note.object as? ModelContainer, container === self.modelContext?.container else { return }
+            self.scheduleAutomaticBackup()
         }
         voiceMemoService.onFilesChanged = { [weak self] in
             Task { [weak self] in await self?.reconcileRecordings() }

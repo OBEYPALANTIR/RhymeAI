@@ -433,6 +433,84 @@ enum SyncManifestError: Error, Equatable {
     case newerVersion(Int)
 }
 
+struct SyncOneLiner: Equatable, Sendable {
+    var id: String
+    var text: String
+    var createdAt: Int64
+    var audioDurationMs: Int64
+    var audioFileName: String?
+    var usedInProjectId: String?
+    var audioBytes: Int64?
+    var audioSha256: String?
+    var trashedAt: Int64?
+
+    var driveName: String { "ol_" + id }
+
+    func validate() throws {
+        try SyncIdentity.validateRecordingId(id)
+        if let name = audioFileName {
+            guard !name.contains(".."), !name.hasPrefix("."), !["pending", "deleting"].contains(name.lowercased()) else {
+                throw SyncValidationError.invalidFileName
+            }
+            try SyncIdentity.validateProjectId(name)
+        }
+        guard audioDurationMs >= 0, (audioBytes == nil) == (audioSha256 == nil) else { throw SyncManifestError.damaged }
+        if let bytes = audioBytes, let hash = audioSha256 {
+            guard audioFileName != nil, (0...SyncRecording.maxBytes).contains(bytes),
+                  hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { throw SyncManifestError.damaged }
+        }
+    }
+
+    var json: JSONValue {
+        var fields: [String: JSONValue] = [
+            "id": .string(id), "text": .string(text), "createdAt": .int(createdAt),
+            "audioDurationMs": .int(audioDurationMs)
+        ]
+        fields["audioFileName"] = audioFileName.map(JSONValue.string)
+        fields["usedInProjectId"] = usedInProjectId.map(JSONValue.string)
+        fields["audioBytes"] = audioBytes.map(JSONValue.int)
+        fields["audioSha256"] = audioSha256.map(JSONValue.string)
+        fields["trashedAt"] = trashedAt.map(JSONValue.int)
+        return .object(fields)
+    }
+
+    static func decode(_ fields: [String: JSONValue], trash: Bool) throws -> [Self] {
+        let key = trash ? "trashedOneLiners" : "oneLiners"
+        guard fields[key] != nil else { return [] }
+        return try fields.array(key).map { row in
+            guard trash == (row["trashedAt"] != nil) else { throw SyncManifestError.damaged }
+            return try Self(id: row.string("id"), text: row.string("text"), createdAt: row.int("createdAt"),
+                            audioDurationMs: row.int("audioDurationMs"),
+                            audioFileName: row["audioFileName"].map { _ in try row.string("audioFileName") },
+                            usedInProjectId: row["usedInProjectId"].map { _ in try row.string("usedInProjectId") },
+                            audioBytes: row["audioBytes"].map { _ in try row.int("audioBytes") },
+                            audioSha256: row["audioSha256"].map { _ in try row.string("audioSha256") },
+                            trashedAt: trash ? row.int("trashedAt") : nil)
+        }
+    }
+
+    // There is no edit clock in v4. The current local row (first input) owns
+    // text and trash state. Keep remote audio proof when this device lacks it.
+    static func merge(_ inputs: [SyncBlob]) -> [Self] {
+        var rows: [String: Self] = [:]
+        for input in inputs {
+            for line in input.oneLiners {
+                if var existing = rows[line.id] {
+                    if existing.audioFileName == line.audioFileName, existing.audioBytes == nil {
+                        existing.audioBytes = line.audioBytes
+                        existing.audioSha256 = line.audioSha256
+                        rows[line.id] = existing
+                    }
+                } else {
+                    rows[line.id] = line
+                }
+            }
+        }
+        return rows.values.sorted { $0.id < $1.id }
+    }
+}
+
 /// The v4 backup manifest (`rhymeai-manifest.json`), identical on Android and
 /// iOS. Unencrypted JSON; `manifestSha256` is the SHA-256 of the canonical form
 /// of the object without that key (see `CanonicalJSON`). Timestamps other than
@@ -444,6 +522,7 @@ struct SyncBlob: Equatable, Sendable {
 
     var projects: [SyncSongProject]
     var trashed: [SyncTrashedSongProject]
+    var oneLiners: [SyncOneLiner]
     var recordings: [SyncRecording]
     var deletions: [SyncDeletion]
     var savedAt: Date
@@ -453,6 +532,7 @@ struct SyncBlob: Equatable, Sendable {
     init(
         projects: [SyncSongProject] = [],
         trashed: [SyncTrashedSongProject] = [],
+        oneLiners: [SyncOneLiner] = [],
         recordings: [SyncRecording] = [],
         deletions: [SyncDeletion] = [],
         savedAt: Date = Date(),
@@ -461,6 +541,7 @@ struct SyncBlob: Equatable, Sendable {
     ) {
         self.projects = projects
         self.trashed = trashed
+        self.oneLiners = oneLiners
         self.recordings = recordings
         self.deletions = deletions
         self.savedAt = savedAt
@@ -469,6 +550,8 @@ struct SyncBlob: Equatable, Sendable {
     }
 
     func validate() throws {
+        guard Set(oneLiners.map(\.id)).count == oneLiners.count else { throw SyncManifestError.damaged }
+        for line in oneLiners { try line.validate() }
         for project in projects { try SyncIdentity.validateProjectId(project.id) }
         for project in trashed { try SyncIdentity.validateProjectId(project.id) }
         for entry in recordings { try entry.validate() }
@@ -479,7 +562,7 @@ struct SyncBlob: Equatable, Sendable {
 
     /// The manifest object without `manifestSha256`.
     var jsonValue: JSONValue {
-        .object([
+        var fields: [String: JSONValue] = [
             "version": .int(Int64(Self.version)),
             "savedAt": .string(Self.formatSavedAt(savedAt)),
             "savedByClientId": .string(savedByClientId),
@@ -523,7 +606,12 @@ struct SyncBlob: Equatable, Sendable {
                 if let recordingId = deletion.recordingId { fields["recordingId"] = .string(recordingId) }
                 return .object(fields)
             }),
-        ])
+        ]
+        let active = oneLiners.filter { $0.trashedAt == nil }
+        let trash = oneLiners.filter { $0.trashedAt != nil }
+        if !active.isEmpty { fields["oneLiners"] = .array(active.map(\.json)) }
+        if !trash.isEmpty { fields["trashedOneLiners"] = .array(trash.map(\.json)) }
+        return .object(fields)
     }
 
     var manifestSha256: String { CanonicalJSON.sha256Hex(jsonValue) }
@@ -573,6 +661,7 @@ struct SyncBlob: Equatable, Sendable {
                         trashedAtRepaired: try trash.repairedFlag("trashedAtRepaired")
                     )
                 },
+                oneLiners: try SyncOneLiner.decode(fields, trash: false) + SyncOneLiner.decode(fields, trash: true),
                 recordings: try fields.array("recordings").map { entry in
                     // v4 manifests from before A21 (ef9badf) carry no id: the recording
                     // gets the one every device derives from its song, name and bytes (T3.6).
@@ -830,6 +919,7 @@ enum SyncMerger {
         return SyncBlob(
             projects: mergeProjects(local: inputs.flatMap(\.projects), remote: []),
             trashed: mergeTrash(local: inputs.flatMap(\.trashed), remote: []),
+            oneLiners: SyncOneLiner.merge(inputs),
             recordings: Array(recordings.values),
             deletions: try mergeDeletions(inputs.flatMap(\.deletions)),
             savedAt: newest?.savedAt ?? Date(),
@@ -879,6 +969,7 @@ enum SyncMerger {
         return SyncBlob(
             projects: projects.sorted { ($0.title.lowercased(), $0.id) < ($1.title.lowercased(), $1.id) },
             trashed: trashed.sorted { $0.deletedAt == $1.deletedAt ? $0.id < $1.id : $0.deletedAt > $1.deletedAt },
+            oneLiners: gathered.oneLiners,
             recordings: recordings.sorted { ($0.projectId, $0.fileName, $0.id) < ($1.projectId, $1.fileName, $1.id) },
             deletions: deletions,
             savedAt: gathered.savedAt,

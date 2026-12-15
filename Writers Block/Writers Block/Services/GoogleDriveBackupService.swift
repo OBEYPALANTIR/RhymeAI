@@ -1483,6 +1483,7 @@ final class BackupService {
         let legacyAudio = legacy?.audio ?? [:]
         let legacyIds = Set(legacy?.allRecordings.map(\.id) ?? [])
 
+        var lineFiles: RemoteFiles?
         var merged = try candidate()
         var uploadConflicts = Set<String>()
         var localConflicts = Set<String>()
@@ -1495,6 +1496,7 @@ final class BackupService {
             var settled = false
             for _ in 0..<Self.manifestWriteAttempts {
                 merged = try candidate()
+                try await uploadLines(merged.oneLiners, store: lines(in: modelContext), remote: &lineFiles, accessToken: accessToken)
                 missing = try await uploadRecordings(merged, legacy: legacy, modelContext: modelContext, legacyAudio: legacyAudio, remote: &remoteRecordings,
                                                      conflicts: &uploadConflicts, localConflicts: &localConflicts, accessToken: accessToken)
                 if try await !absorbFreshManifests() {
@@ -1572,6 +1574,13 @@ final class BackupService {
                 try applied.recordings.filter(listable).filter { !held.contains(projectId: $0.projectId, recordingId: $0.id, displayName: $0.fileName) },
                 remote: remoteRecordings, modelContext: modelContext, accessToken: accessToken)
             report.damagedRecordings = damagedOnDrive
+            try await restoreLineAudio(applied.oneLiners, store: lines(in: modelContext), report: &report) { entry, _ in
+                for object in lineFiles?[entry.driveName] ?? [] {
+                    let data = try await self.driveClient.downloadFile(id: object.id, accessToken: accessToken)
+                    if RecordingBackupManifest.sha256Hex(data) == entry.audioSha256 { return data }
+                }
+                return nil
+            }
             try await library.reconcile(context: modelContext)
         }
 
@@ -1833,6 +1842,48 @@ final class BackupService {
     }
 
     /// Every recording file in appDataFolder, v4 and legacy, by name.
+    private func lines(in context: ModelContext) -> OneLinersStore {
+        OneLinersStore(context: context, audioRoot: memosRoot.deletingLastPathComponent()
+            .appendingPathComponent("one-liners", isDirectory: true))
+    }
+
+    private func uploadLines(_ entries: [SyncOneLiner], store: OneLinersStore, remote: inout RemoteFiles?,
+                             accessToken: String) async throws {
+        for entry in entries {
+            guard let name = entry.audioFileName, let hash = entry.audioSha256, let bytes = entry.audioBytes else { continue }
+            if remote == nil {
+                remote = Dictionary(grouping: try await driveClient.listFiles(prefix: "ol_", accessToken: accessToken), by: \.name)
+            }
+            if Self.intact(remote ?? [:], entry.driveName, sha256: hash, bytes: bytes) != nil { continue }
+            let url = store.audioURL(fileName: name)
+            guard try RecordingFiles.exists(url) else { continue }
+            let data = try Data(contentsOf: url)
+            guard data.count == bytes, RecordingBackupManifest.sha256Hex(data) == hash else { throw BackupError.backupConflict }
+            let file = try await driveClient.uploadNewFile(named: entry.driveName, mimeType: "application/octet-stream",
+                content: data, appProperties: ["sha256": hash, "bytes": String(bytes)], accessToken: accessToken)
+            remote?[entry.driveName, default: []].append(file)
+        }
+    }
+
+    private func restoreLineAudio(_ entries: [SyncOneLiner], store: OneLinersStore, report: inout BackupReport,
+                                  read: (SyncOneLiner, String) async throws -> Data?) async throws {
+        for entry in entries {
+            guard let name = entry.audioFileName, let hash = entry.audioSha256, let bytes = entry.audioBytes else { continue }
+            let url = store.audioURL(fileName: name)
+            if try RecordingFiles.exists(url) {
+                if try RecordingFiles.sha256(of: url) != hash { report.damagedRecordings.append(name) }
+                continue
+            }
+            guard let data = try await read(entry, name), data.count == bytes,
+                  RecordingBackupManifest.sha256Hex(data) == hash else {
+                report.damagedRecordings.append(name)
+                continue
+            }
+            try FileManager.default.createDirectory(at: store.audioRoot, withIntermediateDirectories: true)
+            try data.write(to: url, options: .withoutOverwriting)
+        }
+    }
+
     private func recordingFiles(accessToken: String) async throws -> RemoteFiles {
         Dictionary(grouping: try await driveClient.listFiles(prefix: "rec_", accessToken: accessToken), by: \.name)
     }
@@ -2111,6 +2162,14 @@ final class BackupService {
             }
 
             try stage("manifest.json", blob.encodedManifest())
+            let store = lines(in: modelContext)
+            var stagedNames = Set<String>()
+            for line in blob.oneLiners {
+                guard let name = line.audioFileName, let hash = line.audioSha256, stagedNames.insert(name).inserted else { continue }
+                let data = try Data(contentsOf: store.audioURL(fileName: name))
+                guard RecordingBackupManifest.sha256Hex(data) == hash else { throw BackupError.backupConflict }
+                try stage("one-liners/" + name, data)
+            }
             var usedNames = Set<String>()
             for project in try modelContext.fetch(FetchDescriptor<SongProject>()).sorted(by: { $0.id < $1.id }) {
                 var name = RecordingFiles.sanitizeName(project.title)
@@ -2180,7 +2239,7 @@ final class BackupService {
             do {
                 // Only the layout "Export all songs" writes is accepted.
                 files = try BackupArchive.unzip(data) { name in
-                    name == "manifest.json" || name.hasPrefix("songs/") || name.hasPrefix("recordings/")
+                    name == "manifest.json" || name.hasPrefix("songs/") || name.hasPrefix("recordings/") || name.hasPrefix("one-liners/")
                 }
             } catch BackupArchiveError.unsafePath {
                 throw BackupError.unsafeArchive
@@ -2205,6 +2264,9 @@ final class BackupService {
         report.oversizedRecordings = library.oversizedCount
         let merged = try apply(inputs: [imported], to: modelContext, report: &report,
                                draftHandoff: draftHandoff)
+        try await restoreLineAudio(imported.oneLiners, store: lines(in: modelContext), report: &report) { _, name in
+            files["one-liners/" + name]
+        }
         // Decided by id: a recording this device lacks is written to its id; its bytes
         // must match hash and declared size. The archive holds each recording under
         // the name the export gave it (its display name, numbered where names repeat),
@@ -2272,6 +2334,7 @@ final class BackupService {
         return SyncBlob(
             projects: projects.map(SyncSongProject.init(project:)),
             trashed: trashed.map(SyncTrashedSongProject.init(trashed:)),
+            oneLiners: try lines(in: modelContext).backupRows(),
             recordings: recordings,
             deletions: deletions,
             savedAt: Date(),
@@ -2571,6 +2634,11 @@ final class BackupService {
         for (id, trash) in trashById where deletedProjectIds.contains(id) {
             modelContext.delete(trash)
         }
+        let lineStore = lines(in: modelContext)
+        let known = Set(before.oneLiners.map(\.id))
+        for line in blob.oneLiners where !known.contains(line.id) {
+            lineStore.insertRestored(line)
+        }
         // Deleted recordings leave the memo folders and the Trash for quarantine,
         // recorded before this save and finished after it (A28).
         try library.saveRecordingMoves(quarantine: removedFiles, in: modelContext) {
@@ -2587,6 +2655,7 @@ final class BackupService {
                 try saveAppliedChanges(modelContext)
             }
             saved = true
+            if !blob.oneLiners.isEmpty { lineStore.publishSnapshot() }
             draftHandoff?.publish(BackupApplyOutcome(copies: copies))
         }
         return blob
