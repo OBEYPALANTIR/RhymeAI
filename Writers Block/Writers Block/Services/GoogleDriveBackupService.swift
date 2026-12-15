@@ -1467,9 +1467,10 @@ final class BackupService {
         var namesAtCandidate: [String: (String, Bool)] = [:]
         func candidate() throws -> SyncBlob {
             // This candidate's local copy, before resolve takes a gathered time onto the rows.
-            observe(try makeSnapshot(modelContext: modelContext))
+            let snapshot = try makeSnapshot(modelContext: modelContext, includeLineAudio: true)
+            observe(snapshot)
             namesAtCandidate = Dictionary(try modelContext.fetch(FetchDescriptor<Recording>()).map { ($0.id, ($0.displayName, $0.displayNameChanged)) }) { first, _ in first }
-            var resolved = try resolve(inputs(), with: modelContext)
+            var resolved = try resolve(inputs(), with: modelContext, local: snapshot)
             resolved.recordings = try resolved.recordings.filter(listable)
             return finalizedBlob(resolved)
         }
@@ -1484,7 +1485,7 @@ final class BackupService {
         let legacyIds = Set(legacy?.allRecordings.map(\.id) ?? [])
 
         var lineFiles: RemoteFiles?
-        var merged = try candidate()
+        var merged = SyncBlob()
         var uploadConflicts = Set<String>()
         var localConflicts = Set<String>()
         var target: DriveAppDataFile?
@@ -1496,9 +1497,11 @@ final class BackupService {
             var settled = false
             for _ in 0..<Self.manifestWriteAttempts {
                 merged = try candidate()
-                try await uploadLines(merged.oneLiners, store: lines(in: modelContext), remote: &lineFiles, accessToken: accessToken)
+                let missingLines = try await uploadLines(merged.oneLiners, store: lines(in: modelContext),
+                                                         remote: &lineFiles, accessToken: accessToken)
                 missing = try await uploadRecordings(merged, legacy: legacy, modelContext: modelContext, legacyAudio: legacyAudio, remote: &remoteRecordings,
                                                      conflicts: &uploadConflicts, localConflicts: &localConflicts, accessToken: accessToken)
+                missing += missingLines
                 if try await !absorbFreshManifests() {
                     settled = true
                     break
@@ -1576,11 +1579,18 @@ final class BackupService {
             report.damagedRecordings = damagedOnDrive
             try await restoreLineAudio(applied.oneLiners, store: lines(in: modelContext), report: &report) { entry, _ in
                 for object in lineFiles?[entry.driveName] ?? [] {
-                    let data = try await self.driveClient.downloadFile(id: object.id, accessToken: accessToken)
-                    if RecordingBackupManifest.sha256Hex(data) == entry.audioSha256 { return data }
+                    do {
+                        let data = try await self.driveClient.downloadFile(id: object.id, accessToken: accessToken)
+                        if data.count == entry.audioBytes, RecordingBackupManifest.sha256Hex(data) == entry.audioSha256 {
+                            return data
+                        }
+                    } catch BackupError.remoteFileMissing {
+                        continue
+                    }
                 }
                 return nil
             }
+            damagedOnDrive = report.damagedRecordings
             try await library.reconcile(context: modelContext)
         }
 
@@ -1841,14 +1851,14 @@ final class BackupService {
         }.value
     }
 
-    /// Every recording file in appDataFolder, v4 and legacy, by name.
     private func lines(in context: ModelContext) -> OneLinersStore {
         OneLinersStore(context: context, audioRoot: memosRoot.deletingLastPathComponent()
-            .appendingPathComponent("one-liners", isDirectory: true))
+            .appendingPathComponent("one-liners", isDirectory: true), defaults: defaults)
     }
 
     private func uploadLines(_ entries: [SyncOneLiner], store: OneLinersStore, remote: inout RemoteFiles?,
-                             accessToken: String) async throws {
+                             accessToken: String) async throws -> [String] {
+        var missing: [String] = []
         for entry in entries {
             guard let name = entry.audioFileName, let hash = entry.audioSha256, let bytes = entry.audioBytes else { continue }
             if remote == nil {
@@ -1856,13 +1866,17 @@ final class BackupService {
             }
             if Self.intact(remote ?? [:], entry.driveName, sha256: hash, bytes: bytes) != nil { continue }
             let url = store.audioURL(fileName: name)
-            guard try RecordingFiles.exists(url) else { continue }
+            guard try RecordingFiles.exists(url) else {
+                if remote?[entry.driveName]?.isEmpty != false { missing.append(name) }
+                continue
+            }
             let data = try Data(contentsOf: url)
             guard data.count == bytes, RecordingBackupManifest.sha256Hex(data) == hash else { throw BackupError.backupConflict }
             let file = try await driveClient.uploadNewFile(named: entry.driveName, mimeType: "application/octet-stream",
-                content: data, appProperties: ["sha256": hash, "bytes": String(bytes)], accessToken: accessToken)
+                content: data, appProperties: ["id": entry.id, "kind": "oneLiner", "sha256": hash, "bytes": String(bytes)], accessToken: accessToken)
             remote?[entry.driveName, default: []].append(file)
         }
+        return missing
     }
 
     private func restoreLineAudio(_ entries: [SyncOneLiner], store: OneLinersStore, report: inout BackupReport,
@@ -1884,6 +1898,7 @@ final class BackupService {
         }
     }
 
+    /// Every recording file in appDataFolder, v4 and legacy, by name.
     private func recordingFiles(accessToken: String) async throws -> RemoteFiles {
         Dictionary(grouping: try await driveClient.listFiles(prefix: "rec_", accessToken: accessToken), by: \.name)
     }
@@ -2146,7 +2161,7 @@ final class BackupService {
         // Times are fixed and persisted before anything is resolved (T2.40); this
         // writes rows and settings only, never a recording file.
         try repairLocalPrecedence(modelContext)
-        let blob = finalizedBlob(try SyncMerger.merge(local: fixingPrecedence(try makeSnapshot(modelContext: modelContext)), remote: SyncBlob(savedAt: .distantPast)))
+        let blob = finalizedBlob(try SyncMerger.merge(local: fixingPrecedence(try makeSnapshot(modelContext: modelContext, includeLineAudio: true)), remote: SyncBlob(savedAt: .distantPast)))
         let archive = try BackupExportFile(now: now)
         let sources = archive.url.deletingLastPathComponent().appendingPathComponent("members", isDirectory: true)
         try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: false)
@@ -2165,7 +2180,11 @@ final class BackupService {
             let store = lines(in: modelContext)
             var stagedNames = Set<String>()
             for line in blob.oneLiners {
-                guard let name = line.audioFileName, let hash = line.audioSha256, stagedNames.insert(name).inserted else { continue }
+                guard let name = line.audioFileName, stagedNames.insert(name).inserted else { continue }
+                guard let hash = line.audioSha256 else {
+                    report.leftOutRecordings.append(name)
+                    continue
+                }
                 let data = try Data(contentsOf: store.audioURL(fileName: name))
                 guard RecordingBackupManifest.sha256Hex(data) == hash else { throw BackupError.backupConflict }
                 try stage("one-liners/" + name, data)
@@ -2264,8 +2283,15 @@ final class BackupService {
         report.oversizedRecordings = library.oversizedCount
         let merged = try apply(inputs: [imported], to: modelContext, report: &report,
                                draftHandoff: draftHandoff)
-        try await restoreLineAudio(imported.oneLiners, store: lines(in: modelContext), report: &report) { _, name in
-            files["one-liners/" + name]
+        if BackupArchive.isZip(data) {
+            let importedLines = Dictionary(uniqueKeysWithValues: imported.oneLiners.map { ($0.id, $0) })
+            let matching = merged.oneLiners.filter { line in
+                guard let original = importedLines[line.id] else { return false }
+                return line.audioFileName == original.audioFileName && line.audioSha256 == original.audioSha256
+            }
+            try await restoreLineAudio(matching, store: lines(in: modelContext), report: &report) { _, name in
+                files["one-liners/" + name]
+            }
         }
         // Decided by id: a recording this device lacks is written to its id; its bytes
         // must match hash and declared size. The archive holds each recording under
@@ -2317,7 +2343,7 @@ final class BackupService {
     }
 
     private func makeSnapshot(modelContext: ModelContext, projects: [SongProject]? = nil,
-                              trashed: [TrashedSongProject]? = nil) throws -> SyncBlob {
+                              trashed: [TrashedSongProject]? = nil, includeLineAudio: Bool = false) throws -> SyncBlob {
         let projects = try projects ?? modelContext.fetch(FetchDescriptor<SongProject>())
         let trashed = try trashed ?? modelContext.fetch(FetchDescriptor<TrashedSongProject>())
         let deletions = try SyncMerger.mergeDeletions(DeletionStore.all(in: modelContext))
@@ -2334,7 +2360,7 @@ final class BackupService {
         return SyncBlob(
             projects: projects.map(SyncSongProject.init(project:)),
             trashed: trashed.map(SyncTrashedSongProject.init(trashed:)),
-            oneLiners: try lines(in: modelContext).backupRows(),
+            oneLiners: try lines(in: modelContext).backupRows(includeAudio: includeLineAudio),
             recordings: recordings,
             deletions: deletions,
             savedAt: Date(),
@@ -2479,7 +2505,8 @@ final class BackupService {
                          onWinningCascades: (([SyncDeletion]) -> Void)? = nil) throws -> SyncBlob {
         // Precedence times are fixed before anything is compared (A32).
         let snapshot = fixingPrecedence(try local ?? makeSnapshot(modelContext: modelContext))
-        let gathered = try SyncMerger.gather([snapshot] + inputs.map(fixingPrecedence))
+        let eligible = lines(in: modelContext).eligibleInputs(inputs, local: snapshot.oneLiners)
+        let gathered = try SyncMerger.gather([snapshot] + eligible.map(fixingPrecedence))
         // A36: the display name is metadata. A rename made here and not yet written,
         // or a recording no input lists yet, carries this device's name; otherwise the
         // gathered (Drive's) name stands, and this device takes it after the write.
@@ -2526,7 +2553,7 @@ final class BackupService {
                                         uniquingKeysWith: { first, _ in throw BackupError.sameIdSongs(first.id) })
         let trashById = try Dictionary(trashed.map { ($0.id, $0) },
                                        uniquingKeysWith: { first, _ in throw BackupError.sameIdSongs(first.id) })
-        let before = try makeSnapshot(modelContext: modelContext, projects: active, trashed: trashed)
+        let before = try makeSnapshot(modelContext: modelContext, projects: active, trashed: trashed, includeLineAudio: true)
         let snapshots = zip(before.projects, active).map { (SongRecoveryStore.Song(project: $0.0), $0.1.persistentModelID) }
             + zip(before.trashed, trashed).map { (SongRecoveryStore.Song(trashed: $0.0), $0.1.persistentModelID) }
         var saved = false
@@ -2635,10 +2662,7 @@ final class BackupService {
             modelContext.delete(trash)
         }
         let lineStore = lines(in: modelContext)
-        let known = Set(before.oneLiners.map(\.id))
-        for line in blob.oneLiners where !known.contains(line.id) {
-            lineStore.insertRestored(line)
-        }
+        try lineStore.apply(blob.oneLiners, over: before.oneLiners)
         // Deleted recordings leave the memo folders and the Trash for quarantine,
         // recorded before this save and finished after it (A28).
         try library.saveRecordingMoves(quarantine: removedFiles, in: modelContext) {
