@@ -202,6 +202,23 @@ class OneLinerBackupTest {
     }
 
     @Test
+    fun remoteTrashBinsThisDevicesEditWithoutReplacingItsWords() {
+        val merged = merge(
+            SyncBlob(oneLiners = listOf(active("a", "edited here"))),
+            SyncBlob(trashedOneLiners = listOf(trashed("a", "older words", trashedAt = now - 1_000L)))
+        )
+        assertTrue(merged.oneLiners.isEmpty())
+        assertEquals(listOf(Triple("a", "edited here", now - 1_000L)), merged.trashedOneLiners.map { Triple(it.id, it.line.text, it.trashedAt) })
+
+        // A newer remote Trash time over this device's own Trash copy keeps this device's words too.
+        val rebinned = merge(
+            SyncBlob(trashedOneLiners = listOf(trashed("a", "edited here", trashedAt = now - 2_000L))),
+            SyncBlob(trashedOneLiners = listOf(trashed("a", "older words", trashedAt = now - 1_000L)))
+        )
+        assertEquals(listOf("edited here" to now - 1_000L), rebinned.trashedOneLiners.map { it.line.text to it.trashedAt })
+    }
+
+    @Test
     fun newestTrashTimeWinsAndExpiredRemoteTrashIsDropped() {
         val merged = merge(
             SyncBlob(trashedOneLiners = listOf(trashed("a", "line", trashedAt = now - 2_000L))),
@@ -263,6 +280,19 @@ class OneLinerBackupTest {
         assertTrue(trash.isEmpty())
         val stored = device.store.all().first { it.id == "other" }
         assertEquals(ProsodyAnalyzer.analyzeLine("brand new line").syllableCount, stored.syllableCount)
+    }
+
+    @Test
+    fun applyKeepsTheLocalEditWhenARemoteTrashCopyWins() = runBlocking<Unit> {
+        val device = Device("apply-trash")
+        val mine = device.store.add("edited on this phone", now = 1_000L)
+        val incoming = SyncOneLiner(mine.copy(text = "stale words"), trashedAt = now - 1_000L)
+
+        val (lines, trash) = device.store.applySync(emptyList(), listOf(incoming), now)
+
+        assertTrue(lines.isEmpty())
+        assertEquals(listOf(Triple(mine.id, "edited on this phone", now - 1_000L)), trash.map { Triple(it.line.id, it.line.text, it.deletedAt) })
+        assertTrue(device.store.all().none { it.id == mine.id })
     }
 
     @Test

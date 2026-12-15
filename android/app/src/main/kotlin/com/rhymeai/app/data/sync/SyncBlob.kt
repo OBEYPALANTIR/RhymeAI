@@ -691,7 +691,9 @@ data class OneLinerLedger(
  * A42 merge of One Liners, pure. Manifest v4 has no edit time for a line, so:
  * - Active copies: per id the first input's copy wins (callers put this device first), so a
  *   newer local edit of the words is never replaced by another device's older words.
- * - Trash copies: per id the newest `trashedAt` wins (the first input's on a tie).
+ * - Trash copies: per id the newest `trashedAt` wins (the first input's on a tie), carrying the
+ *   words of the first input's copy, active or Trash, so a remote Trash time never brings back
+ *   that device's older words.
  * - Active and Trash copies of one id: the Trash copy wins (a Trash time is always after the
  *   line was made) unless this device restored the line after that Trash time.
  * - A line deleted forever here drops every copy whose time (`createdAt`, or `trashedAt` for a
@@ -743,7 +745,12 @@ object OneLinerMerger {
             val held = byId[entry.id]
             if (held == null || entry.trashedAt!! > held.trashedAt!!) byId[entry.id] = entry
         }
-        return withCarriedAudio(byId.values.toList(), inputs)
+        // The words belong to the first input's copy, active or Trash (Apple SyncOneLiner.merge):
+        // a winning Trash time from another device bins this device's edit, never replaces it.
+        val firstCopy = HashMap<String, SyncOneLiner>()
+        for (input in inputs) for (entry in input.oneLiners + input.trashedOneLiners) firstCopy.putIfAbsent(entry.id, entry)
+        val winners = byId.values.map { newest -> firstCopy.getValue(newest.id).copy(trashedAt = newest.trashedAt) }
+        return withCarriedAudio(winners, inputs)
     }
 
     private fun withCarriedAudio(winners: List<SyncOneLiner>, inputs: List<SyncBlob>): List<SyncOneLiner> {
