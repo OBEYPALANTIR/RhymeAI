@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -179,6 +180,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -396,6 +398,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     }
 
     val fullSheetHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+    // Tablets (>= 760dp) show the Assistant as an inline side column beside the lyrics (iPadOS).
+    val assistantColumnWidth = assistantSideColumnWidth(configuration.screenWidthDp.dp)
+    val assistantColumnWidthPx = assistantColumnWidth?.let { with(density) { it.toPx() } }
     val assistantSheetHandleHeightPx = with(density) { DesignTokens.Sheet.handleArea.toPx() }
     val assistantSheetCloseThresholdPx =
         ((fullSheetHeightPx - assistantSheetHandleHeightPx).coerceAtLeast(0f)) * 0.5f
@@ -502,7 +507,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
     }
 
     fun openAssistantSheet() {
-        if (keyboardVisible) {
+        // Inline beside the lyrics, the keyboard can stay up.
+        if (keyboardVisible && assistantColumnWidth == null) {
             focusManager.clearFocus(force = true)
             pendingAssistantSheet = true
         } else {
@@ -721,10 +727,11 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (showBottomSheet || pendingAssistantSheet) {
-                        Modifier.clearAndSetSemantics { }
-                    } else {
-                        Modifier
+                    when {
+                        // The side column sits beside the lyrics, which stay readable and editable.
+                        assistantColumnWidth != null && showBottomSheet -> Modifier.padding(end = assistantColumnWidth)
+                        showBottomSheet || pendingAssistantSheet -> Modifier.clearAndSetSemantics { }
+                        else -> Modifier
                     }
                 ),
             topBar = {
@@ -1828,7 +1835,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             AssistantPanel(
                 viewModel = viewModel,
                 rhymeContext = rhymeContext,
-                onSuggestionInserted = { dismissAssistantSheet() },
+                // Inline, the column stays open while the writer keeps inserting lines.
+                onSuggestionInserted = { if (assistantColumnWidth == null) dismissAssistantSheet() },
                 onModelSetup = viewModel::openModelSetup,
                 topBar = {
                     Box(
@@ -1878,7 +1886,22 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         }
                     }
                 },
-                modifier = Modifier
+                modifier = if (assistantColumnWidth != null && assistantColumnWidthPx != null) {
+                    // The same present/dismiss progress slides the column in from the trailing edge.
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(assistantColumnWidth)
+                        .offset {
+                            val progress = (assistantSheetOffset.value / fullSheetHeightPx).coerceIn(0f, 1f)
+                            IntOffset(x = (progress * assistantColumnWidthPx).roundToInt(), y = 0)
+                        }
+                        .appWritingSurface()
+                        // A divider separates the column from the lyrics (DESIGN.md, regular-width assistant).
+                        .drawBehind {
+                            drawLine(colorScheme.outlineVariant, Offset.Zero, Offset(0f, size.height), strokeWidth = 1.dp.toPx())
+                        }
+                } else Modifier
                     .fillMaxSize()
                     // Clamped so an upward release cannot spring the sheet past the top edge.
                     .offset { IntOffset(x = 0, y = assistantSheetOffset.value.roundToInt().coerceAtLeast(0)) }
@@ -2267,3 +2290,10 @@ internal fun editorTrailingScrollSpace(
 /** The inserted-line highlight's fill and outline opacity (Apple `insertionFillOpacity` / `insertionStrokeOpacity`). */
 internal const val INSERTION_FILL_ALPHA = 0.12f
 internal const val INSERTION_STROKE_ALPHA = 0.45f
+
+/** Window width from which the Assistant is an inline side column (iPadOS regular width). */
+internal val TABLET_MIN_WIDTH = 760.dp
+
+/** The Assistant column's width on a tablet: 38.2% of the window, at least 380dp; null on a phone. */
+internal fun assistantSideColumnWidth(windowWidth: Dp): Dp? =
+    if (windowWidth < TABLET_MIN_WIDTH) null else maxOf(380.dp, windowWidth * 0.382f)
