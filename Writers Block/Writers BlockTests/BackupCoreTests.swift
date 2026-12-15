@@ -163,6 +163,22 @@ struct BackupCoreTests {
 
     // MARK: v4 backup and restore
 
+    private final class ManifestFixtureToken {}
+
+    @Test func oneLinersMatchTheSharedManifest() throws {
+        let url = try #require(Bundle(for: ManifestFixtureToken.self)
+            .url(forResource: "sync-manifest-v4-one-liners", withExtension: "json"))
+        let uploaded = try Data(contentsOf: url)
+        let blob = try SyncBlob.decodeManifest(uploaded)
+        let project = try #require(blob.projects.first)
+        #expect(blob.oneLiners.map(\.text) == ["Café lights", "Say \"stay\"", "Last train"])
+        #expect(blob.oneLiners.map(\.audioFileName) == [nil, "take.m4a", nil])
+        #expect(blob.oneLiners.map(\.usedInProjectId) == [nil, project.id, nil])
+        #expect(blob.oneLiners.map(\.trashedAt) == [nil, nil, 1_792_702_800_456])
+        #expect(blob.manifestSha256 == "eb499be02f4ae6d5782c44e35988b733aaef8d33b3e35cb14a6737109c7da4db")
+        #expect(try blob.encodedManifest() == uploaded)
+    }
+
     @MainActor
     @Test func backupUploadsRawRecordingsAndAHashedManifestWithoutAPIKeys() async throws {
         let harness = try await makeHarness()
