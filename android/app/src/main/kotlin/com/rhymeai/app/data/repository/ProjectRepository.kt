@@ -812,6 +812,35 @@ class ProjectRepository internal constructor(
     internal suspend fun recoveredSongs(): List<RecoveredSong> =
         recoveredSongsStore.decode(dataStore.data.first()[RECOVERED_SONGS_KEY] ?: "[]")
 
+    /**
+     * Puts a kept-aside song back in the library as a new song (a new id and time, so the
+     * deletion that won does not remove it again) and drops it from the kept list in the same
+     * write. Its recordings stay where they are. Returns the new song, or null when [kept] is
+     * no longer in the list.
+     */
+    internal suspend fun restoreRecoveredSong(kept: RecoveredSong, now: Long): SongProject? = projectSaveMutex.withLock {
+        var restored: SongProject? = null
+        dataStore.edit { prefs ->
+            val stored = recoveredSongsStore.decode(prefs[RECOVERED_SONGS_KEY] ?: "[]")
+            if (stored.none { it.sameAs(kept) }) return@edit
+            val song = kept.project.copy(id = java.util.UUID.randomUUID().toString(), updatedAt = now, precedenceRepaired = false)
+            val projects = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
+            prefs[PROJECTS_KEY] = explicitJson.encodeToString(projects + song)
+            prefs[RECOVERED_SONGS_KEY] = explicitJson.encodeToString(stored.filterNot { it.sameAs(kept) })
+            restored = song
+        }
+        restored
+    }
+
+    /** Removes a kept-aside song from the list ("Dismiss"); the user has shared or no longer needs it. */
+    internal suspend fun dismissRecoveredSong(kept: RecoveredSong) = projectSaveMutex.withLock {
+        dataStore.edit { prefs ->
+            val stored = recoveredSongsStore.decode(prefs[RECOVERED_SONGS_KEY] ?: "[]")
+            val left = stored.filterNot { it.sameAs(kept) }
+            if (left.size != stored.size) prefs[RECOVERED_SONGS_KEY] = explicitJson.encodeToString(left)
+        }
+    }
+
     suspend fun syncDeletions(): List<SyncDeletion> =
         deletionsStore.decode(dataStore.data.first()[SYNC_DELETIONS_KEY] ?: "[]")
 
