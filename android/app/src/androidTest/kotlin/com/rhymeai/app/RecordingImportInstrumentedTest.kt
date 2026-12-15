@@ -10,7 +10,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.content.IntentCompat
 import com.rhymeai.app.service.VoiceMemoService
-import com.rhymeai.app.ui.components.OpenAudioDocument
+import com.rhymeai.app.ui.components.OpenAudioDocuments
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -204,8 +204,10 @@ class RecordingImportInstrumentedTest {
 
     @Test fun importPickerStartsOnTheAudioRootInsteadOfEmptyRecent() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val intent = OpenAudioDocument.createIntent(context, arrayOf("audio/*"))
+        val intent = OpenAudioDocuments.createIntent(context, arrayOf("audio/*"))
         val start = requireNotNull(IntentCompat.getParcelableExtra(intent, DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java))
+        // Several recordings can be picked at once, as on the Mac.
+        assertTrue(intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false))
         assertEquals("audio_root", DocumentsContract.getRootId(start))
         // The provider must exist on the device, or the picker falls back to the empty Recent screen.
         assertNotNull(context.packageManager.resolveContentProvider(requireNotNull(start.authority), 0))
