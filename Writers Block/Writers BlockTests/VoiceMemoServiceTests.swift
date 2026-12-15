@@ -8,6 +8,26 @@ import VoicePositionBridge
 
 // File and playback-state tests that need neither a microphone nor audio output.
 struct VoiceMemoServiceTests {
+    @Test func quarantineIncludesCollisionFoldersAndRejectsStaleDeletes() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("voice-memos")
+        let folder = RecordingFiles.quarantineRoot(for: root).appendingPathComponent("song/collision")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("memo.wav")
+        try Data([1]).write(to: file)
+        try Data().write(to: folder.appendingPathComponent("pending-moves.json"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.wav"), withDestinationURL: file)
+        let items = try VoiceMemoService.quarantinedRecordings(memosRoot: root)
+        #expect(items.count == 1)
+        let item = try #require(items.first)
+        try Data([2, 3]).write(to: file)
+        #expect(throws: CocoaError.self) { try VoiceMemoService.removeQuarantined(item, memosRoot: root) }
+        let fresh = try #require(try VoiceMemoService.quarantinedRecordings(memosRoot: root).first)
+        try VoiceMemoService.removeQuarantined(fresh, memosRoot: root)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
 
     private final class TransitionEvents: @unchecked Sendable {
         private let lock = NSLock()

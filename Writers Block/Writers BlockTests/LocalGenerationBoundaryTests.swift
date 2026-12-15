@@ -425,7 +425,7 @@ struct LocalGenerationBoundaryTests {
         let start = (Self.rewriteLyrics as NSString).range(of: "glow").location
         let prompt = AIService().buildGemmaRewritePromptForTest(
             action: .harderRhyme, lyrics: Self.rewriteLyrics, selection: "glow", currentSection: .verse,
-            selectionStart: start, rejectedCandidates: ["shine", "glow"], useWholeSongContext: false
+            selectionStart: start, rejectedCandidates: ["shine", "fade", "shine", "glow"], useWholeSongContext: false
         )
         let expected = """
         You are RhymeAI's on-device songwriting assistant.
@@ -456,7 +456,7 @@ struct LocalGenerationBoundaryTests {
         - Return exactly one replacement word.
         - The replacement must be different from the selected word.
         - Do not return "glow".
-        - Do not return any of these rejected words: shine, glow.
+        - Do not return any of these rejected words: shine, fade, glow.
         - No quotes, no markdown, no labels, no commentary.
         """
         #expect(prompt == expected)
@@ -488,7 +488,7 @@ struct LocalGenerationBoundaryTests {
         ) == "lamps")
         let prompts = await retried.prompts
         #expect(prompts.count == 2)
-        #expect(prompts.last?.contains("- Do not return any of these rejected words: zqxvplight, lights.") == true)
+        #expect(prompts.last?.contains("- Do not return any of these rejected words: lights, zqxvplight.") == true)
 
         let exhausted = ScriptedGGUFRunner(responses: ["lights", "zqxvplight", "never asked"])
         await #expect(throws: AIServiceError.self) {

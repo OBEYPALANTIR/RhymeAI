@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import UniformTypeIdentifiers
 
 /// Settings row metrics: the iOS sheet's touch sizes, or the Mac's standard
@@ -201,6 +202,13 @@ struct SettingsLocalModelSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.md) {
             localStatusRow
+            if AIService.ggufRunner.isLoaded {
+                Button("Unload Model") {
+                    Task { await AIService.unloadGGUFRunner() }
+                }
+                .disabled(inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
+                .accessibilityIdentifier("unloadModel")
+            }
 
             if GGUFModelService.isEngineAvailable {
                 // Also while Gemma stays chosen with nothing installed (its model was deleted),
@@ -680,6 +688,65 @@ struct SettingsEditorSection: View {
     }
 }
 
+private struct QuarantineRecoveryView: View {
+    @EnvironmentObject private var editor: EditorViewModel
+    @Query(sort: \SongProject.updatedAt, order: .reverse) private var songs: [SongProject]
+    @State private var recordings: [VoiceMemoService.QuarantinedRecording] = []
+    @State private var pendingDelete: VoiceMemoService.QuarantinedRecording?
+    @State private var working = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
+            if !recordings.isEmpty {
+                Text("Quarantined Recordings").font(.headline)
+                ForEach(recordings) { item in
+                    Text(item.url.lastPathComponent).font(.body)
+                    Text(item.modified.formatted()).font(.caption)
+                    HStack {
+                        Menu("Restore to Song") {
+                            ForEach(songs) { song in
+                                Button(song.title.isEmpty ? "Untitled" : song.title) {
+                                    working = true
+                                    Task {
+                                        defer { working = false }
+                                        do { try await editor.restoreQuarantined(item, to: song.id) }
+                                        catch { failure = error.localizedDescription }
+                                        await reload()
+                                    }
+                                }
+                            }
+                        }
+                        .disabled(songs.isEmpty)
+                        Button("Delete Forever", role: .destructive) { pendingDelete = item }
+                    }
+                    .disabled(working)
+                    Divider()
+                }
+                if songs.isEmpty { Text("Create a song to restore recordings.").font(.caption) }
+            }
+            if let failure { Text(failure).font(.callout) }
+        }
+        .task { await reload() }
+        .confirmationDialog("Delete this recording forever?", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+        ), presenting: pendingDelete) { item in
+            Button("Delete Forever", role: .destructive) {
+                do { try editor.deleteQuarantined(item) }
+                catch { failure = error.localizedDescription }
+                Task { await reload() }
+            }
+        } message: { item in
+            Text("\(item.url.lastPathComponent) cannot be recovered after deletion.")
+        }
+    }
+
+    private func reload() async {
+        do { recordings = try await editor.quarantinedRecordings() }
+        catch { failure = error.localizedDescription }
+    }
+}
+
 struct SettingsCloudBackupSection: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @EnvironmentObject private var persistenceState: AppPersistenceState
@@ -820,6 +887,7 @@ struct SettingsCloudBackupSection: View {
 
     private var backupControls: some View {
         VStack(alignment: .leading, spacing: Self.backupRowSpacing) {
+            QuarantineRecoveryView()
             if case .failed = viewModel.backupStatus {
                 row("Retry", systemImage: "arrow.clockwise", id: "backupRetry", enabled: viewModel.canRunCloudBackup) {
                     Task { await viewModel.backUpNow() }

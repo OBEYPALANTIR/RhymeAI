@@ -1426,6 +1426,7 @@ struct AIService {
 
     static func unloadGGUFRunner() async {
         await ggufRunner.unload()
+        await LocalInferenceStatus.shared.runnerDidChange()
     }
 
     /// The Gemma engine is chosen but the user deleted its model and has not picked another:
@@ -1500,7 +1501,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool,
         runner: LocalGGUFRunner = AIService.ggufRunner,
         filePath: String? = AIService.firstGGUFPath()
@@ -1518,7 +1519,7 @@ struct AIService {
         }
         let maxTokens = singleWord ? Self.singleWordRewriteMaxTokens : Self.passageRewriteMaxTokens
         var rejectKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
-        func generate(rejected: Set<String>) async throws -> String {
+        func generate(rejected: [String]) async throws -> String {
             let prompt = try await Self.fitGGUFPrompt(maxTokens: maxTokens, runner: runner, filePath: filePath) { level in
                 buildGemmaRewritePrompt(
                     action: action,
@@ -1570,7 +1571,7 @@ struct AIService {
             )
             if !accepted.isEmpty { return accepted }
             let rejectedKey = normalizeSuggestionKey(parsed.isEmpty ? cleaned : parsed)
-            if !rejectedKey.isEmpty { rejectKeys.insert(rejectedKey) }
+            if !rejectedKey.isEmpty { rejectKeys.append(rejectedKey) }
         }
         if action == .harderRhyme { throw AIServiceError.noSafeSingleWordRhyme }
         throw AIServiceError.decodingError
@@ -1586,7 +1587,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true,
         fitLevel: Int = 0
     ) -> String {
@@ -1607,11 +1608,7 @@ struct AIService {
             : action.instruction
         let outputRules: String
         if singleWord {
-            // The selection's own key goes last; Set has no insertion order to mirror.
-            let selectionKey = normalizeSuggestionKey(selection)
-            let rejectedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
-            let orderedKeys = rejectedKeys.subtracting([selectionKey]).sorted()
-                + (rejectedKeys.contains(selectionKey) ? [selectionKey] : [])
+            let orderedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
             let rejectedRule = orderedKeys.isEmpty
                 ? ""
                 : "- Do not return any of these rejected words: \(orderedKeys.joined(separator: ", "))."
@@ -1685,7 +1682,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool = true
     ) -> String {
         buildGemmaRewritePrompt(
@@ -1704,7 +1701,7 @@ struct AIService {
         lyrics: String,
         selection: String,
         selectionStart: Int?,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true,
         runner: LocalGGUFRunner
     ) async throws -> String {
@@ -1954,7 +1951,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true
     ) async throws -> String {
         guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -2070,7 +2067,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true
     ) -> String {
         let sectionLabelHint = useWholeSongContext ? Self.sectionLabelDirective(
@@ -2081,7 +2078,7 @@ struct AIService {
         let lyricsContext = useWholeSongContext ? lyrics : (selectedLine ?? selection)
         let rejectedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
         let rejectedRule = singleWord && !rejectedKeys.isEmpty
-            ? "Do not return any of these rejected words: \(rejectedKeys.sorted().joined(separator: ", "))."
+            ? "Do not return any of these rejected words: \(rejectedKeys.joined(separator: ", "))."
             : ""
         let taskLine = singleWord
             ? "Replace the selected word with a different word that fits the song."
@@ -2160,7 +2157,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool
     ) async throws -> String {
         let model = SystemLanguageModel.default
@@ -2228,7 +2225,7 @@ struct AIService {
             }
             let parsedKey = normalizeSuggestionKey(parsed)
             if !parsedKey.isEmpty {
-                rejectedKeys.insert(parsedKey)
+                rejectedKeys.append(parsedKey)
             }
         }
 
@@ -2304,7 +2301,7 @@ struct AIService {
         selection: String,
         action: RewriteAction,
         context: SingleWordRewriteContext?,
-        rejectedCandidates: Set<String>
+        rejectedCandidates: [String]
     ) -> String {
         let word = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSingleWordSelection(word) else { return "" }
@@ -2330,7 +2327,7 @@ struct AIService {
         selection: String,
         action: RewriteAction,
         context: SingleWordRewriteContext? = nil,
-        rejectedCandidates: Set<String> = []
+        rejectedCandidates: [String] = []
     ) -> String {
         let originalKey = normalizeSuggestionKey(selection)
         guard !originalKey.isEmpty else { return "" }
@@ -2453,8 +2450,11 @@ struct AIService {
         return line.isEmpty ? nil : line
     }
 
-    private func rewriteRejectKeys(selection: String, rejectedCandidates: Set<String>) -> Set<String> {
-        Set(rejectedCandidates.union([selection]).map(normalizeSuggestionKey).filter { !$0.isEmpty })
+    private func rewriteRejectKeys(selection: String, rejectedCandidates: [String]) -> [String] {
+        var seen = Set<String>()
+        return (rejectedCandidates + [selection]).map(normalizeSuggestionKey).filter {
+            !$0.isEmpty && seen.insert($0).inserted
+        }
     }
 
     private func isKnownLexicalWord(_ word: String) -> Bool {
@@ -2742,7 +2742,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool
     ) -> String {
         buildLocalRewritePrompt(
