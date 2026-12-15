@@ -584,7 +584,10 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Selection / Rewrite
 
     @Published var selectedRange: NSRange = NSRange(location: 0, length: 0) {
-        didSet { schedulePositionSave() }
+        didSet {
+            if oldValue != selectedRange, isLoading { cancelSuggestions() }
+            schedulePositionSave()
+        }
     }
     @Published var rewriteAction: RewriteAction?
     @Published var rewriteLoading: Bool = false
@@ -607,7 +610,7 @@ final class EditorViewModel: ObservableObject {
     var countLyrics: @Sendable (String) -> (words: Int, syllables: Int)? = { lyrics in
         SyllableCounter.cancellableLyricCounts(lyrics)
     }
-    private var rewriteRejectedCandidates: Set<String> = []
+    private var rewriteRejectedCandidates: [String] = []
 
     // MARK: - Word Inspector
 
@@ -1217,14 +1220,16 @@ final class EditorViewModel: ObservableObject {
         Self.computeRhymeContext(
             lyrics: lyrics,
             cursorPosition: cursorPosition,
-            activeRhymeScheme: activeRhymeScheme
+            activeRhymeScheme: activeRhymeScheme,
+            useWholeSongContext: useWholeSongContext
         )
     }
 
     nonisolated private static func computeRhymeContext(
         lyrics: String,
         cursorPosition: Int,
-        activeRhymeScheme: String
+        activeRhymeScheme: String,
+        useWholeSongContext: Bool = false
     ) -> RhymeContext {
         guard !lyrics.isEmpty else {
             return RhymeContext.emptyContext(currentLetter: String(activeRhymeScheme.first ?? Character("A")))
@@ -1250,7 +1255,9 @@ final class EditorViewModel: ObservableObject {
             currentLineIndex: placement.rowIndex,
             currentSection: sectionContext.currentSection,
             sectionOrdinal: sectionContext.sectionOrdinal,
-            firstChorusLines: sectionContext.firstChorusLines
+            firstChorusLines: useWholeSongContext && [.verse, .bridge].contains(sectionContext.currentSection)
+                ? sectionMap.lines(forFirstOf: .chorus, in: rawLines)
+                : sectionContext.firstChorusLines
         )
     }
 
@@ -1524,7 +1531,7 @@ final class EditorViewModel: ObservableObject {
             return
         }
 
-        let rejectedCandidates = rewritePreview.map { Set([$0]) } ?? []
+        let rejectedCandidates = rewritePreview.map { [$0] } ?? []
         guard authorizeCloudAI(purpose: "rewrite", action: { [weak self] in
             self?.beginRewrite(
                 action: action,
@@ -1540,7 +1547,7 @@ final class EditorViewModel: ObservableObject {
         action: RewriteAction,
         range: NSRange,
         original: String,
-        rejectedCandidates: Set<String> = []
+        rejectedCandidates: [String] = []
     ) {
         rewriteTask?.cancel()
         let requestID = UUID()
@@ -1548,8 +1555,9 @@ final class EditorViewModel: ObservableObject {
         rewriteAction = action
         rewriteOriginal = original
         rewriteRange = range
-        rewriteRejectedCandidates.formUnion(rejectedCandidates)
-        rewriteRejectedCandidates.insert(original)
+        for candidate in rejectedCandidates + [original] where !rewriteRejectedCandidates.contains(candidate) {
+            rewriteRejectedCandidates.append(candidate)
+        }
         rewritePreview = nil
         rewriteError = nil
         rewriteLoading = true
@@ -3066,6 +3074,27 @@ final class EditorViewModel: ObservableObject {
 
     /// Retry for takes waiting to be saved: the library is brought up to date
     /// first, so a take published before an interruption counts as saved.
+    private var quarantineMemosRoot: URL {
+        recordingLibrary?.memosRoot ?? backupService?.recordingRecoveryRoot ?? RecordingFiles.memosRoot()
+    }
+
+    func quarantinedRecordings() async throws -> [VoiceMemoService.QuarantinedRecording] {
+        let root = quarantineMemosRoot
+        return try await Task.detached(priority: .utility) {
+            try VoiceMemoService.quarantinedRecordings(memosRoot: root)
+        }.value
+    }
+
+    func restoreQuarantined(_ item: VoiceMemoService.QuarantinedRecording, to projectId: String) async throws {
+        guard try await quarantinedRecordings().contains(item) else { throw CocoaError(.fileNoSuchFile) }
+        try await importRecording(at: item.url, projectId: projectId)
+        try deleteQuarantined(item)
+    }
+
+    func deleteQuarantined(_ item: VoiceMemoService.QuarantinedRecording) throws {
+        try VoiceMemoService.removeQuarantined(item, memosRoot: quarantineMemosRoot)
+    }
+
     func retryPendingRecordings() {
         Task { [weak self] in
             guard let self, await self.reconcileRecordings() else { return }

@@ -733,9 +733,7 @@ struct CloudPrivacyFlowTests {
         }
     }
 
-    /// Known difference from Android (PARITY.md): only the published insertion point
-    /// cancels; a selection that grows from the same start leaves the request running.
-    @Test func growingASelectionFromTheSameStartKeepsTheRequest() async throws {
+    @Test func growingASelectionFromTheSameStartCancelsTheRequest() async throws {
         let (defaults, suiteName) = Self.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let keychain = InMemoryKeychainStore()
@@ -760,11 +758,10 @@ struct CloudPrivacyFlowTests {
         #expect(await Self.waitUntil { viewModel.suggestions.count == 1 })
 
         viewModel.selectedRange = NSRange(location: 0, length: 7)
-        #expect(viewModel.isLoading)
-
+        #expect(!viewModel.isLoading)
+        #expect(viewModel.suggestionsRequestIDForTest() == nil)
         StagedStreamURLProtocol.release(.finish)
-        #expect(await Self.waitUntil { !viewModel.isLoading })
-        #expect(viewModel.completedSuggestionsRequestID == requestID)
+        #expect(viewModel.completedSuggestionsRequestID != requestID)
     }
 
     private static func ssePayload(_ object: [String: Any]) -> String {

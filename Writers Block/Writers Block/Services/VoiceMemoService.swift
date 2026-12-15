@@ -447,6 +447,41 @@ final class VoiceMemoService {
         }
     }
 
+    struct QuarantinedRecording: Identifiable, Equatable, Sendable {
+        let url: URL
+        let inode: UInt64
+        let size: Int64
+        let modified: Date
+        var id: URL { url }
+    }
+
+    nonisolated static func quarantinedRecordings(memosRoot: URL) throws -> [QuarantinedRecording] {
+        let root = RecordingFiles.quarantineRoot(for: memosRoot)
+        guard try RecordingFiles.exists(root) else { return [] }
+        guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+              let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+                                                         options: [.skipsHiddenFiles]) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        var result: [QuarantinedRecording] = []
+        for case let url as URL in files {
+            guard RecordingFiles.supportedAudioExtensions.contains(url.pathExtension.lowercased()),
+                  RecordingFiles.canonicalPath(url).hasPrefix(RecordingFiles.canonicalPath(root) + "/"),
+                  RecordingFiles.isRecordingFile(url, in: [root, url.deletingLastPathComponent().deletingLastPathComponent()])
+            else { continue }
+            let facts = try RecordingFiles.facts(url)
+            result.append(.init(url: url, inode: facts.inode, size: facts.size, modified: facts.modified))
+        }
+        return result.sorted { $0.modified > $1.modified }
+    }
+
+    nonisolated static func removeQuarantined(_ item: QuarantinedRecording, memosRoot: URL) throws {
+        guard try quarantinedRecordings(memosRoot: memosRoot).contains(item) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try FileManager.default.removeItem(at: item.url)
+    }
+
     func isPlayingMemo(at url: URL) -> Bool {
         isPlaying && activePlayURL == url
     }

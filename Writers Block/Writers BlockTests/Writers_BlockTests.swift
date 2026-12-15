@@ -1291,6 +1291,18 @@ struct Writers_BlockTests {
         #expect(context.firstChorusLines?.contains("Rising up") == true)
     }
 
+    @Test func verseAndBridgeShareChorusOnlyWithWholeSongContext() {
+        let editor = EditorViewModel()
+        for section in ["Verse", "Bridge"] {
+            editor.lyrics = "[Chorus]\nGolden light\n\n[\(section)]\nOver the hills"
+            editor.cursorPosition = editor.lyrics.utf16.count
+            editor.useWholeSongContext = true
+            #expect(editor.computeRhymeContext().firstChorusLines?.contains("Golden light") == true)
+            editor.useWholeSongContext = false
+            #expect(editor.computeRhymeContext().firstChorusLines == nil)
+        }
+    }
+
     @Test func firstChorusLinesNilForFirstChorusInstance() {
         let viewModel = EditorViewModel()
         viewModel.rhymeScheme = .aabb

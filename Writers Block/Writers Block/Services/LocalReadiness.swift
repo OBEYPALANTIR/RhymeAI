@@ -7,6 +7,7 @@ final class LocalInferenceStatus: ObservableObject {
     static let shared = LocalInferenceStatus()
     @Published private(set) var loadingCount = 0
 
+    func runnerDidChange() { objectWillChange.send() }
     func beginLoading() { loadingCount += 1 }
     func endLoading() { loadingCount -= 1 }
 
