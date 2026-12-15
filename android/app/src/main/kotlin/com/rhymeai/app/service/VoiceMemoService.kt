@@ -32,6 +32,7 @@ import com.rhymeai.app.data.recording.RecordingFiles
 import com.rhymeai.app.data.recording.RecordingTransitions
 import com.rhymeai.app.data.sync.RecordingManifestEntry
 import com.rhymeai.app.data.sync.RecordingRecord
+import com.rhymeai.app.data.sync.SyncIdentity
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -47,7 +48,9 @@ data class VoiceMemo(
     val label: String,
     val durationMs: Long,
     /** The name the user sees and renames (A36); the file's name never changes. */
-    val displayName: String = file.name
+    val displayName: String = file.name,
+    /** When it was recorded or imported (epoch ms); orders the library-wide Recordings. */
+    val recordedAt: Long = 0L
 )
 
 /**
@@ -870,6 +873,21 @@ class VoiceMemoService(private val context: Context) {
     }
 
     /**
+     * Every song's memos keyed by song id (the folder they live in), for the library-wide
+     * Recordings; songs with no memos are left out. Fails closed like [memosForProject].
+     */
+    suspend fun memosBySong(): Map<String, List<VoiceMemo>> {
+        val songIds = withContext(Dispatchers.IO) {
+            RecordingTransitions.listStrictly(RecordingFiles.memosRoot(context.filesDir))
+                .filter { it.isDirectory }
+                .map { it.name }
+                // A folder no song id could name is never a song's recordings.
+                .filter { runCatching { SyncIdentity.validateProjectId(it) }.isSuccess }
+        }
+        return songIds.associateWith { memosForProject(it) }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
      * The records after a reconciliation; throws while a move cannot be reconciled or
      * the tombstones cannot be read, so the lists show nothing until they recover.
      */
@@ -1235,7 +1253,7 @@ class VoiceMemoService(private val context: Context) {
     private fun memoFromFile(file: File, displayName: String, recordedAt: Long? = null): VoiceMemo {
         val durationMs = probeAudioDurationMs(file)
         val ts = displayName.substringBeforeLast('.').toLongOrNull() ?: recordedAt ?: file.lastModified()
-        return VoiceMemo(file = file, label = formatMemoLabel(ts), durationMs = durationMs, displayName = displayName)
+        return VoiceMemo(file = file, label = formatMemoLabel(ts), durationMs = durationMs, displayName = displayName, recordedAt = ts)
     }
 
     private fun probeAudioDurationMs(file: File): Long {
