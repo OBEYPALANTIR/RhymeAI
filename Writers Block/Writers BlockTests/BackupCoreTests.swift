@@ -4779,6 +4779,28 @@ struct BackupCoreTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test @MainActor func oversizedOneLinerLeavesTheWordsAndOtherBackupsAvailable() async throws {
+        let device = try await makeHarness()
+        let folder = device.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("long.m4a")
+        try Data(repeating: 1, count: Int(SyncRecording.maxBytes) + 1).write(to: file)
+        device.context.insert(OneLiner(text: "Still here", audioFileName: "long.m4a"))
+        try device.context.save()
+        try await device.service.backupNow(modelContext: device.context)
+        #expect(device.service.lastReport?.leftOutRecordings == ["long.m4a"])
+        let archive = try device.service.exportArchive(modelContext: device.context)
+        let files = try BackupArchive.unzip(archive.data)
+        let manifest = try SyncBlob.decodeManifest(#require(files["manifest.json"]))
+        let row = try #require(manifest.oneLiners.first)
+        #expect(row.text == "Still here")
+        #expect(row.audioBytes == nil && row.audioSha256 == nil)
+        #expect(files["one-liners/long.m4a"] == nil)
+        #expect(device.service.lastReport?.leftOutRecordings == ["long.m4a"])
+        try await device.service.restoreNow(modelContext: device.context)
+        #expect(try RecordingFiles.facts(file).size == SyncRecording.maxBytes + 1)
+    }
+
     @Test func newestDriveLineWinsOnlyWhenTheDeviceHasNoCopy() {
         func blob(_ text: String) -> SyncBlob {
             SyncBlob(oneLiners: [SyncOneLiner(id: "line", text: text, createdAt: 1, audioDurationMs: 0)])

@@ -458,7 +458,7 @@ struct SyncOneLiner: Equatable, Sendable {
         }
         guard createdAt >= 0, (trashedAt ?? 0) >= 0, audioDurationMs >= 0, (audioBytes == nil) == (audioSha256 == nil) else { throw SyncManifestError.damaged }
         if let bytes = audioBytes, let hash = audioSha256 {
-            guard audioFileName != nil, (1...SyncRecording.maxBytes).contains(bytes),
+            guard audioFileName != nil, bytes > 0,
                   hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw SyncManifestError.damaged }
         }

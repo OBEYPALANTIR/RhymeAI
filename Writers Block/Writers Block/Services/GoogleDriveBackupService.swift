@@ -1530,6 +1530,9 @@ final class BackupService {
             record(written, readBack)
         }
         guard verified, let target else { throw BackupError.backupConflict }
+        report.leftOutRecordings += merged.oneLiners.compactMap { line in
+            line.audioBytes == nil ? line.audioFileName : nil
+        }
         proofDeletions = merged.deletions
         try adoptWrittenNames(merged.recordings, heldBefore: namesAtCandidate, in: modelContext)
         // The inputs the verified candidate was built from (the last look found nothing new).
@@ -1861,6 +1864,7 @@ final class BackupService {
         var missing: [String] = []
         for entry in entries {
             guard let name = entry.audioFileName, let hash = entry.audioSha256, let bytes = entry.audioBytes else { continue }
+            guard bytes <= SyncRecording.maxBytes else { continue }
             if remote == nil {
                 remote = Dictionary(grouping: try await driveClient.listFiles(prefix: "ol_", accessToken: accessToken), by: \.name)
             }
@@ -1870,6 +1874,7 @@ final class BackupService {
                 if remote?[entry.driveName]?.isEmpty != false { missing.append(name) }
                 continue
             }
+            guard try RecordingFiles.facts(url).size == bytes else { throw BackupError.backupConflict }
             let data = try Data(contentsOf: url)
             guard data.count == bytes, RecordingBackupManifest.sha256Hex(data) == hash else { throw BackupError.backupConflict }
             let file = try await driveClient.uploadNewFile(named: entry.driveName, mimeType: "application/octet-stream",
@@ -1883,6 +1888,10 @@ final class BackupService {
                                   read: (SyncOneLiner, String) async throws -> Data?) async throws {
         for entry in entries {
             guard let name = entry.audioFileName, let hash = entry.audioSha256, let bytes = entry.audioBytes else { continue }
+            guard bytes <= SyncRecording.maxBytes else {
+                report.leftOutRecordings.append(name)
+                continue
+            }
             let url = store.audioURL(fileName: name)
             if try RecordingFiles.exists(url) {
                 if try RecordingFiles.sha256(of: url) != hash { report.damagedRecordings.append(name) }
