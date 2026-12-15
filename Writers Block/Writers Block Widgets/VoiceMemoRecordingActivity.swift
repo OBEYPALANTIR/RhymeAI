@@ -1,3 +1,4 @@
+#if os(iOS)
 import ActivityKit
 import AppIntents
 import SwiftUI
@@ -195,3 +196,4 @@ private struct VoiceMemoActivityClock: View {
     VoiceMemoActivityAttributes.ContentState(songTitle: "Gas Station Gospel", phase: .paused, timerAnchor: .now, elapsedWhenPaused: 42)
     VoiceMemoActivityAttributes.ContentState(songTitle: "Gas Station Gospel", phase: .saved, timerAnchor: .now, elapsedWhenPaused: 61)
 }
+#endif

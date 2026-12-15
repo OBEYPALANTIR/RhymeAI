@@ -135,6 +135,31 @@ struct RhymeConstraintTests {
         #expect(RhymeConstraint.simpleMinMonosyllables == 6)
     }
 
+    @Test func nearAndSlantMatchSharedLevels() throws {
+        final class BundleMarker {}
+        struct Fixture: Decodable {
+            struct Row: Decodable {
+                let anchor, rhymeType, complexity: String
+                let expected: [String]
+            }
+            let cases: [Row]
+        }
+        let url = try #require(Bundle(for: BundleMarker.self).url(forResource: "complexity-end-words-v1", withExtension: "json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        for type in [RhymeType.near, .slant] {
+            for level in RhymeComplexity.allCases {
+                let rows = fixture.cases.filter {
+                    $0.rhymeType == type.shortName.uppercased() && $0.complexity == level.label.uppercased()
+                }
+                #expect(!rows.isEmpty)
+                for row in rows {
+                    let actual = RhymeConstraint.candidateEndWords(targetWord: row.anchor, rhymeType: type, complexity: level)
+                    #expect(actual == row.expected, "\(row.anchor) \(type) \(level)")
+                }
+            }
+        }
+    }
+
     /// The bundled dictionary follows the same rule the shared eval fixture
     /// (shared/fixtures/complexity-end-words-v1.json) pins for Android.
     @Test func bundledListsFollowTheLevelRule() {
