@@ -11,6 +11,13 @@ import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.OneLinersSnapshot
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.model.TrashedOneLiner
+import com.rhymeai.app.data.sync.BackupManifest
+import com.rhymeai.app.data.sync.OneLinerLedger
+import com.rhymeai.app.data.sync.OneLinerMerger
+import com.rhymeai.app.data.sync.RecordingFileStore
+import com.rhymeai.app.data.sync.RecordingManifestEntry
+import com.rhymeai.app.data.sync.SyncBlob
+import com.rhymeai.app.data.sync.SyncOneLiner
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -42,8 +49,9 @@ class OneLinerHasNoWordsException : IllegalStateException("Transcribe or type th
  * same JSON style. Audio lives in [audioRoot] (one file per line, named in the row); takes
  * being recorded stay in [pendingRoot] until a save adopts them. Audio in [audioRoot] is never
  * removed automatically: only Delete Forever and the Trash purge remove a take.
+ * Drive backup and the export archive carry the pool through [syncSnapshot] and [applySync]
+ * (manifest v4 `oneLiners` / `trashedOneLiners`, A42).
  */
-// TODO: back up one liners (and their audio) with DriveSyncService once the backup manifest carries them.
 class OneLinersStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     val audioRoot: File,
@@ -69,6 +77,8 @@ class OneLinersStore internal constructor(
         const val ORPHAN_AUDIO_AGE_MILLIS = 7L * 24L * 60L * 60L * 1000L
         private val LINES_KEY = stringPreferencesKey("one_liners_json")
         private val TRASH_KEY = stringPreferencesKey("trashed_one_liners_json")
+        /** This device's restore and Delete forever times ([OneLinerLedger]); never backed up. */
+        private val LEDGER_KEY = stringPreferencesKey("one_liners_sync_ledger_json")
 
         fun snapshotFile(context: Context) = File(context.filesDir, "one-liners-widget.json")
 
@@ -99,6 +109,7 @@ class OneLinersStore internal constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val linesStore = FailClosedStoredJson("one liners") { json.decodeFromString<List<OneLiner>>(it) }
     private val trashStore = FailClosedStoredJson("one liners trash") { json.decodeFromString<List<TrashedOneLiner>>(it) }
+    private val ledgerStore = FailClosedStoredJson("one liners sync ledger") { json.decodeFromString<OneLinerLedger>(it) }
 
     val pendingRoot: File get() = File(audioRoot, PENDING_FOLDER)
     /** Audio set aside by a delete until the row's removal is stored. */
@@ -130,10 +141,13 @@ class OneLinersStore internal constructor(
      */
     private val fileTransitions = Mutex()
 
-    private data class Pool(val lines: List<OneLiner>, val trash: List<TrashedOneLiner>)
+    private data class Pool(val lines: List<OneLiner>, val trash: List<TrashedOneLiner>, val ledger: OneLinerLedger)
 
-    private fun read(prefs: Preferences) =
-        Pool(linesStore.decode(prefs[LINES_KEY] ?: "[]"), trashStore.decode(prefs[TRASH_KEY] ?: "[]"))
+    private fun read(prefs: Preferences) = Pool(
+        linesStore.decode(prefs[LINES_KEY] ?: "[]"),
+        trashStore.decode(prefs[TRASH_KEY] ?: "[]"),
+        ledgerStore.decode(prefs[LEDGER_KEY] ?: "{}")
+    )
 
     /** One read-modify-write; [block] returns null to store nothing. */
     private suspend fun <T : Any> change(block: (Pool) -> Pair<Pool, T>?): T? {
@@ -143,6 +157,8 @@ class OneLinersStore internal constructor(
             beforeCommit()
             prefs[LINES_KEY] = json.encodeToString(next.lines)
             prefs[TRASH_KEY] = json.encodeToString(next.trash)
+            val ledger = next.ledger.prune(System.currentTimeMillis())
+            if (ledger != ledgerStore.decode(prefs[LEDGER_KEY] ?: "{}")) prefs[LEDGER_KEY] = json.encodeToString(ledger)
             result = value
         }
         if (result != null) publishSnapshot()
@@ -193,14 +209,18 @@ class OneLinersStore internal constructor(
         val line = pool.lines.firstOrNull { it.id == id } ?: return@change null
         val trashed = TrashedOneLiner(line, now)
         // One Trash copy per line.
-        Pool(pool.lines.filterNot { it.id == id }, listOf(trashed) + pool.trash.filterNot { it.line.id == id }) to trashed
+        Pool(pool.lines.filterNot { it.id == id }, listOf(trashed) + pool.trash.filterNot { it.line.id == id }, pool.ledger) to trashed
     }
 
-    /** Restores the line and drops every Trash copy of it. */
-    suspend fun restore(id: String): OneLiner? = fileTransitions.withLock {
+    /**
+     * Restores the line and drops every Trash copy of it. The restore time is kept in the
+     * ledger, so an older Trash copy from another device's backup does not take it back (A42).
+     */
+    suspend fun restore(id: String, now: Long = System.currentTimeMillis()): OneLiner? = fileTransitions.withLock {
         change { pool ->
             val line = pool.trash.firstOrNull { it.line.id == id }?.line ?: return@change null
-            Pool(pool.lines.filterNot { it.id == id } + line, pool.trash.filterNot { it.line.id == id }) to line
+            val ledger = pool.ledger.copy(restoredAt = pool.ledger.restoredAt + (id to now))
+            Pool(pool.lines.filterNot { it.id == id } + line, pool.trash.filterNot { it.line.id == id }, ledger) to line
         }
     }
 
@@ -238,7 +258,9 @@ class OneLinersStore internal constructor(
             change { current ->
                 // Re-checked inside the write: if the line came back meanwhile, nothing is removed.
                 if (!stillDeletable(current, id, if (staged) fileName else null)) return@change null
-                current.copy(trash = current.trash.filterNot { it.line.id == id }) to Unit
+                // A42: an older copy from a backup does not bring the line back.
+                val ledger = current.ledger.copy(deletedAt = current.ledger.deletedAt + (id to System.currentTimeMillis()))
+                current.copy(trash = current.trash.filterNot { it.line.id == id }, ledger = ledger) to Unit
             } != null
         } catch (error: Exception) {
             if (staged) withContext(Dispatchers.IO) { runCatching { moveFile(aside!!, original!!) } }
@@ -306,6 +328,109 @@ class OneLinersStore internal constructor(
         val line = all().firstOrNull { it.id == id } ?: return null
         if (line.text.isBlank()) throw OneLinerHasNoWordsException()
         return songs.appendLineToProject(projectId, line.text.trim(), now) { prefs -> markUsedIn(prefs, id, projectId) }
+    }
+
+    /** What a backup reads from the pool, with the audio each line's file holds now. */
+    internal class SyncState(
+        val active: List<SyncOneLiner>,
+        val trashed: List<SyncOneLiner>,
+        val ledger: OneLinerLedger,
+        /** Line id to the file whose bytes [SyncOneLiner.audioSha256] describes. */
+        val audioFiles: Map<String, File>
+    ) {
+        val trashedIds: Set<String> get() = trashed.mapTo(HashSet()) { it.id }
+    }
+
+    /**
+     * The pool as manifest entries (A42). A line's audio is listed as backed up only when its
+     * file is here, not empty and at most [maxAudioBytes] (the per-file transfer limit).
+     */
+    internal suspend fun syncSnapshot(maxAudioBytes: Long = RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES): SyncState {
+        val pool = read(dataStore.data.first())
+        return withContext(Dispatchers.IO) {
+            val files = HashMap<String, File>()
+            fun entry(line: OneLiner, trashedAt: Long?): SyncOneLiner {
+                val name = line.audioFileName?.takeIf(OneLinerMerger::isSafeAudioFileName)
+                val file = name?.let(::audioFile)?.takeIf { it.isFile && it.length() in 1..maxAudioBytes }
+                    ?: return SyncOneLiner(line, trashedAt = trashedAt)
+                files[line.id] = file
+                return SyncOneLiner(line, file.length(), RecordingFileStore.sha256Hex(file), trashedAt)
+            }
+            SyncState(
+                active = pool.lines.map { entry(it, null) },
+                // One copy per id, the newest, as the manifest holds it.
+                trashed = pool.trash.sortedByDescending { it.deletedAt }.distinctBy { it.line.id }.map { entry(it.line, it.deletedAt) },
+                ledger = pool.ledger,
+                audioFiles = files
+            )
+        }
+    }
+
+    /** Whether the audio [fileName] names is here; an unsafe name never is. */
+    internal fun hasAudio(fileName: String): Boolean =
+        OneLinerMerger.isSafeAudioFileName(fileName) && audioFile(fileName).exists()
+
+    /**
+     * Places a restored take's verified bytes at [fileName] in [audioRoot]. A file already
+     * there is never replaced (false); bytes that do not match [sha256] are refused.
+     */
+    internal suspend fun placeAudio(fileName: String, bytes: ByteArray, sha256: String): Boolean = withContext(Dispatchers.IO) {
+        OneLinerMerger.validateAudioFileName(fileName)
+        if (bytes.isEmpty() || BackupManifest.sha256Hex(bytes) != sha256) throw java.io.IOException("One liner audio failed verification")
+        fileTransitions.withLock {
+            val target = audioFile(fileName)
+            if (target.exists()) return@withLock false
+            audioRoot.mkdirs()
+            val temp = File(audioRoot, ".$fileName.${java.util.UUID.randomUUID()}.restore")
+            try {
+                temp.writeBytes(bytes)
+                // No REPLACE_EXISTING: a take that appeared meanwhile is kept.
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                true
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                false
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    /**
+     * Merges One Liners from a backup into the pool, in one write against the pool as it is
+     * now: this device's lines come first, so a newer local edit is kept (rules in
+     * [OneLinerMerger]). Rows only: no audio is removed here; Trash copies past their time that
+     * this device holds stay for the purge, which removes them with their audio.
+     * Returns the pool as stored.
+     */
+    internal suspend fun applySync(
+        incomingActive: List<SyncOneLiner>,
+        incomingTrashed: List<SyncOneLiner>,
+        now: Long = System.currentTimeMillis()
+    ): Pair<List<OneLiner>, List<TrashedOneLiner>> = fileTransitions.withLock {
+        var stored: Pair<List<OneLiner>, List<TrashedOneLiner>> = emptyList<OneLiner>() to emptyList()
+        change { pool ->
+            val local = SyncBlob(
+                oneLiners = pool.lines.map { SyncOneLiner(it) },
+                trashedOneLiners = pool.trash.sortedByDescending { it.deletedAt }.distinctBy { it.line.id }
+                    .map { SyncOneLiner(it.line, trashedAt = it.deletedAt) }
+            )
+            val incoming = SyncBlob(oneLiners = incomingActive, trashedOneLiners = incomingTrashed)
+            val gathered = SyncBlob(
+                oneLiners = OneLinerMerger.gatherActive(listOf(local, incoming)),
+                trashedOneLiners = OneLinerMerger.gatherTrashed(listOf(local, incoming))
+            )
+            val heldHere = pool.trash.mapTo(HashSet()) { it.line.id }
+            val resolved = OneLinerMerger.resolve(gathered, pool.ledger, now, heldHere)
+            val heldTrash = pool.trash.associateBy { it.line.id }
+            val lines = resolved.oneLiners.map { it.line }
+            // A Trash entry this device holds keeps its own deadline; one from a backup gets the usual 30 days.
+            val trash = resolved.trashedOneLiners.map { entry ->
+                heldTrash[entry.id]?.takeIf { it.deletedAt == entry.trashedAt } ?: TrashedOneLiner(entry.line, entry.trashedAt!!)
+            }
+            stored = lines to trash
+            Pool(lines, trash, pool.ledger) to Unit
+        }
+        stored
     }
 
     /**

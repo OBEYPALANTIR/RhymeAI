@@ -1,6 +1,8 @@
 package com.rhymeai.app.data.sync
 
+import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.SongProject
+import com.rhymeai.app.data.model.TRASH_RETENTION_MILLIS
 import com.rhymeai.app.data.model.TrashedSongProject
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -36,7 +38,11 @@ data class SyncBlob(
     val recordings: List<RecordingManifestEntry> = emptyList(),
     val deletions: List<SyncDeletion> = emptyList(),
     val savedAt: Long = System.currentTimeMillis(),
-    val savedByClientId: String = ""
+    val savedByClientId: String = "",
+    /** Manifest v4 `oneLiners` (A42); never part of the legacy v1-v3 JSON. */
+    val oneLiners: List<SyncOneLiner> = emptyList(),
+    /** Manifest v4 `trashedOneLiners` (A42): each carries its [SyncOneLiner.trashedAt]. */
+    val trashedOneLiners: List<SyncOneLiner> = emptyList()
 ) {
     companion object {
         const val CURRENT_VERSION = 3
@@ -54,6 +60,11 @@ data class SyncBlob(
         // One entry per recording id: duplicates are refused before anything is applied.
         require(recordings.mapTo(HashSet()) { it.id }.size == recordings.size) { "Duplicate recording id" }
         deletions.forEach(SyncDeletion::validate)
+        oneLiners.forEach { require(it.trashedAt == null) { "An active one liner has a Trash time" }; it.validate() }
+        trashedOneLiners.forEach { require(it.trashedAt != null) { "A trashed one liner has no Trash time" }; it.validate() }
+        // One copy per id in each list; the same id active and in Trash is a conflict the merge settles.
+        require(oneLiners.mapTo(HashSet()) { it.id }.size == oneLiners.size) { "Duplicate one liner id" }
+        require(trashedOneLiners.mapTo(HashSet()) { it.id }.size == trashedOneLiners.size) { "Duplicate one liner id" }
     }
 }
 
@@ -389,7 +400,10 @@ object SyncMerger {
             recordings = recordings,
             deletions = mergeDeletions(inputs.flatMap { it.deletions }),
             savedAt = System.currentTimeMillis(),
-            savedByClientId = inputs.firstOrNull()?.savedByClientId.orEmpty()
+            savedByClientId = inputs.firstOrNull()?.savedByClientId.orEmpty(),
+            // A42: gathered, not resolved; [OneLinerMerger.resolve] settles them with this device's ledger.
+            oneLiners = OneLinerMerger.gatherActive(inputs.toList()),
+            trashedOneLiners = OneLinerMerger.gatherTrashed(inputs.toList())
         )
     }
 
@@ -618,5 +632,144 @@ object SyncMerger {
         val cleanTrashed = trashed.filter { it.project.id !in restoredIds }
 
         return cleanProjects to cleanTrashed
+    }
+}
+
+/**
+ * A42: one One Liner as manifest v4 carries it in `oneLiners` / `trashedOneLiners`. The
+ * [line]'s prosody cache is never on the wire; it is recomputed from the text on decode.
+ * [audioBytes] and [audioSha256] are present together, only when the take's audio is backed
+ * up (Drive object `ol_<id>`, archive entry `one-liners/<audioFileName>`).
+ */
+data class SyncOneLiner(
+    val line: OneLiner,
+    val audioBytes: Long? = null,
+    val audioSha256: String? = null,
+    /** The Trash time; set exactly for an entry of `trashedOneLiners`. */
+    val trashedAt: Long? = null
+) {
+    val id: String get() = line.id
+
+    val hasBackedUpAudio: Boolean get() = audioSha256 != null
+
+    fun withoutAudio() = copy(audioBytes = null, audioSha256 = null)
+
+    fun validate() {
+        SyncIdentity.validateProjectId(line.id)
+        line.audioFileName?.let(OneLinerMerger::validateAudioFileName)
+        line.usedInProjectId?.let(SyncIdentity::validateProjectId)
+        require(line.createdAt >= 0L && line.audioDurationMs >= 0L) { "Invalid one liner time" }
+        require((audioBytes == null) == (audioSha256 == null)) { "One liner audio needs its size and digest" }
+        if (audioSha256 != null) {
+            require(line.audioFileName != null && audioBytes!! > 0L) { "Invalid one liner audio" }
+            require(OneLinerMerger.SHA256.matches(audioSha256)) { "Invalid one liner audio digest" }
+        }
+        trashedAt?.let { require(it >= 0L) { "Invalid one liner Trash time" } }
+    }
+}
+
+/**
+ * What this device alone knows about its One Liners, kept beside the pool and never written
+ * to a backup: when a line was last restored from Trash here and when one was deleted forever
+ * here, by id. The manifest carries no edit time, so these are what let a restore or a Delete
+ * forever made here beat an older copy from another device. An entry is dropped once every
+ * Trash copy it can beat has expired ([prune]).
+ */
+@Serializable
+data class OneLinerLedger(
+    val restoredAt: Map<String, Long> = emptyMap(),
+    val deletedAt: Map<String, Long> = emptyMap()
+) {
+    fun prune(now: Long) = OneLinerLedger(
+        restoredAt.filterValues { it + TRASH_RETENTION_MILLIS > now },
+        deletedAt.filterValues { it + TRASH_RETENTION_MILLIS > now }
+    )
+}
+
+/**
+ * A42 merge of One Liners, pure. Manifest v4 has no edit time for a line, so:
+ * - Active copies: per id the first input's copy wins (callers put this device first), so a
+ *   newer local edit of the words is never replaced by another device's older words.
+ * - Trash copies: per id the newest `trashedAt` wins (the first input's on a tie).
+ * - Active and Trash copies of one id: the Trash copy wins (a Trash time is always after the
+ *   line was made) unless this device restored the line after that Trash time.
+ * - A line deleted forever here drops every copy whose time (`createdAt`, or `trashedAt` for a
+ *   Trash copy) is not after the deletion, so it does not come back from an older backup.
+ * - A Trash copy past its 30 days is dropped unless this device holds it (its own purge
+ *   removes it together with its audio).
+ * - Audio metadata is carried from any copy of the same id naming the same audio file, so a
+ *   device that lost a take's file still lists the backed-up audio.
+ * Like songs, nothing here deletes audio; files stay until the store's own delete or purge.
+ */
+object OneLinerMerger {
+    const val DRIVE_PREFIX = "ol_"
+    const val ARCHIVE_FOLDER = "one-liners"
+    internal val SHA256 = Regex("[0-9a-f]{64}")
+
+    /** Drive name of a One Liner's raw audio; never collides with `rec_` recordings or the manifest. */
+    fun driveName(id: String): String {
+        SyncIdentity.validateProjectId(id)
+        return "$DRIVE_PREFIX$id"
+    }
+
+    /** `one-liners/<audioFileName>` in an export archive; the name must be a safe basename. */
+    fun archivePath(audioFileName: String): String {
+        validateAudioFileName(audioFileName)
+        return "$ARCHIVE_FOLDER/$audioFileName"
+    }
+
+    /** A plain file name inside the One Liners audio folder: no separators, no `..`, no control characters. */
+    fun validateAudioFileName(name: String) {
+        require(
+            name.isNotEmpty() && name.toByteArray(Charsets.UTF_8).size <= SyncIdentity.MAX_RECORDING_FILE_NAME_BYTES &&
+                '/' !in name && '\\' !in name && ".." !in name && name != "." && name.none { it.isISOControl() }
+        ) { "Invalid one liner audio name" }
+    }
+
+    fun isSafeAudioFileName(name: String): Boolean = runCatching { validateAudioFileName(name) }.isSuccess
+
+    internal fun gatherActive(inputs: List<SyncBlob>): List<SyncOneLiner> {
+        val byId = LinkedHashMap<String, SyncOneLiner>()
+        for (input in inputs) for (entry in input.oneLiners) byId.putIfAbsent(entry.id, entry)
+        return withCarriedAudio(byId.values.toList(), inputs)
+    }
+
+    internal fun gatherTrashed(inputs: List<SyncBlob>): List<SyncOneLiner> {
+        val byId = LinkedHashMap<String, SyncOneLiner>()
+        for (input in inputs) for (entry in input.trashedOneLiners) {
+            val held = byId[entry.id]
+            if (held == null || entry.trashedAt!! > held.trashedAt!!) byId[entry.id] = entry
+        }
+        return withCarriedAudio(byId.values.toList(), inputs)
+    }
+
+    private fun withCarriedAudio(winners: List<SyncOneLiner>, inputs: List<SyncBlob>): List<SyncOneLiner> {
+        val audio = HashMap<Pair<String, String>, SyncOneLiner>()
+        for (input in inputs) for (entry in input.oneLiners + input.trashedOneLiners) {
+            val name = entry.line.audioFileName ?: continue
+            if (entry.hasBackedUpAudio) audio.putIfAbsent(entry.id to name, entry)
+        }
+        return winners.map { winner ->
+            val name = winner.line.audioFileName
+            if (winner.hasBackedUpAudio || name == null) winner
+            else audio[winner.id to name]?.let { winner.copy(audioBytes = it.audioBytes, audioSha256 = it.audioSha256) } ?: winner
+        }
+    }
+
+    /** Settles a gathered blob's One Liners (see the rules above); [heldHere] are the Trash ids this device holds. */
+    fun resolve(gathered: SyncBlob, ledger: OneLinerLedger, now: Long, heldHere: Set<String> = emptySet()): SyncBlob {
+        fun deletedHere(id: String, time: Long) = ledger.deletedAt[id]?.let { time <= it } == true
+        val trash = gathered.trashedOneLiners
+            .filterNot { deletedHere(it.id, it.trashedAt!!) }
+            .filter { it.id in heldHere || it.trashedAt!! + TRASH_RETENTION_MILLIS > now }
+            .associateBy { it.id }
+        val active = gathered.oneLiners
+            .filterNot { deletedHere(it.id, it.line.createdAt) }
+            .filter { line -> trash[line.id]?.let { (ledger.restoredAt[line.id] ?: Long.MIN_VALUE) > it.trashedAt!! } ?: true }
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        return gathered.copy(
+            oneLiners = active.sortedByDescending { it.line.createdAt },
+            trashedOneLiners = trash.values.filterNot { it.id in activeIds }.sortedByDescending { it.trashedAt }
+        )
     }
 }

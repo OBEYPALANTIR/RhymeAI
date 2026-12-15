@@ -436,7 +436,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         secureKeyStore = EncryptedPrefsKeyStore(application),
         driveClient = BackupTestHooks.driveClient ?: RealDriveClient(),
         authorizer = driveAuthorizer,
-        clientId = { backupClientId }
+        clientId = { backupClientId },
+        // A42: One Liners are backed up beside the songs (the store is created further down).
+        oneLiners = { oneLinersStore }
     )
     private val localModelService = LocalModelService().also {
         it.initialize(application)
@@ -1803,9 +1805,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val files = snapshot.map { it.copy(entry = byId.getValue(it.entry.id)) }
                     val allowed = recordingsAllowedForUpload(files.map { it.entry }, base.blob.deletions, emptyList())
                         .mapTo(HashSet()) { it.identityKey }
+                    // A42: One Liners (active and in Trash) and their takes go into the archive too.
+                    val oneLiners = oneLinersStore.syncSnapshot()
                     BackupArchive.write(
-                        established, files.filter { it.entry.identityKey in allowed },
-                        System.currentTimeMillis(), backupClientId
+                        established.copy(oneLiners = oneLiners.active, trashedOneLiners = oneLiners.trashed),
+                        files.filter { it.entry.identityKey in allowed },
+                        System.currentTimeMillis(), backupClientId, oneLiners.audioFiles
                     ) {
                         app.contentResolver.openOutputStream(uri)
                             ?: throw java.io.IOException("The export file could not be opened")
@@ -1813,6 +1818,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 buildString {
                     append("Exported ${plural(summary.songs, "song")} and ${plural(summary.recordings, "recording")}.")
+                    if (summary.oneLiners > 0) append(" ${plural(summary.oneLiners, "One Liner")} included.")
                     if (summary.skippedLargeRecordings > 0) {
                         append(" ${plural(summary.skippedLargeRecordings, "recording")} over 16 MB left out.")
                     }
@@ -1848,7 +1854,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 var imported: BackupArchive.ImportSummary? = null
                 val ran = backupMutex.withLock {
-                    holdEditorFor { imported = withContext(Dispatchers.IO) { BackupArchive.import(contents, repo, app.filesDir) } }
+                    holdEditorFor { imported = withContext(Dispatchers.IO) { BackupArchive.import(contents, repo, app.filesDir, oneLinersStore) } }
                 }
                 if (!ran) throw java.io.IOException("your open draft could not be saved")
                 val summary = checkNotNull(imported)
@@ -1856,6 +1862,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (summary.recordingsAdded > 0) scheduleAutoBackup()
                 buildString {
                     append("Imported ${plural(summary.songs, "song")} and added ${plural(summary.recordingsAdded, "recording")}.")
+                    if (summary.oneLiners > 0) append(" Merged ${plural(summary.oneLiners, "One Liner")}.")
                     if (summary.damagedRecordings > 0) {
                         append(" Skipped ${plural(summary.damagedRecordings, "recording")} with missing or damaged audio.")
                     }
@@ -2159,6 +2166,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw cancelled
                 } catch (_: CorruptLibraryException) {
                     // Reported by the collectors above; nothing to back up from unreadable data.
+                }
+            }
+            // A42: One Liners ride in the same manifest, so their changes queue the backup too.
+            launch {
+                try {
+                    combine(oneLinersStore.linesFlow, oneLinersStore.trashFlow) { lines, trash -> lines to trash }
+                        .distinctUntilChanged()
+                        .drop(1)
+                        .collect { scheduleAutoBackup() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: CorruptLibraryException) {
+                    // Reported by the One Liners collectors; nothing to back up from unreadable data.
                 }
             }
             // A28: when the known tombstones change, recordings lists re-read what is visible

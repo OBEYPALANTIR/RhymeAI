@@ -1,5 +1,6 @@
 package com.rhymeai.app.data.sync
 
+import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.model.TrashedSongProject
 import kotlinx.serialization.json.Json
@@ -48,6 +49,8 @@ object BackupManifest {
     const val PRECEDENCE_REPAIRED = "precedenceRepaired"
     const val TRASHED_AT_REPAIRED = "trashedAtRepaired"
     const val DAMAGED_MESSAGE = "Backup file is damaged; it was not merged."
+    const val ONE_LINERS_KEY = "oneLiners"
+    const val TRASHED_ONE_LINERS_KEY = "trashedOneLiners"
 
     private val sha256Pattern = Regex("[0-9a-f]{64}")
     private val integerPattern = Regex("-?(0|[1-9][0-9]*)")
@@ -93,6 +96,12 @@ object BackupManifest {
                         put("deletedAt", deletion.deletedAt)
                     }
                 }
+            }
+            // A42: written only when non-empty, so a manifest without One Liners is byte-identical
+            // to one written before they were backed up (shared/fixtures/sync-manifest-v4.json).
+            if (blob.oneLiners.isNotEmpty()) putJsonArray(ONE_LINERS_KEY) { blob.oneLiners.forEach { add(oneLinerJson(it)) } }
+            if (blob.trashedOneLiners.isNotEmpty()) {
+                putJsonArray(TRASHED_ONE_LINERS_KEY) { blob.trashedOneLiners.forEach { add(oneLinerJson(it)) } }
             }
         }
         val hash = sha256Hex(canonical(body).toByteArray(Charsets.UTF_8))
@@ -159,7 +168,9 @@ object BackupManifest {
                     )
                 },
                 savedAt = Instant.parse(root.string("savedAt")).toEpochMilli(),
-                savedByClientId = root.string("savedByClientId")
+                savedByClientId = root.string("savedByClientId"),
+                oneLiners = root.optionalArray(ONE_LINERS_KEY).map { oneLinerFrom(it.jsonObject, trashed = false) },
+                trashedOneLiners = root.optionalArray(TRASHED_ONE_LINERS_KEY).map { oneLinerFrom(it.jsonObject, trashed = true) }
             ).also(SyncBlob::validate)
         } catch (e: DamagedBackupException) {
             throw e
@@ -202,6 +213,45 @@ object BackupManifest {
         updatedAt = fields.timeOrUnknown("updatedAt"),
         precedenceRepaired = fields.flag(PRECEDENCE_REPAIRED)
     )
+
+    /**
+     * A42: `id`, `text`, `createdAt`, `audioDurationMs`; `audioFileName` and `usedInProjectId`
+     * only when set; `audioBytes` and `audioSha256` only when the audio is backed up; `trashedAt`
+     * on a Trash entry. Every number is an integer, so the canonical form stays defined.
+     */
+    private fun oneLinerJson(entry: SyncOneLiner): JsonObject = buildJsonObject {
+        put("id", entry.line.id)
+        put("text", entry.line.text)
+        put("createdAt", entry.line.createdAt)
+        put("audioDurationMs", entry.line.audioDurationMs)
+        entry.line.audioFileName?.let { put("audioFileName", it) }
+        entry.line.usedInProjectId?.let { put("usedInProjectId", it) }
+        entry.audioBytes?.let { put("audioBytes", it) }
+        entry.audioSha256?.let { put("audioSha256", it) }
+        entry.trashedAt?.let { put("trashedAt", it) }
+    }
+
+    /** The prosody cache is recomputed from the words ([OneLiner.withText]); it is never read from the wire. */
+    private fun oneLinerFrom(fields: JsonObject, trashed: Boolean): SyncOneLiner {
+        require(trashed == fields.containsKey("trashedAt")) { "trashedAt belongs to Trash entries only" }
+        val line = OneLiner(
+            id = fields.string("id"),
+            createdAt = fields.long("createdAt"),
+            audioFileName = fields.optionalString("audioFileName"),
+            audioDurationMs = fields.long("audioDurationMs"),
+            usedInProjectId = fields.optionalString("usedInProjectId")
+        ).withText(fields.string("text"))
+        return SyncOneLiner(
+            line = line,
+            audioBytes = if (fields.containsKey("audioBytes")) fields.long("audioBytes") else null,
+            audioSha256 = fields.optionalString("audioSha256"),
+            trashedAt = if (trashed) fields.long("trashedAt") else null
+        )
+    }
+
+    private fun JsonObject.optionalArray(key: String): JsonArray = if (containsKey(key)) getValue(key).jsonArray else JsonArray(emptyList())
+
+    private fun JsonObject.optionalString(key: String): String? = if (containsKey(key)) string(key) else null
 
     /**
      * A37: `precedenceRepaired: true` on a song or recording (`trashedAtRepaired: true` for a
