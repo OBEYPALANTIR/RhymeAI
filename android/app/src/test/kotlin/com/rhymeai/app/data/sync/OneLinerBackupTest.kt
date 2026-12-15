@@ -137,6 +137,7 @@ class OneLinerBackupTest {
             withItem(valid, "oneLiners") { JsonObject(it + ("audioFileName" to JsonPrimitive("dir/take.m4a"))) },
             withItem(valid, "oneLiners") { JsonObject(it + ("createdAt" to JsonPrimitive("2000"))) },
             withItem(valid, "oneLiners") { JsonObject(it - "text") },
+            withItem(valid, "oneLiners") { JsonObject(it + ("audioBytes" to JsonPrimitive(RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES + 1))) },
             withItem(valid, "oneLiners") { JsonObject(it + ("id" to JsonPrimitive(""))) },
             rehashed(valid) { body -> JsonObject(body + ("oneLiners" to JsonPrimitive("nope"))) },
             rehashed(valid) { body ->
@@ -155,7 +156,7 @@ class OneLinerBackupTest {
     fun audioNamesArchivePathsAndDriveNamesAreSafe() {
         assertEquals("one-liners/take.m4a", OneLinerMerger.archivePath("take.m4a"))
         assertEquals("ol_6f1c2b9e", OneLinerMerger.driveName("6f1c2b9e"))
-        listOf("", ".", "..", "../take.m4a", "a/b.m4a", "a\\b.m4a", "take..m4a", "bad\u0000.m4a").forEach { name ->
+        listOf("", ".", "..", "../take.m4a", "a/b.m4a", "a\\b.m4a", "take..m4a", "bad\u0000.m4a", "pending", "Deleting").forEach { name ->
             assertFailsWith<IllegalArgumentException>(name) { OneLinerMerger.archivePath(name) }
             assertFalse(OneLinerMerger.isSafeAudioFileName(name))
         }

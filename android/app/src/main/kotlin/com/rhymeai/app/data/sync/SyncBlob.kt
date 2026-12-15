@@ -661,7 +661,8 @@ data class SyncOneLiner(
         require(line.createdAt >= 0L && line.audioDurationMs >= 0L) { "Invalid one liner time" }
         require((audioBytes == null) == (audioSha256 == null)) { "One liner audio needs its size and digest" }
         if (audioSha256 != null) {
-            require(line.audioFileName != null && audioBytes!! > 0L) { "Invalid one liner audio" }
+            // Within the per-file transfer limit, as Apple's decoder requires.
+            require(line.audioFileName != null && audioBytes!! in 1L..RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES) { "Invalid one liner audio" }
             require(OneLinerMerger.SHA256.matches(audioSha256)) { "Invalid one liner audio digest" }
         }
         trashedAt?.let { require(it >= 0L) { "Invalid one liner Trash time" } }
@@ -722,7 +723,9 @@ object OneLinerMerger {
     fun validateAudioFileName(name: String) {
         require(
             name.isNotEmpty() && name.toByteArray(Charsets.UTF_8).size <= SyncIdentity.MAX_RECORDING_FILE_NAME_BYTES &&
-                '/' !in name && '\\' !in name && ".." !in name && name != "." && name.none { it.isISOControl() }
+                '/' !in name && '\\' !in name && ".." !in name && name != "." && name.none { it.isISOControl() } &&
+                // The store's own folders are never a take's name (Apple SyncOneLiner).
+                name.lowercase() !in setOf("pending", "deleting")
         ) { "Invalid one liner audio name" }
     }
 
