@@ -470,7 +470,7 @@ final class VoiceMemoService {
                   let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                   values.isRegularFile == true, values.isSymbolicLink != true
             else { continue }
-            let facts = try RecordingFiles.facts(url)
+            guard let facts = try? RecordingFiles.facts(url) else { continue }
             result.append(.init(url: url, inode: facts.inode, size: facts.size, modified: facts.modified))
         }
         return result.sorted { $0.modified > $1.modified }
