@@ -61,6 +61,9 @@ import com.rhymeai.app.ui.components.QuarantineRow
 import com.rhymeai.app.ui.components.RecordingAttentionRow
 import com.rhymeai.app.ui.components.RecoveredDraftRow
 import com.rhymeai.app.ui.components.RestoreOfferSheet
+import com.rhymeai.app.ui.components.VoiceMemoRecordingBar
+import androidx.compose.ui.Alignment
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.ui.components.SettingsDialog
 import com.rhymeai.app.ui.components.TemplatesDialog
 import com.rhymeai.app.ui.navigation.OneLinerAction
@@ -502,6 +505,23 @@ class MainActivity : ComponentActivity() {
                             onDismiss = viewModel::dismissSettings
                         )
                     }
+
+                    // A take keeps recording off its editor; the bar keeps Open Song and Stop in reach.
+                    val memoService = viewModel.voiceMemoService
+                    VoiceMemoRecordingBar(
+                        visible = VoiceMemoSession.showsRecordingBar(
+                            isRecording = memoService.isRecording,
+                            recordingProjectId = memoService.recordingProjectId,
+                            offEditorScreen = viewModel.showStartMenu || viewModel.showProjectsDialog ||
+                                viewModel.showTemplatesDialog || viewModel.showSettingsDialog,
+                            oneLinersShown = oneLinersShown
+                        ),
+                        songTitle = viewModel.voiceMemoRecordingSongTitle.orEmpty(),
+                        elapsedMs = memoService.recordingElapsedMs,
+                        onOpenSong = viewModel::requestRecordingEditor,
+                        onStop = viewModel::stopVoiceMemo,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                     }
                 }
             }

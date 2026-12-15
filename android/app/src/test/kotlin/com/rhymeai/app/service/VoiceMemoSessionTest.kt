@@ -16,6 +16,18 @@ import kotlin.test.assertNull
 
 /** A song memo recording while the writer moves around the app: which song it belongs to and what shows it. */
 class VoiceMemoSessionTest {
+    @Test
+    fun recordingBarShowsOnlyOffTheEditorWhileATakeRecords() {
+        // Off the editor (start screen, drawer, templates, Settings): Open Song and Stop stay in reach.
+        kotlin.test.assertTrue(VoiceMemoSession.showsRecordingBar(true, "song", offEditorScreen = true, oneLinersShown = false))
+        // The editor shows the take in its own controls; One Liners has its own capture.
+        kotlin.test.assertFalse(VoiceMemoSession.showsRecordingBar(true, "song", offEditorScreen = false, oneLinersShown = false))
+        kotlin.test.assertFalse(VoiceMemoSession.showsRecordingBar(true, "song", offEditorScreen = true, oneLinersShown = true))
+        // Nothing records.
+        kotlin.test.assertFalse(VoiceMemoSession.showsRecordingBar(false, null, offEditorScreen = true, oneLinersShown = false))
+        kotlin.test.assertFalse(VoiceMemoSession.showsRecordingBar(true, null, offEditorScreen = true, oneLinersShown = false))
+    }
+
     private val filesDir = kotlin.io.path.createTempDirectory("rhymeai-memo-session").toFile()
 
     @AfterTest
