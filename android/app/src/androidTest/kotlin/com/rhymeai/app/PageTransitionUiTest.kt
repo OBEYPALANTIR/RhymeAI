@@ -114,36 +114,37 @@ class PageTransitionUiTest {
     }
 
     @Test
-    fun settingsHubKeepsDraftAcrossPagesAndDiscardClearsIt() {
+    fun settingsProviderChoiceAppliesAtOnceWithoutAKeyPrompt() {
         composeRule.onNodeWithText("New Song").performClick()
         composeRule.onNodeWithContentDescription("Song actions").performClick()
         composeRule.onNodeWithText("Settings").performClick()
         val aiRow = composeRule.onNodeWithTag("settingsHubAiRow")
-        val apply = composeRule.onNodeWithTag("applyAISettings")
+        val saveKey = composeRule.onNodeWithTag("applyAISettings")
         val discard = composeRule.onNodeWithTag("discardAISettings")
-        apply.assertDoesNotExist()
         val oldSubtitle = aiRow.fetchSemanticsNode().config[SemanticsProperties.Text].last().text
         aiRow.performScrollTo().performClick()
-        apply.assertExists()
+        // Provider and model apply as they change (iOS); only typed keys wait for Save Key.
+        saveKey.assertDoesNotExist()
         discard.assertDoesNotExist()
 
-        val provider = if (oldSubtitle.startsWith("Gemini ·")) AIProvider.OPENAI else AIProvider.GEMINI
+        val oldProvider = AIProvider.entries.first { oldSubtitle.startsWith("${it.displayName} ·") || oldSubtitle.startsWith(it.displayName) }
+        val provider = if (oldProvider == AIProvider.GEMINI) AIProvider.OPENAI else AIProvider.GEMINI
         composeRule.onNode(hasText(provider.displayName) and hasClickAction()).performScrollTo().performClick()
-        discard.assertExists()
-
-        Espresso.pressBack()
-        aiRow.assertTextContains("Unsaved changes", substring = true)
-        apply.assertDoesNotExist()
-        composeRule.onNodeWithTag("settingsHubBackupRow").performScrollTo().performClick()
-        composeRule.onNodeWithTag("backup_export").performScrollTo().assertIsDisplayed()
-        apply.assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Close").performClick()
-        composeRule.onNodeWithText("Unsaved AI settings").assertIsDisplayed()
-        composeRule.onNodeWithText("Keep editing").performClick()
-        composeRule.onNodeWithContentDescription("Back").performClick()
-        aiRow.assertTextContains("Unsaved changes", substring = true).performScrollTo().performClick()
-        discard.performScrollTo().performClick()
+        composeRule.waitForIdle()
+        saveKey.assertDoesNotExist()
         discard.assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        aiRow.assertTextContains(provider.displayName, substring = true)
+        // Closing asks nothing: there is no unsaved key.
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.onNodeWithText("Unsaved API key").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Song actions").performClick()
+        composeRule.onNodeWithText("Settings").performClick()
+        aiRow.performScrollTo().performClick()
+        composeRule.onNode(hasText(oldProvider.displayName) and hasClickAction()).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Back").performClick()
         aiRow.assertTextContains(oldSubtitle)
     }
