@@ -129,7 +129,7 @@ final class MacWorkspaceModel: ObservableObject {
     }
 
     func importDroppedFiles(_ urls: [URL], into viewModel: EditorViewModel) -> Bool {
-        switch MacDropRoute.route(urls, songOpen: songOpen(in: viewModel)) {
+        switch EditorDropRoute.route(urls, songOpen: songOpen(in: viewModel)) {
         case .songs(let songs):
             let routed = Set(songs)
             importSongs(uniqueDropFiles(songs), into: viewModel, skippedDropFiles: urls.filter { !routed.contains($0) })
@@ -297,25 +297,6 @@ struct MacCommandState: Equatable {
         canInsertSection = !rewriting
         canInspectWord = viewModel.singleWordSelection != nil && !rewriting
         canKeepSelection = LyricsContextMenuItem.hasText(viewModel.lyrics, in: viewModel.selectedRange) && !rewriting
-    }
-}
-
-/// Where files dropped on the window go.
-enum MacDropRoute: Equatable {
-    /// RhymeAI song exports, each opened as a song.
-    case songs([URL])
-    /// Audio for the open song's recordings.
-    case recordings([URL])
-    case none
-
-    static let audioExtensions: Set<String> = ["m4a", "mp3", "wav", "aac"]
-
-    static func route(_ urls: [URL], songOpen: Bool) -> MacDropRoute {
-        let songs = urls.filter { $0.pathExtension.lowercased() == "json" }
-        if !songs.isEmpty { return .songs(songs) }
-        let audio = urls.filter { audioExtensions.contains($0.pathExtension.lowercased()) }
-        guard songOpen, !audio.isEmpty else { return .none }
-        return .recordings(audio)
     }
 }
 

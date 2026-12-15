@@ -288,6 +288,9 @@ struct ProjectsDrawerView: View {
                     .zIndex(3)
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in
+            viewModel.importDroppedFiles(urls, opened: dismissAfterNavigation) { drawerError = $0 }
+        }
         .onAppear {
             DispatchQueue.main.async {
                 withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {

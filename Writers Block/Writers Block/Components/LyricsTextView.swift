@@ -40,6 +40,7 @@ final class LyricsUITextView: UITextView {
 }
 
 struct LyricsTextView: UIViewRepresentable {
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
     @Environment(\.appAppearanceStyle) private var appearance
 
     @Binding var text: String
@@ -80,6 +81,10 @@ struct LyricsTextView: UIViewRepresentable {
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.lastFontSize != fontSize {
+            context.coordinator.lastFontSize = fontSize
+            context.coordinator.updateTypography(textView)
+        }
         let currentRenderedText = renderedText
         let textChanged = context.coordinator.shouldApplyText(currentRenderedText) && textView.text != currentRenderedText
         if textChanged {
@@ -152,7 +157,7 @@ struct LyricsTextView: UIViewRepresentable {
 
     static func lyricsFont(for contentSizeCategory: UIContentSizeCategory) -> UIFont {
         UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: UIFont.systemFont(ofSize: 16, weight: .regular),
+            for: UIFont.systemFont(ofSize: EditorFontScale.currentSize, weight: .regular),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         )
     }
@@ -182,6 +187,7 @@ struct LyricsTextView: UIViewRepresentable {
             _ isDark: Bool
         ) async -> [LyricsColorSpan]
 
+        var lastFontSize = Double(EditorFontScale.currentSize)
         var parent: LyricsTextView
         private var placeholderLabel: UILabel?
         private var rewriteHighlightView: RewriteHighlightOverlayView?

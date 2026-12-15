@@ -103,6 +103,7 @@ struct EditorMenuAction: Equatable {
 
 extension FocusedValues {
     /// The menu bar's Song › UnBlock for the focused editor window.
+    @Entry var focusModeAction: EditorMenuAction?
     @Entry var unblockAction: EditorMenuAction?
 }
 
@@ -174,6 +175,10 @@ struct EditorView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
+        .dropDestination(for: URL.self) { urls, _ in
+            viewModel.importDroppedFiles(urls) { viewModel.errorMessage = $0 }
+        }
+        .focusedSceneValue(\.focusModeAction, EditorMenuAction(editorID: menuActionID) { isFocusMode.toggle() })
         .focusedSceneValue(\.unblockAction, EditorMenuAction(editorID: menuActionID, perform: showAssistantAndGetSuggestions))
         .onChange(of: usesSideColumns, initial: true) { _, sideColumns in
             guard sideColumns else { return }

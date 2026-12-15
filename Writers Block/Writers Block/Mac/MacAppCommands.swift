@@ -7,7 +7,7 @@ struct MacAppCommands: Commands {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var workspace: MacWorkspaceModel
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(MacEditorFontScale.storageKey) private var editorFontSize = Double(MacEditorFontScale.defaultSize)
+    @AppStorage(EditorFontScale.storageKey) private var editorFontSize = Double(EditorFontScale.defaultSize)
 
     var body: some Commands {
         let state = MacCommandState(viewModel: viewModel, workspace: workspace)
@@ -85,15 +85,15 @@ struct MacAppCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
             Divider()
-            Button("Bigger Text") { MacEditorFontScale.zoomIn() }
+            Button("Bigger Text") { EditorFontScale.zoomIn() }
                 .keyboardShortcut("+", modifiers: .command)
-                .disabled(!state.songOpen || CGFloat(editorFontSize) >= MacEditorFontScale.maxSize)
-            Button("Smaller Text") { MacEditorFontScale.zoomOut() }
+                .disabled(!state.songOpen || CGFloat(editorFontSize) >= EditorFontScale.maxSize)
+            Button("Smaller Text") { EditorFontScale.zoomOut() }
                 .keyboardShortcut("-", modifiers: .command)
-                .disabled(!state.songOpen || CGFloat(editorFontSize) <= MacEditorFontScale.minSize)
-            Button("Actual Size") { MacEditorFontScale.reset() }
+                .disabled(!state.songOpen || CGFloat(editorFontSize) <= EditorFontScale.minSize)
+            Button("Actual Size") { EditorFontScale.reset() }
                 .keyboardShortcut("0", modifiers: .command)
-                .disabled(!state.songOpen || CGFloat(editorFontSize) == MacEditorFontScale.defaultSize)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) == EditorFontScale.defaultSize)
             Divider()
             // The sidebar's pages, in its order.
             Button("Song") { show(.editor) }
@@ -153,6 +153,40 @@ struct MacAppCommands: Commands {
 
     private func showEditorWindow() {
         MacEditorWindow.bringForward(openWindow: openWindow)
+    }
+}
+#else
+import SwiftUI
+
+struct EditorCommands: Commands {
+    @ObservedObject var viewModel: EditorViewModel
+    @FocusedValue(\.unblockAction) private var suggest
+    @FocusedValue(\.focusModeAction) private var focus
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Song") { viewModel.newProject() }.keyboardShortcut("n")
+            Button("New One Liner") { OneLinerRouter.shared.request(.type) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Record One Liner") { OneLinerRouter.shared.request(.record) }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+        CommandMenu("Song") {
+            Button("Focus") { focus?.perform() }
+                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(focus == nil)
+            Button("Song Notebook") { viewModel.showNotebook = true }
+                .keyboardShortcut("b", modifiers: [.command, .shift]).disabled(focus == nil)
+            Button("Suggest Next Line") { suggest?.perform() }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(suggest == nil || viewModel.lyrics.isEmpty || viewModel.isLoading)
+            Button("Word Inspector") { viewModel.openInspectorForSelection() }
+                .keyboardShortcut("i", modifiers: [.command, .control])
+                .disabled(focus == nil || viewModel.singleWordSelection == nil)
+            Divider()
+            Button("Bigger Text") { EditorFontScale.zoomIn() }.keyboardShortcut("+")
+            Button("Smaller Text") { EditorFontScale.zoomOut() }.keyboardShortcut("-")
+            Button("Actual Size") { EditorFontScale.reset() }.keyboardShortcut("0")
+        }
     }
 }
 #endif

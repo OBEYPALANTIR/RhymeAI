@@ -157,17 +157,14 @@ struct SongRecordingsView: View {
                 if let toast = undoToast { undoToastView(toast).padding() }
             }
         }
-        .fileImporter(isPresented: $fileImporterPresented, allowedContentTypes: EditorViewModel.importableAudioTypes) { result in
+        .fileImporter(isPresented: $fileImporterPresented, allowedContentTypes: EditorViewModel.importableAudioTypes, allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
+            case .success(let urls):
                 importTask = Task {
-                    do {
-                        try await viewModel.importRecording(at: url, projectId: projectId)
-                        reloadRecordings()
-                    } catch is CancellationError {
-                        // Cancelling leaves neither a recording nor a partial file.
-                    } catch {
-                        viewModel.voiceMemoService.lastError = "Couldn't import this recording. Choose a playable M4A, MP3, WAV, or AAC file and try again."
+                    let failed = await viewModel.importRecordings(urls, projectId: projectId)
+                    reloadRecordings()
+                    if !failed.isEmpty {
+                        viewModel.voiceMemoService.lastError = "Couldn't import " + failed.map(\.lastPathComponent).joined(separator: ", ")
                     }
                     importTask = nil
                 }
