@@ -496,7 +496,9 @@ struct SyncOneLiner: Equatable, Sendable {
     // the words. Take the newest eligible Trash time and carry matching audio.
     static func merge(_ inputs: [SyncBlob]) -> [Self] {
         var rows: [String: Self] = [:]
-        for input in inputs {
+        // After the local snapshot, Drive supplies history followed by the
+        // accepted files oldest first. Read those files newest first.
+        for input in inputs.prefix(1) + inputs.dropFirst().reversed() {
             for line in input.oneLiners {
                 if var existing = rows[line.id] {
                     if let time = line.trashedAt, time > (existing.trashedAt ?? -1) {
