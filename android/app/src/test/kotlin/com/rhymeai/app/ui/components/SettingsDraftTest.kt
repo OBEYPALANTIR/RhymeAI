@@ -12,6 +12,18 @@ import kotlin.test.assertTrue
 
 class SettingsDraftTest {
     @Test
+    fun `provider and model choices resolve to the model applied at once`() {
+        // Local always runs the on-device model.
+        assertEquals(AIModel.LOCAL_MODEL, immediateAIModel(AIProvider.LOCAL, AIModel.GEMINI_35_FLASH))
+        // Switching provider keeps the current model when it belongs to that provider, else takes its first.
+        assertEquals(AIModel.GEMINI_25_PRO, immediateAIModel(AIProvider.GEMINI, AIModel.GEMINI_25_PRO))
+        assertEquals(AIModel.modelsForProvider(AIProvider.OPENAI).first(), immediateAIModel(AIProvider.OPENAI, AIModel.GEMINI_25_PRO))
+        // A picked model of the provider wins; one of another provider is ignored.
+        assertEquals(AIModel.GPT_54, immediateAIModel(AIProvider.OPENAI, AIModel.GPT_55, picked = AIModel.GPT_54))
+        assertEquals(AIModel.GPT_55, immediateAIModel(AIProvider.OPENAI, AIModel.GPT_55, picked = AIModel.GEMINI_25_PRO))
+    }
+
+    @Test
     fun `model setup opens AI and ordinary Settings opens the hub`() {
         assertEquals(SettingsPage.HUB, initialSettingsPage(openAiSetup = false))
         assertEquals(SettingsPage.AI_MODELS, initialSettingsPage(openAiSetup = true))

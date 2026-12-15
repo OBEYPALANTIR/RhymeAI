@@ -141,6 +141,17 @@ internal data class AISettingsDraft(
         )
 }
 
+/**
+ * The model a provider or model choice applies at once in AI Settings. Provider and model apply
+ * as they change (iOS SettingsView); only API keys wait for Save Key.
+ */
+internal fun immediateAIModel(provider: AIProvider, currentModel: AIModel, picked: AIModel? = null): AIModel = when {
+    provider == AIProvider.LOCAL -> AIModel.LOCAL_MODEL
+    picked != null && picked.provider == provider -> picked
+    currentModel.provider == provider -> currentModel
+    else -> AIModel.modelsForProvider(provider).firstOrNull() ?: currentModel
+}
+
 internal fun hasPendingAISettings(
     currentProvider: AIProvider,
     currentModel: AIModel,
@@ -372,6 +383,16 @@ internal fun SettingsDialog(
         modelExpanded = false
         currentPage = SettingsPage.HUB
     }
+    /** Applies a provider or model choice now; typed keys stay in the draft for Save Key. */
+    fun applySelectionNow(provider: AIProvider, model: AIModel) {
+        if (applyingAISettings || isClosing) return
+        applyAIError = null
+        coroutineScope.launch {
+            onApplyAISettings(provider, model, emptyMap()).onFailure {
+                applyAIError = "That AI choice could not be applied. Try again."
+            }
+        }
+    }
     fun applyAISettings(closeAfterApply: Boolean = false) {
         if (applyingAISettings || isClosing) return
         applyingAISettings = true
@@ -427,8 +448,8 @@ internal fun SettingsDialog(
     if (confirmClose) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
-            title = { Text("Unsaved AI settings") },
-            text = { Text("Apply your changes before closing Settings?") },
+            title = { Text("Unsaved API key") },
+            text = { Text("Save your API key before closing Settings?") },
             confirmButton = {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -442,7 +463,7 @@ internal fun SettingsDialog(
                     TextButton(onClick = {
                         confirmClose = false
                         applyAISettings(closeAfterApply = true)
-                    }) { Text("Apply") }
+                    }) { Text("Save Key") }
                 }
             }
         )
@@ -450,7 +471,7 @@ internal fun SettingsDialog(
 
     val aiSettingsStatus = applyAIError ?: when {
         applyingAISettings -> "Applying AI settings…"
-        pendingAISettings -> "Unsaved AI changes"
+        pendingAISettings -> "Unsaved API key"
         else -> null
     }
 
@@ -543,16 +564,7 @@ internal fun SettingsDialog(
                     selectedIndex = AIProvider.entries.indexOf(selectedProvider),
                     onSelect = { index ->
                         val provider = AIProvider.entries[index]
-                        val models = AIModel.modelsForProvider(provider)
-                        val nextModel = if (selectedModel.provider != provider && models.isNotEmpty()) {
-                            if (currentModel.provider == provider) null else models.first()
-                        } else {
-                            draft.model
-                        }
-                        draft = draft.copy(
-                            provider = provider.takeUnless { it == currentProvider },
-                            model = nextModel
-                        )
+                        if (provider != currentProvider) applySelectionNow(provider, immediateAIModel(provider, currentModel))
                         saved = false
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -1086,11 +1098,9 @@ internal fun SettingsDialog(
                                                 }
                                             },
                                             onClick = {
-                                                val nextModel = model.takeUnless { it == currentModel }
-                                                draft = draft.copy(
-                                                    model = nextModel,
-                                                    provider = selectedProvider.takeUnless { it == currentProvider && nextModel == null }
-                                                )
+                                                if (model != currentModel) {
+                                                    applySelectionNow(selectedProvider, immediateAIModel(selectedProvider, currentModel, model))
+                                                }
                                                 saved = false
                                                 modelExpanded = false
                                             }
@@ -1103,9 +1113,10 @@ internal fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(DesignTokens.Spacing.lg))
-                Button(
+                // Provider and model apply as they change; only typed or removed API keys wait here.
+                if (pendingAISettings || saved || applyingAISettings) Button(
                     onClick = { applyAISettings() },
-                    enabled = !applyingAISettings,
+                    enabled = !applyingAISettings && pendingAISettings,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = DesignTokens.Rhythm.primary)
@@ -1120,7 +1131,7 @@ internal fun SettingsDialog(
                         )
                         Spacer(Modifier.width(DesignTokens.Spacing.sm))
                     }
-                    Text(if (saved && !pendingAISettings) "AI settings applied" else "Apply AI settings", fontWeight = FontWeight.Medium)
+                    Text(if (saved && !pendingAISettings) "Key saved" else "Save Key", fontWeight = FontWeight.Medium)
                 }
                 if (pendingAISettings) {
                     TextButton(
