@@ -27,7 +27,6 @@ enum OneLinersStoreError: LocalizedError, Equatable {
 /// lists; this owns every change so trash, restore and send behave the same
 /// from any screen. Audio lives in `audioRoot` (one file per line, named in
 /// the row); takes being recorded stay in `pendingRoot` until a save adopts them.
-// TODO: back up one liners (and their audio) with GoogleDriveBackupService once manifest v4 carries them.
 struct OneLinersStore {
     let context: ModelContext
     var audioRoot: URL = OneLinersStore.defaultAudioRoot
@@ -328,6 +327,46 @@ struct OneLinersStore {
         try? snapshot.publish(to: snapshotURL)
     }
 
+    static let didChange = Notification.Name("OneLinersStore.didChange")
+
+    func backupRows() throws -> [SyncOneLiner] {
+        guard context.container.schema.entitiesByName["OneLiner"] != nil else { return [] }
+        func row(_ line: OneLiner, deleted: Date? = nil) throws -> SyncOneLiner {
+            guard let duration = Int64(exactly: (line.audioDuration * 1000).rounded()) else {
+                throw SyncManifestError.damaged
+            }
+            var result = SyncOneLiner(id: line.id, text: line.text, createdAt: line.createdAt.epochMilliseconds,
+                                      audioDurationMs: duration, audioFileName: line.audioFileName,
+                                      usedInProjectId: line.usedInProjectId, trashedAt: deleted?.epochMilliseconds)
+            try result.validate()
+            if let name = line.audioFileName, try RecordingFiles.exists(audioURL(fileName: name)) {
+                let url = audioURL(fileName: name)
+                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true
+                else { throw BackupError.unsafeArchive }
+                result.audioBytes = try RecordingFiles.facts(url).size
+                result.audioSha256 = try RecordingFiles.sha256(of: url)
+                try result.validate()
+            }
+            return result
+        }
+        return try all().map { try row($0) } + context.fetch(FetchDescriptor<TrashedOneLiner>()).map {
+            try row($0.restoredOneLiner(), deleted: $0.deletedAt)
+        }
+    }
+
+    func insertRestored(_ entry: SyncOneLiner) {
+        // OneLiner.init refreshes the prosody cache using this device's dictionary.
+        let line = OneLiner(id: entry.id, text: entry.text, createdAt: Date(millisecondsSince1970: entry.createdAt),
+                            audioFileName: entry.audioFileName, audioDuration: Double(entry.audioDurationMs) / 1000,
+                            usedInProjectId: entry.usedInProjectId)
+        if let time = entry.trashedAt {
+            context.insert(TrashedOneLiner(oneLiner: line, deletedAt: Date(millisecondsSince1970: time)))
+        } else {
+            context.insert(line)
+        }
+    }
+
     private func save() throws {
         do {
             try saveContext(context)
@@ -336,5 +375,6 @@ struct OneLinersStore {
             throw error
         }
         publishSnapshot()
+        NotificationCenter.default.post(name: Self.didChange, object: context.container)
     }
 }
