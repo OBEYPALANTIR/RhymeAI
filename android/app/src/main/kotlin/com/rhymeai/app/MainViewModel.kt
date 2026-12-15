@@ -892,10 +892,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         editorPositionRevision++
     }
 
-    fun keepAlternate(text: String) {
-        if (text.isBlank() || notebookError != null || restoringDraft || editorHeld) return
+    /** Returns false when the line was not handed to the notebook (blank, or the notebook cannot change now). */
+    fun keepAlternate(text: String): Boolean {
+        if (text.isBlank() || notebookError != null || restoringDraft || editorHeld) return false
         val id = ensureProjectForNotebook()
         updateWorkspace(id) { it.keep(text, System.currentTimeMillis()) }
+        return true
     }
 
     fun keepSelectedLyrics() {
