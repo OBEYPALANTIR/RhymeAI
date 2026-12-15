@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -1253,7 +1255,16 @@ private fun TrashBinPage(
         contentColor = colorScheme.onSurface
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            // On a tablet the Trash is a centred column, as on iPadOS.
+            val trashMaxWidth = trashColumnMaxWidth(LocalConfiguration.current.screenWidthDp.dp)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxHeight()
+                    .then(if (trashMaxWidth != null) Modifier.widthIn(max = trashMaxWidth) else Modifier)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
                 TrashTopBar(onDismiss = onDismiss)
 
                 SlidingSegmentedControl(
@@ -1977,3 +1988,7 @@ private fun searchProjects(projects: List<SongProject>, query: String): List<Son
             project.theme.contains(normalizedQuery, ignoreCase = true)
     }
 }
+
+/** The Trash's column width on a tablet (>= 760dp wide): at most 740dp, centred; null on a phone. */
+internal fun trashColumnMaxWidth(windowWidth: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp? =
+    if (windowWidth < com.rhymeai.app.ui.screens.TABLET_MIN_WIDTH) null else 740.dp
