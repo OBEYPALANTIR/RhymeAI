@@ -448,15 +448,17 @@ struct SyncOneLiner: Equatable, Sendable {
 
     func validate() throws {
         try SyncIdentity.validateRecordingId(id)
+        if let usedInProjectId { try SyncIdentity.validateProjectId(usedInProjectId) }
         if let name = audioFileName {
-            guard !name.contains(".."), !name.hasPrefix("."), !["pending", "deleting"].contains(name.lowercased()) else {
+            guard !name.isEmpty, name.utf8.count <= 240, !name.contains(".."), name != ".",
+                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || "/\\".unicodeScalars.contains($0) }),
+                  !["pending", "deleting"].contains(name.lowercased()) else {
                 throw SyncValidationError.invalidFileName
             }
-            try SyncIdentity.validateProjectId(name)
         }
-        guard audioDurationMs >= 0, (audioBytes == nil) == (audioSha256 == nil) else { throw SyncManifestError.damaged }
+        guard createdAt >= 0, (trashedAt ?? 0) >= 0, audioDurationMs >= 0, (audioBytes == nil) == (audioSha256 == nil) else { throw SyncManifestError.damaged }
         if let bytes = audioBytes, let hash = audioSha256 {
-            guard audioFileName != nil, (0...SyncRecording.maxBytes).contains(bytes),
+            guard audioFileName != nil, (1...SyncRecording.maxBytes).contains(bytes),
                   hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw SyncManifestError.damaged }
         }
@@ -491,23 +493,34 @@ struct SyncOneLiner: Equatable, Sendable {
     }
 
     // There is no edit clock in v4. The current local row (first input) owns
-    // text and trash state. Keep remote audio proof when this device lacks it.
+    // the words. Take the newest eligible Trash time and carry matching audio.
     static func merge(_ inputs: [SyncBlob]) -> [Self] {
         var rows: [String: Self] = [:]
         for input in inputs {
             for line in input.oneLiners {
                 if var existing = rows[line.id] {
+                    if let time = line.trashedAt, time > (existing.trashedAt ?? -1) {
+                        existing.trashedAt = time
+                    }
+                    if existing.audioFileName == nil, line.audioSha256 != nil {
+                        existing.audioFileName = line.audioFileName
+                        existing.audioDurationMs = line.audioDurationMs
+                    }
                     if existing.audioFileName == line.audioFileName, existing.audioBytes == nil {
                         existing.audioBytes = line.audioBytes
                         existing.audioSha256 = line.audioSha256
-                        rows[line.id] = existing
                     }
+                    rows[line.id] = existing
                 } else {
                     rows[line.id] = line
                 }
             }
         }
-        return rows.values.sorted { $0.id < $1.id }
+        return rows.values.sorted {
+            let left = $0.trashedAt ?? $0.createdAt
+            let right = $1.trashedAt ?? $1.createdAt
+            return left == right ? $0.id < $1.id : left > right
+        }
     }
 }
 

@@ -4725,6 +4725,7 @@ struct BackupCoreTests {
         #expect(row.usedInProjectId == "song")
         #expect(row.audioSha256 == RecordingBackupManifest.sha256Hex(audio))
         try await source.service.backupNow(modelContext: source.context)
+        #expect(source.drive.contents(named: "ol_" + line.id) == [audio])
         let target = try await makeHarness(oauthProvider: FakeOAuthProvider(), drive: source.drive)
         try await target.service.restoreNow(modelContext: target.context)
         let restored = try #require(try target.context.fetch(FetchDescriptor<OneLiner>()).first)
@@ -4738,6 +4739,44 @@ struct BackupCoreTests {
         try await target.service.importArchive(zip, modelContext: target.context)
         #expect(try Data(contentsOf: url) == audio)
         #expect(restored.text == "newer local edit")
+    }
+
+    @Test @MainActor func earlierArchivesRespectRestoresAndPermanentDeletion() async throws {
+        let device = try await makeHarness()
+        let store = OneLinersStore(context: device.context, snapshotURL: nil, defaults: device.defaults)
+        let line = try store.add(text: "Somewhere tonight")
+        let active = try device.service.exportArchive(modelContext: device.context).data
+        let trash = try store.trash(line, now: Date().addingTimeInterval(-60))
+        let old = try device.service.exportArchive(modelContext: device.context).data
+        let restored = try store.restore(trash)
+        try store.updateText(restored, to: "A new light")
+        try await device.service.importArchive(old, modelContext: device.context)
+        #expect(try store.all().map(\.text) == ["A new light"])
+        try store.permanentlyDelete(store.trash(restored))
+        try await device.service.importArchive(active, modelContext: device.context)
+        try await device.service.importArchive(old, modelContext: device.context)
+        #expect(try store.all().isEmpty)
+        #expect(try device.context.fetch(FetchDescriptor<TrashedOneLiner>()).isEmpty)
+    }
+
+    @Test @MainActor func corruptOneLinerAudioNeverBecomesPlayableOrMarksRestoreSuccessful() async throws {
+        let device = try await makeHarness()
+        let bytes = Data([1, 2])
+        let line = SyncOneLiner(id: "line", text: "Hello", createdAt: 123, audioDurationMs: 52,
+                                audioFileName: "voice.m4a", audioBytes: 2, audioSha256: RecordingBackupManifest.sha256Hex(bytes))
+        let manifest = try SyncBlob(oneLiners: [line]).encodedManifest()
+        device.drive.seed(name: SyncBlob.driveFileName, content: manifest)
+        await #expect(throws: BackupError.missingRemoteRecordings(["voice.m4a"])) {
+            try await device.service.backupNow(modelContext: device.context)
+        }
+        #expect(device.service.lastBackupAt == nil)
+        device.drive.seed(name: "ol_line", content: Data([3, 4]))
+        await #expect(throws: BackupError.damagedRemoteRecordings(["voice.m4a"])) {
+            try await device.service.restoreNow(modelContext: device.context)
+        }
+        #expect(device.service.lastBackupAt == nil)
+        let url = device.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners/voice.m4a")
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test func oneLinerPathsAreBasenamesOnly() {

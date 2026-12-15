@@ -37,6 +37,7 @@ struct OneLinersStore {
     var onTrashed: () -> Void = {}
     /// Where the widgets' snapshot is written after every saved change; nil writes none.
     var snapshotURL: URL? = OneLinersSnapshot.defaultURL
+    var defaults: UserDefaults = .standard
 
     /// Beside the voice-memos root, outside any song's folder.
     nonisolated static var defaultAudioRoot: URL {
@@ -135,6 +136,7 @@ struct OneLinersStore {
             line.refreshProsody()
             throw error
         }
+        remember(.active, id: line.id)
     }
 
     @discardableResult
@@ -160,6 +162,7 @@ struct OneLinersStore {
         try context.fetch(FetchDescriptor<TrashedOneLiner>(predicate: #Predicate { $0.id == id })).forEach(context.delete)
         context.insert(line)
         try save()
+        remember(.active, id: id)
         return line
     }
 
@@ -178,6 +181,7 @@ struct OneLinersStore {
                 staged = (original, aside)
             }
         }
+        let id = trashed.id
         context.delete(trashed)
         do {
             try save()
@@ -185,6 +189,7 @@ struct OneLinersStore {
             if let staged { try? moveItem(staged.aside, staged.original) }
             throw error
         }
+        remember(.deleted, id: id)
         // A leftover here is removed by the next reconcile.
         if let staged { try? FileManager.default.removeItem(at: staged.aside) }
     }
@@ -327,9 +332,44 @@ struct OneLinersStore {
         try? snapshot.publish(to: snapshotURL)
     }
 
+    // v4 has no edit clock or permanent-deletion field for lines. Keep these
+    // decisions local for the lifetime of a competing Trash copy.
+    private enum Decision: String {
+        case active, deleted
+        var key: String { "oneLiners." + rawValue }
+    }
+
+    private func times(_ decision: Decision) -> [String: Date] {
+        let cutoff = Date().addingTimeInterval(-trashRetentionInterval)
+        return (defaults.dictionary(forKey: decision.key) as? [String: Date] ?? [:]).filter { $0.value > cutoff }
+    }
+
+    private func remember(_ decision: Decision, id: String) {
+        var entries = times(decision)
+        entries[id] = Date()
+        defaults.set(entries, forKey: decision.key)
+    }
+
+    func eligibleInputs(_ inputs: [SyncBlob], local: [SyncOneLiner]) -> [SyncBlob] {
+        let active = times(.active)
+        let deleted = times(.deleted)
+        let held = Set(local.filter { $0.trashedAt != nil }.map(\.id))
+        let cutoff = Date().addingTimeInterval(-trashRetentionInterval).epochMilliseconds
+        return inputs.map { input in
+            var copy = input
+            copy.oneLiners = input.oneLiners.filter { line in
+                if let time = deleted[line.id], time.epochMilliseconds >= (line.trashedAt ?? line.createdAt) { return false }
+                guard let trash = line.trashedAt else { return true }
+                if held.contains(line.id) { return true }
+                return trash > cutoff && (active[line.id]?.epochMilliseconds ?? -1) < trash
+            }
+            return copy
+        }
+    }
+
     static let didChange = Notification.Name("OneLinersStore.didChange")
 
-    func backupRows() throws -> [SyncOneLiner] {
+    func backupRows(includeAudio: Bool) throws -> [SyncOneLiner] {
         guard context.container.schema.entitiesByName["OneLiner"] != nil else { return [] }
         func row(_ line: OneLiner, deleted: Date? = nil) throws -> SyncOneLiner {
             guard let duration = Int64(exactly: (line.audioDuration * 1000).rounded()) else {
@@ -339,7 +379,7 @@ struct OneLinersStore {
                                       audioDurationMs: duration, audioFileName: line.audioFileName,
                                       usedInProjectId: line.usedInProjectId, trashedAt: deleted?.epochMilliseconds)
             try result.validate()
-            if let name = line.audioFileName, try RecordingFiles.exists(audioURL(fileName: name)) {
+            if includeAudio, let name = line.audioFileName, try RecordingFiles.exists(audioURL(fileName: name)) {
                 let url = audioURL(fileName: name)
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values.isRegularFile == true, values.isSymbolicLink != true
@@ -355,7 +395,20 @@ struct OneLinersStore {
         }
     }
 
-    func insertRestored(_ entry: SyncOneLiner) {
+    func apply(_ entries: [SyncOneLiner], over local: [SyncOneLiner]) throws {
+        let previous = Dictionary(local.map { ($0.id, $0) }) { first, _ in first }
+        for entry in entries {
+            if let old = previous[entry.id] {
+                guard old.trashedAt != entry.trashedAt || old.audioFileName != entry.audioFileName else { continue }
+                let id = entry.id
+                try context.fetch(FetchDescriptor<OneLiner>(predicate: #Predicate { $0.id == id })).forEach(context.delete)
+                try context.fetch(FetchDescriptor<TrashedOneLiner>(predicate: #Predicate { $0.id == id })).forEach(context.delete)
+            }
+            insertRestored(entry)
+        }
+    }
+
+    private func insertRestored(_ entry: SyncOneLiner) {
         // OneLiner.init refreshes the prosody cache using this device's dictionary.
         let line = OneLiner(id: entry.id, text: entry.text, createdAt: Date(millisecondsSince1970: entry.createdAt),
                             audioFileName: entry.audioFileName, audioDuration: Double(entry.audioDurationMs) / 1000,
