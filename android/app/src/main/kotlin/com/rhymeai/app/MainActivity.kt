@@ -417,6 +417,8 @@ class MainActivity : ComponentActivity() {
                             onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
                             onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
                             gemmaDeletingModel = viewModel.gemmaDeletingModel,
+                            onDeleteCustomLocalModel = viewModel::deleteCustomLocalModel,
+                            customModelDeletingId = viewModel.customModelDeletingId,
                             localModelInstalling = viewModel.localModelInstalling,
                             localModelImportError = viewModel.localModelImportError,
                             localModelInstallCompletions = viewModel.localModelInstallCompletions,

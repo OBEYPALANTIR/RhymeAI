@@ -183,6 +183,8 @@ internal fun SettingsDialog(
     onUseDownloadedGemma: (GemmaDownload) -> Unit = {},
     onDeleteDownloadedGemma: (GemmaDownload) -> Unit = {},
     gemmaDeletingModel: GemmaDownload? = null,
+    onDeleteCustomLocalModel: (String) -> Unit = {},
+    customModelDeletingId: String? = null,
     // A custom import or a "Use" runs in MainViewModel so closing Settings does not cancel it;
     // the dialog renders its state and follows its completions.
     localModelInstalling: Boolean = false,
@@ -306,6 +308,30 @@ internal fun SettingsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { gemmaToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    var customModelToDelete by remember { mutableStateOf<SavedLocalModel?>(null) }
+    customModelToDelete?.let { model ->
+        AlertDialog(
+            onDismissRequest = { customModelToDelete = null },
+            title = { Text("Delete ${model.displayName}?") },
+            text = { Text("Removes this imported model file from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customModelToDelete = null
+                        onClearLocalModelImportError() // an older import error must not hide a delete failure
+                        onDeleteCustomLocalModel(model.id)
+                    },
+                    modifier = Modifier.testTag("confirmDeleteCustomModel")
+                ) {
+                    Text("Delete", color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { customModelToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -597,29 +623,50 @@ internal fun SettingsDialog(
                                             animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0),
                                             label = "savedModelSelectionBorder"
                                         )
-                                        OutlinedButton(
-                                            onClick = { onSelectSavedLocalModel(model.id) },
-                                            enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                        val savedRowEnabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null &&
+                                            gemmaDeletingModel == null && customModelDeletingId == null
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = selectionFill,
-                                                disabledContainerColor = selectionFill
-                                            ),
-                                            border = BorderStroke(1.dp, selectionBorder)
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
-                                                null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                model.displayName,
-                                                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            OutlinedButton(
+                                                onClick = { onSelectSavedLocalModel(model.id) },
+                                                enabled = savedRowEnabled,
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = selectionFill,
+                                                    disabledContainerColor = selectionFill
+                                                ),
+                                                border = BorderStroke(1.dp, selectionBorder)
+                                            ) {
+                                                Icon(
+                                                    if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
+                                                    null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    model.displayName,
+                                                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            }
+                                            if (model.isCustom) {
+                                                // Imported files are only removable here; catalog downloads delete from their own rows.
+                                                IconButton(
+                                                    onClick = { customModelToDelete = model },
+                                                    enabled = savedRowEnabled && !localModelGenerating,
+                                                    modifier = Modifier
+                                                        .padding(start = 4.dp)
+                                                        .size(DesignTokens.Touch.minTarget)
+                                                        .testTag("deleteCustomModel.${model.id}"),
+                                                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${model.displayName}")
+                                                }
+                                            }
                                         }
                                         Spacer(Modifier.height(8.dp))
                                     }
@@ -715,7 +762,7 @@ internal fun SettingsDialog(
                                     // downloading is still allowed.
                                     val exceedsRam = gemmaModelNeedsMoreMemory(model, deviceTotalRamBytes)
                                     val rowActionEnabled = !localModelLoading && !copyingFile &&
-                                        gemmaDownloadingModel == null && gemmaDeletingModel == null
+                                        gemmaDownloadingModel == null && gemmaDeletingModel == null && customModelDeletingId == null
                                     val deleteEnabled = !isDownloadingThis && !localModelLoading &&
                                         !copyingFile && !localModelGenerating && gemmaDeletingModel == null
                                     Surface(
@@ -851,7 +898,8 @@ internal fun SettingsDialog(
                                 // Load model button
                                 Button(
                                     onClick = { filePicker.launch(arrayOf("*/*")) },
-                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null &&
+                                        customModelDeletingId == null,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                     colors = ButtonDefaults.buttonColors(
