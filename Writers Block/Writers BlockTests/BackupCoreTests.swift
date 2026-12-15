@@ -4779,6 +4779,15 @@ struct BackupCoreTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test func newestDriveLineWinsOnlyWhenTheDeviceHasNoCopy() {
+        func blob(_ text: String) -> SyncBlob {
+            SyncBlob(oneLiners: [SyncOneLiner(id: "line", text: text, createdAt: 1, audioDurationMs: 0)])
+        }
+        let remote = [blob("earlier"), blob("newer")]
+        #expect(SyncOneLiner.merge([SyncBlob()] + remote).first?.text == "newer")
+        #expect(SyncOneLiner.merge([blob("local edit")] + remote).first?.text == "local edit")
+    }
+
     @Test func oneLinerPathsAreBasenamesOnly() {
         for name in ["../bad", "a/b", "a\\b", "a..b", "pending"] {
             let row = SyncOneLiner(id: "id", text: "", createdAt: 0, audioDurationMs: 0, audioFileName: name)
