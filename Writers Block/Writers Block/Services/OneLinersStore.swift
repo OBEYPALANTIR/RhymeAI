@@ -384,7 +384,11 @@ struct OneLinersStore {
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values.isRegularFile == true, values.isSymbolicLink != true
                 else { throw BackupError.unsafeArchive }
-                result.audioBytes = try RecordingFiles.facts(url).size
+                let bytes = try RecordingFiles.facts(url).size
+                // Keep the words and the file reference even when the audio
+                // cannot travel. The backup report names omitted takes.
+                guard (1...SyncRecording.maxBytes).contains(bytes) else { return result }
+                result.audioBytes = bytes
                 result.audioSha256 = try RecordingFiles.sha256(of: url)
                 try result.validate()
             }
