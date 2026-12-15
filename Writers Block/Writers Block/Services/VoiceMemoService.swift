@@ -466,8 +466,9 @@ final class VoiceMemoService {
         var result: [QuarantinedRecording] = []
         for case let url as URL in files {
             guard RecordingFiles.supportedAudioExtensions.contains(url.pathExtension.lowercased()),
-                  RecordingFiles.canonicalPath(url).hasPrefix(RecordingFiles.canonicalPath(root) + "/"),
-                  RecordingFiles.isRecordingFile(url, in: [root, url.deletingLastPathComponent().deletingLastPathComponent()])
+                  RecordingFiles.isSafeDestination(url, in: [root]),
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true
             else { continue }
             let facts = try RecordingFiles.facts(url)
             result.append(.init(url: url, inode: facts.inode, size: facts.size, modified: facts.modified))

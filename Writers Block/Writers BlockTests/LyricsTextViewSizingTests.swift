@@ -10,6 +10,21 @@ import UIKit
 /// reachable.
 @MainActor
 struct LyricsTextViewSizingTests {
+    @Test func zoomChangesTheBaseSizeAndStillHonorsDynamicType() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: EditorFontScale.storageKey)
+        defer { defaults.set(previous, forKey: EditorFontScale.storageKey) }
+        EditorFontScale.currentSize = 31
+        EditorFontScale.zoomIn()
+        #expect(LyricsTextView.lyricsFont(for: .large).pointSize == 32)
+        #expect(LyricsTextView.lyricsFont(for: .accessibilityLarge).pointSize > 32)
+        EditorFontScale.currentSize = 12
+        EditorFontScale.zoomOut()
+        #expect(LyricsTextView.lyricsFont(for: .large).pointSize == 12)
+        EditorFontScale.reset()
+        #expect(LyricsTextView.lyricsFont(for: .large).pointSize == 16)
+    }
+
     @Test
     func wrappedLinesCountTowardTheHeightAtTheColumnWidth() throws {
         let longLine = "We were dancing on the hood of a car that your brother swore he would fix before the end of the year"

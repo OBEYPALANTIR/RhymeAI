@@ -202,7 +202,7 @@ struct SettingsLocalModelSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.md) {
             localStatusRow
-            if AIService.ggufRunner.isLoaded {
+            if AIService.ggufRunner.hasResidentModel {
                 Button("Unload Model") {
                     Task { await AIService.unloadGGUFRunner() }
                 }
@@ -721,7 +721,8 @@ private struct QuarantineRecoveryView: View {
                     HStack {
                         Menu("Restore to Song") {
                             ForEach(songs) { song in
-                                Button(song.title.isEmpty ? "Untitled" : song.title) {
+                                Button(destinationTitle(song)) {
+                                    failure = nil
                                     working = true
                                     Task {
                                         defer { working = false }
@@ -747,6 +748,7 @@ private struct QuarantineRecoveryView: View {
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
         ), presenting: pendingDelete) { item in
             Button("Delete Forever", role: .destructive) {
+                failure = nil
                 do { try editor.deleteQuarantined(item) }
                 catch { failure = error.localizedDescription }
                 Task { await reload() }
@@ -754,6 +756,12 @@ private struct QuarantineRecoveryView: View {
         } message: { item in
             Text("\(item.url.lastPathComponent) cannot be recovered after deletion.")
         }
+    }
+
+    private func destinationTitle(_ song: SongProject) -> String {
+        let title = song.title.isEmpty ? "Untitled" : song.title
+        guard songs.contains(where: { $0.id != song.id && $0.title == song.title }) else { return title }
+        return "\(title) · \(song.updatedAt.formatted()) · \(song.id.prefix(6))"
     }
 
     private func reload() async {

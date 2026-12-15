@@ -315,6 +315,8 @@ nonisolated struct GGUFResidentIdentity: Equatable, Sendable {
 nonisolated protocol LocalGGUFRunner: AnyObject, Sendable {
     /// True after a successful loadModel call.
     var isLoaded: Bool { get }
+    /// A previous selection can still occupy memory after the picker changes.
+    var hasResidentModel: Bool { get }
 
     /// Load a GGUF file at the given absolute path.
     func loadModel(filePath: String) async throws
@@ -354,6 +356,8 @@ nonisolated protocol LocalGGUFRunner: AnyObject, Sendable {
 }
 
 extension LocalGGUFRunner {
+    var hasResidentModel: Bool { isLoaded }
+
     func withExclusiveAccess(toModelFile fileName: String, _ body: @Sendable () throws -> Void) async throws {
         await unload()
         try body()
@@ -702,6 +706,7 @@ actor GGUFLlamaService: LocalGGUFRunner {
     nonisolated var isLoaded: Bool {
         residentStore.get()?.matchesCurrentFile(selection: GGUFModelSelection.snapshot()) == true
     }
+    nonisolated var hasResidentModel: Bool { residentStore.get() != nil }
     nonisolated var residentIdentity: GGUFResidentIdentity? { residentStore.get() }
     nonisolated var usesGreedySampling: Bool {
         GGUFModelService.usesV7Sampling(verifiedSHA256: residentStore.get()?.verifiedSHA256)
