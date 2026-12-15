@@ -109,6 +109,7 @@ import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.ui.theme.DesignTokens
@@ -182,6 +183,8 @@ internal fun SettingsDialog(
     onUseDownloadedGemma: (GemmaDownload) -> Unit = {},
     onDeleteDownloadedGemma: (GemmaDownload) -> Unit = {},
     gemmaDeletingModel: GemmaDownload? = null,
+    onDeleteCustomLocalModel: (String) -> Unit = {},
+    customModelDeletingId: String? = null,
     // A custom import or a "Use" runs in MainViewModel so closing Settings does not cancel it;
     // the dialog renders its state and follows its completions.
     localModelInstalling: Boolean = false,
@@ -211,6 +214,8 @@ internal fun SettingsDialog(
     onDominantHandChange: (DominantHand) -> Unit = {},
     oneLinerInstantAction: OneLinerInstantAction = OneLinerInstantAction.KEYBOARD,
     onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit = {},
+    editorFontSizeSp: Float = EditorFontSize.DEFAULT_SP,
+    onEditorFontSizeChange: (Float) -> Unit = {},
     /** Opened from "Set up model": start directly on the AI page. */
     openAiSetup: Boolean = false,
     onDismiss: () -> Unit
@@ -303,6 +308,30 @@ internal fun SettingsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { gemmaToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    var customModelToDelete by remember { mutableStateOf<SavedLocalModel?>(null) }
+    customModelToDelete?.let { model ->
+        AlertDialog(
+            onDismissRequest = { customModelToDelete = null },
+            title = { Text("Delete ${model.displayName}?") },
+            text = { Text("Removes this imported model file from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customModelToDelete = null
+                        onClearLocalModelImportError() // an older import error must not hide a delete failure
+                        onDeleteCustomLocalModel(model.id)
+                    },
+                    modifier = Modifier.testTag("confirmDeleteCustomModel")
+                ) {
+                    Text("Delete", color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { customModelToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -468,6 +497,8 @@ internal fun SettingsDialog(
                     onDominantHandChange = onDominantHandChange,
                     oneLinerInstantAction = oneLinerInstantAction,
                     onOneLinerInstantActionChange = onOneLinerInstantActionChange,
+                    editorFontSizeSp = editorFontSizeSp,
+                    onEditorFontSizeChange = onEditorFontSizeChange,
                     useWholeSongContext = useWholeSongContext,
                     onWholeSongContextChange = onWholeSongContextChange,
                     isStressPreviewEnabled = isStressPreviewEnabled,
@@ -592,29 +623,50 @@ internal fun SettingsDialog(
                                             animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0),
                                             label = "savedModelSelectionBorder"
                                         )
-                                        OutlinedButton(
-                                            onClick = { onSelectSavedLocalModel(model.id) },
-                                            enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                        val savedRowEnabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null &&
+                                            gemmaDeletingModel == null && customModelDeletingId == null
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = selectionFill,
-                                                disabledContainerColor = selectionFill
-                                            ),
-                                            border = BorderStroke(1.dp, selectionBorder)
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
-                                                null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                model.displayName,
-                                                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            OutlinedButton(
+                                                onClick = { onSelectSavedLocalModel(model.id) },
+                                                enabled = savedRowEnabled,
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = selectionFill,
+                                                    disabledContainerColor = selectionFill
+                                                ),
+                                                border = BorderStroke(1.dp, selectionBorder)
+                                            ) {
+                                                Icon(
+                                                    if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
+                                                    null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    model.displayName,
+                                                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            }
+                                            if (model.isCustom) {
+                                                // Imported files are only removable here; catalog downloads delete from their own rows.
+                                                IconButton(
+                                                    onClick = { customModelToDelete = model },
+                                                    enabled = savedRowEnabled && !localModelGenerating,
+                                                    modifier = Modifier
+                                                        .padding(start = 4.dp)
+                                                        .size(DesignTokens.Touch.minTarget)
+                                                        .testTag("deleteCustomModel.${model.id}"),
+                                                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${model.displayName}")
+                                                }
+                                            }
                                         }
                                         Spacer(Modifier.height(8.dp))
                                     }
@@ -710,7 +762,7 @@ internal fun SettingsDialog(
                                     // downloading is still allowed.
                                     val exceedsRam = gemmaModelNeedsMoreMemory(model, deviceTotalRamBytes)
                                     val rowActionEnabled = !localModelLoading && !copyingFile &&
-                                        gemmaDownloadingModel == null && gemmaDeletingModel == null
+                                        gemmaDownloadingModel == null && gemmaDeletingModel == null && customModelDeletingId == null
                                     val deleteEnabled = !isDownloadingThis && !localModelLoading &&
                                         !copyingFile && !localModelGenerating && gemmaDeletingModel == null
                                     Surface(
@@ -846,7 +898,8 @@ internal fun SettingsDialog(
                                 // Load model button
                                 Button(
                                     onClick = { filePicker.launch(arrayOf("*/*")) },
-                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null &&
+                                        customModelDeletingId == null,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                     colors = ButtonDefaults.buttonColors(
@@ -1100,6 +1153,8 @@ private fun EditorTogglesSection(
     onDominantHandChange: (DominantHand) -> Unit,
     oneLinerInstantAction: OneLinerInstantAction,
     onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit,
+    editorFontSizeSp: Float,
+    onEditorFontSizeChange: (Float) -> Unit,
     useWholeSongContext: Boolean,
     onWholeSongContextChange: (Boolean) -> Unit,
     isStressPreviewEnabled: Boolean,
@@ -1143,6 +1198,13 @@ private fun EditorTogglesSection(
                     )
                 }
                 DominantHandExampleBox(dominantHand = dominantHand)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Text Size", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                TextSizeControls(sizeSp = editorFontSizeSp, onChange = onEditorFontSizeChange)
+                TextSizeExampleBox(sizeSp = editorFontSizeSp)
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
@@ -1260,6 +1322,37 @@ private fun EditorTogglesSection(
                 BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
             }
         }
+    }
+}
+
+/** Smaller / Actual Size / Bigger, the Mac's View menu text zoom; each stops at its end of the range. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TextSizeControls(sizeSp: Float, onChange: (Float) -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().testTag("editorTextSizeControls"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
+    ) {
+        val buttonModifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget)
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.smaller(sizeSp)) },
+            enabled = EditorFontSize.canShrink(sizeSp),
+            modifier = buttonModifier.testTag("editorTextSmaller"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Smaller") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.DEFAULT_SP) },
+            enabled = !EditorFontSize.isDefault(sizeSp),
+            modifier = buttonModifier.testTag("editorTextActualSize"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Actual Size") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.bigger(sizeSp)) },
+            enabled = EditorFontSize.canGrow(sizeSp),
+            modifier = buttonModifier.testTag("editorTextBigger"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Bigger") }
     }
 }
 

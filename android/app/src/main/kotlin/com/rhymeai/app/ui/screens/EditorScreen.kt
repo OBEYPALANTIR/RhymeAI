@@ -1333,7 +1333,9 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 val editorWidthPx = with(density) {
                     (minOf(maxWidth, DesignTokens.Editor.maxColumnWidth) - DesignTokens.Editor.horizontalPadding - DesignTokens.Editor.horizontalPadding).roundToPx()
                 }
-                val estimatedCharsPerLine = (editorWidthPx / with(density) { DesignTokens.Editor.estimatedCharacterWidth.roundToPx() })
+                // Fallback metrics before the first layout scale with the Text Size zoom.
+                val lyricZoom = viewModel.editorFontSizeSp / DesignTokens.Editor.lyricFontSize.value
+                val estimatedCharsPerLine = (editorWidthPx / with(density) { (DesignTokens.Editor.estimatedCharacterWidth * lyricZoom).roundToPx().coerceAtLeast(1) })
                     .coerceAtLeast(1)
                 val activeRangeStart = activeEditorRange.min.coerceIn(0, activeEditorText.length)
                 val activeRangeEnd = activeEditorRange.max.coerceIn(0, activeEditorText.length)
@@ -1347,7 +1349,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             DesignTokens.Rhythm.standard
                         ).roundToPx()
                 } + resolvedMetadataHeightPx + titleHeightPx
-                val lineHeightPx = with(density) { DesignTokens.Editor.lyricMeasureLineHeight.roundToPx() }
+                val lineHeightPx = with(density) { (DesignTokens.Editor.lyricMeasureLineHeight * lyricZoom).roundToPx() }
                 val activeRangeInLyricsPx = selectedTextVerticalRange(
                     textLayoutResult = lyricsTextLayout,
                     text = activeEditorText,
@@ -1535,11 +1537,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                         focusMode, viewModel.isSyllableColoringEnabled, viewModel.isRhymeHighlightEnabled,
                         viewModel.lyrics, viewModel.hasActiveRewrite
                     )
-                    // Center glyphs in the 28sp line box and drop legacy font padding so the
+                    // Center glyphs in the line box and drop legacy font padding so the
                     // cursor, placeholder, and color overlays all share one vertical metric.
+                    // The size is the writer's Text Size zoom; the line box keeps its rhythm.
                     val lyricsTextStyle = TextStyle(
-                        fontSize = DesignTokens.Editor.lyricFontSize,
-                        lineHeight = DesignTokens.Editor.lyricLineHeight,
+                        fontSize = viewModel.editorFontSizeSp.sp,
+                        lineHeight = com.rhymeai.app.ui.components.editorLyricLineHeightSp(viewModel.editorFontSizeSp).sp,
                         fontFamily = FontFamily.Default,
                         lineHeightStyle = LineHeightStyle(
                             alignment = LineHeightStyle.Alignment.Center,

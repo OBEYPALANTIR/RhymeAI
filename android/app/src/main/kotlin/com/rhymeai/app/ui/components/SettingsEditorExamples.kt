@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
@@ -129,6 +130,26 @@ internal fun dominantHandExampleState(hand: DominantHand): EditorExampleState {
         stateLabel = stateLabel,
         caption = caption,
         accessibilityDescription = "Dominant hand example: $stateLabel. $caption"
+    )
+}
+
+/** "16 sp" for a whole size, "17.5 sp" otherwise. */
+internal fun editorFontSizeLabel(sizeSp: Float): String {
+    val size = EditorFontSize.clamped(sizeSp)
+    return if (size % 1f == 0f) "${size.toInt()} sp" else "$size sp"
+}
+
+internal fun textSizeExampleState(sizeSp: Float): EditorExampleState {
+    val stateLabel = editorFontSizeLabel(sizeSp)
+    val caption = if (EditorFontSize.isDefault(sizeSp)) {
+        "Lyrics show at the actual size, $stateLabel."
+    } else {
+        "Lyrics show at $stateLabel. Actual Size returns to ${editorFontSizeLabel(EditorFontSize.DEFAULT_SP)}."
+    }
+    return EditorExampleState(
+        stateLabel = stateLabel,
+        caption = caption,
+        accessibilityDescription = "Text size example: $stateLabel. $caption"
     )
 }
 
@@ -447,6 +468,26 @@ private fun LyricsSampleText(
         )
     }
 }
+
+@Composable
+internal fun TextSizeExampleBox(sizeSp: Float) {
+    SettingsExampleBox(
+        state = textSizeExampleState(sizeSp),
+        testTag = "editorTextSizeExample"
+    ) {
+        // The lyric line at the editor's own size, so the writer sees the zoom before leaving Settings.
+        Text(
+            text = EDITOR_ASSISTANT_EXAMPLE,
+            fontSize = EditorFontSize.clamped(sizeSp).sp,
+            lineHeight = editorLyricLineHeightSp(sizeSp).sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** The editor's line box grows with the text, keeping the 17/27 sp lyric rhythm. */
+internal fun editorLyricLineHeightSp(sizeSp: Float): Float =
+    EditorFontSize.clamped(sizeSp) * DesignTokens.Editor.lyricLineHeight.value / DesignTokens.Editor.lyricFontSize.value
 
 @Composable
 internal fun OneLinerInstantActionExampleBox(action: OneLinerInstantAction) {

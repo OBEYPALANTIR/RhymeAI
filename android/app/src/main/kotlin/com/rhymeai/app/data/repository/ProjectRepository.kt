@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -11,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.data.model.SongWorkspace
@@ -143,6 +145,7 @@ class ProjectRepository internal constructor(
         internal val APP_APPEARANCE_KEY = stringPreferencesKey("app_appearance")
         private val DOMINANT_HAND_KEY = stringPreferencesKey("dominant_hand")
         private val ONE_LINER_INSTANT_ACTION_KEY = stringPreferencesKey("one_liner_instant_action")
+        private val EDITOR_FONT_SIZE_KEY = floatPreferencesKey("editor_font_size_sp")
         private val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         private val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
         private val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
@@ -1024,6 +1027,17 @@ class ProjectRepository internal constructor(
     suspend fun saveDominantHand(hand: DominantHand) {
         dataStore.edit { prefs ->
             prefs[DOMINANT_HAND_KEY] = hand.storageValue
+        }
+    }
+
+    /** The lyric editor's text size in sp, clamped to [EditorFontSize]'s range. */
+    val editorFontSizeFlow: Flow<Float> = dataStore.data.map { prefs ->
+        EditorFontSize.clamped(prefs[EDITOR_FONT_SIZE_KEY])
+    }
+
+    suspend fun saveEditorFontSize(sizeSp: Float) {
+        dataStore.edit { prefs ->
+            prefs[EDITOR_FONT_SIZE_KEY] = EditorFontSize.clamped(sizeSp)
         }
     }
 

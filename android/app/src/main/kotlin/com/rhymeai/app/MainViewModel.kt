@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
@@ -1161,6 +1162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var oneLinerInstantAction by mutableStateOf(OneLinerInstantAction.KEYBOARD)
         private set
+    /** The lyric editor's text size in sp (Settings › Editor & Analysis › Text Size). */
+    var editorFontSizeSp by mutableStateOf(EditorFontSize.DEFAULT_SP)
+        private set
     private var _selectedProvider by mutableStateOf(AIProvider.LOCAL)
     var selectedProvider: AIProvider
         get() = _selectedProvider
@@ -2003,6 +2007,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appearanceLoaded = true
             _dominantHand = repo.dominantHandFlow.firstOrDefault(DominantHand.RIGHT)
             oneLinerInstantAction = repo.oneLinerInstantActionFlow.firstOrDefault(OneLinerInstantAction.KEYBOARD)
+            editorFontSizeSp = repo.editorFontSizeFlow.firstOrDefault(EditorFontSize.DEFAULT_SP)
             LaunchTestHooks.beforeLoading?.await()
             var established = false
             try {
@@ -2395,6 +2400,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = e.message ?: "Failed to save dominant hand"
             }
         }
+    }
+
+    fun setEditorFontSize(sizeSp: Float) {
+        val size = EditorFontSize.clamped(sizeSp)
+        if (editorFontSizeSp == size) return
+        editorFontSizeSp = size
+        saveSetting("Could not save the text size. Try again.") { repo.saveEditorFontSize(size) }
     }
 
     fun saveOneLinerInstantAction(action: OneLinerInstantAction) {
@@ -3775,7 +3787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // An explicit "none" (the selected model was deleted) never falls back to another model.
         val cleared = storedSelection == NO_LOCAL_MODEL_SELECTION
         selectedLocalModelId = storedSelection?.takeIf { selectedId -> persisted.any { it.id == selectedId } }
-            ?: persisted.firstOrNull()?.id?.takeUnless { cleared }
+            ?: com.rhymeai.app.ui.components.fallbackLocalModelId(persisted, deviceTotalRamBytes)?.takeUnless { cleared }
         repo.saveSelectedLocalModelId(selectedLocalModelId ?: NO_LOCAL_MODEL_SELECTION.takeIf { cleared })
         if (selectedProvider == AIProvider.LOCAL) {
             selectedSavedLocalModel()?.let { model ->
@@ -3831,7 +3843,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSavedLocalModel(modelId: String) {
         val model = savedLocalModels.firstOrNull { it.id == modelId } ?: return
-        if (gemmaDeletingModel?.fileName == model.fileName) return
+        if (gemmaDeletingModel?.fileName == model.fileName || customModelDeletingId == model.id) return
         modelChoiceRevision++
         val ticket = beginLocalModelChange()
         val generation = localModelValidationGeneration
@@ -3960,9 +3972,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = model.label,
             isCustom = false,
             verifiedCatalogSha256 = model.sha256,
-            select = selectIfRevision == modelChoiceRevision
+            select = com.rhymeai.app.ui.components.installedGemmaTakesSelection(
+                model = model,
+                totalRamBytes = deviceTotalRamBytes,
+                explicitUse = choiceRevisionAtStart == null,
+                choiceUnchanged = selectIfRevision == modelChoiceRevision
+            )
         )
         return true
+    }
+
+    /** Total device RAM, read once; decides whether a finished E4B download may select itself. */
+    private val deviceTotalRamBytes: Long by lazy {
+        val manager = getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo).totalMem
     }
 
     // ── Settings' custom import and "Use" — run here, like the download, so closing
@@ -3987,7 +4010,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun importLocalModel(source: com.rhymeai.app.ui.components.LocalModelImportSource): Boolean {
-        if (gemmaDeletingModel != null) return false
+        if (gemmaDeletingModel != null || customModelDeletingId != null) return false
         val filesDir = getApplication<Application>().filesDir
         return localModelInstall.start(
             clearsError = true,
@@ -4209,6 +4232,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // Queued behind any load or unload and never superseded: a newer selection waits for
             // the delete to finish instead of abandoning it half way.
+            withContext(NonCancellable) { localModelOperations.serialized(attempt) }
+            if (ticket != null && localModelOperations.isCurrent(ticket)) localModelLoading = false
+        }
+    }
+
+    /** The imported custom model being deleted; model rows, imports and downloads wait meanwhile. */
+    internal var customModelDeletingId by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Deletes an imported custom GGUF (Apple `GGUFDownloadManager.deleteCustom`): its file and its
+     * saved entry. Like a catalog delete it runs on the loader's serial path; when it was the
+     * selection the model is unloaded first and the selection is cleared to an explicit none, so
+     * no other model takes its place on its own. Failures report on the local model error row.
+     */
+    internal fun deleteCustomLocalModel(modelId: String) {
+        if (customModelDeletingId != null || gemmaDeletingModel != null || localModelInstalling) return
+        val model = savedLocalModels.firstOrNull { it.id == modelId } ?: return
+        val filesDir = getApplication<Application>().filesDir
+        val file = com.rhymeai.app.ui.components.customLocalModelFile(model, filesDir) ?: return
+        customModelDeletingId = model.id
+        localModelError = null
+        val wasSelected = selectedSavedLocalModel()?.id == model.id
+        val attempt: suspend () -> Unit = {
+            try {
+                if (wasSelected) {
+                    localModelService.unload()
+                    savedLocalModelsWriteLock.withLock {
+                        repo.saveSelectedLocalModelId(NO_LOCAL_MODEL_SELECTION)
+                        localModelPath = null
+                        selectedLocalModelId = null
+                    }
+                }
+                try {
+                    withContext(Dispatchers.IO) { com.rhymeai.app.ui.components.deleteCustomLocalModelFile(file) }
+                } finally {
+                    // The saved list follows the disk whatever happened.
+                    if (!file.exists()) {
+                        savedLocalModels = savedLocalModels.filterNot { it.id == model.id }
+                        persistSavedLocalModels()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                localModelError = "Could not delete ${model.displayName}: ${error.message}"
+            } finally {
+                customModelDeletingId = null
+            }
+        }
+        val ticket = if (wasSelected) {
+            modelChoiceRevision++
+            beginLocalModelChange()
+        } else {
+            null
+        }
+        viewModelScope.launch {
             withContext(NonCancellable) { localModelOperations.serialized(attempt) }
             if (ticket != null && localModelOperations.isCurrent(ticket)) localModelLoading = false
         }

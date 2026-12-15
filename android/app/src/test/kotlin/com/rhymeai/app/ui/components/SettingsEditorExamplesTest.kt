@@ -26,6 +26,22 @@ class SettingsEditorExamplesTest {
     }
 
     @Test
+    fun `text size example names the size and keeps the lyric line rhythm`() {
+        val actual = textSizeExampleState(16f)
+        assertEquals("16 sp", actual.stateLabel)
+        assertEquals("Lyrics show at the actual size, 16 sp.", actual.caption)
+        val zoomed = textSizeExampleState(24f)
+        assertEquals("24 sp", zoomed.stateLabel)
+        assertEquals("Lyrics show at 24 sp. Actual Size returns to 16 sp.", zoomed.caption)
+        assertEquals("Text size example: 24 sp. ${zoomed.caption}", zoomed.accessibilityDescription)
+        // Out-of-range sizes are labelled as the editor shows them.
+        assertEquals("32 sp", textSizeExampleState(40f).stateLabel)
+        // 17 sp text sat in a 27 sp line box; every size keeps that ratio.
+        assertEquals(27f, editorLyricLineHeightSp(17f), 0.001f)
+        assertEquals(32f * 27f / 17f, editorLyricLineHeightSp(32f), 0.001f)
+    }
+
+    @Test
     fun `one liners example describes the selected instant action`() {
         val keyboard = oneLinerInstantActionExampleState(OneLinerInstantAction.KEYBOARD)
         val mic = oneLinerInstantActionExampleState(OneLinerInstantAction.MIC)

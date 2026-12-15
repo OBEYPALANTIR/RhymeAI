@@ -417,6 +417,8 @@ class MainActivity : ComponentActivity() {
                             onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
                             onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
                             gemmaDeletingModel = viewModel.gemmaDeletingModel,
+                            onDeleteCustomLocalModel = viewModel::deleteCustomLocalModel,
+                            customModelDeletingId = viewModel.customModelDeletingId,
                             localModelInstalling = viewModel.localModelInstalling,
                             localModelImportError = viewModel.localModelImportError,
                             localModelInstallCompletions = viewModel.localModelInstallCompletions,
@@ -470,6 +472,8 @@ class MainActivity : ComponentActivity() {
                             onDominantHandChange = viewModel::setDominantHand,
                             oneLinerInstantAction = viewModel.oneLinerInstantAction,
                             onOneLinerInstantActionChange = viewModel::saveOneLinerInstantAction,
+                            editorFontSizeSp = viewModel.editorFontSizeSp,
+                            onEditorFontSizeChange = viewModel::setEditorFontSize,
                             openAiSetup = viewModel.settingsOpensAiSetup,
                             onDismiss = viewModel::dismissSettings
                         )
