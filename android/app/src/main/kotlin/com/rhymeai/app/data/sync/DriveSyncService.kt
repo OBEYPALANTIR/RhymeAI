@@ -17,6 +17,7 @@ import com.rhymeai.app.data.repository.SecureKeyStore
 import com.rhymeai.app.data.recording.RecordingCatalog
 import com.rhymeai.app.data.recording.RecordingFiles
 import com.rhymeai.app.data.recording.RecordingTransitions
+import com.rhymeai.app.data.repository.OneLinersStore
 import com.rhymeai.app.service.VoiceMemoService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1065,7 +1066,9 @@ class DriveSyncService(
     private val authorizer: DriveAuthorizer,
     private val clientId: () -> String,
     private val now: () -> Long = System::currentTimeMillis,
-    private val usableSpace: (File) -> Long = File::getUsableSpace
+    private val usableSpace: (File) -> Long = File::getUsableSpace,
+    /** The One Liners pool backed up beside the songs (A42); null leaves Drive's One Liners as they are. */
+    private val oneLiners: () -> OneLinersStore? = { null }
 ) {
     companion object {
         /** SecureKeyStore entry of the pre-v4 passphrase; only read to migrate, then removed. */
@@ -1570,7 +1573,12 @@ class DriveSyncService(
             val scannedFiles = snapshotLocalRecordings(repository, filesDir, base.pendingIds, moveFiles = applyLocally, notListed = notMigrated)
             // Live, Trash and oversized recordings all join the inputs (unfiltered by
             // tombstones); resolution decides once, with every input present.
-            val local = base.blob.copy(recordings = scannedFiles.map { it.entry }, savedByClientId = clientId())
+            // A42: this device's One Liners, with the audio each file holds now.
+            val oneLinerState = oneLiners()?.syncSnapshot()
+            val local = base.blob.copy(
+                recordings = scannedFiles.map { it.entry }, savedByClientId = clientId(),
+                oneLiners = oneLinerState?.active.orEmpty(), trashedOneLiners = oneLinerState?.trashed.orEmpty()
+            )
             val remote = readRemote(token, repository)
             if (requireRemote && remote.blob == null && extraRemote == null) return null
 
@@ -1583,6 +1591,8 @@ class DriveSyncService(
             val gathered = SyncMerger.gather(*inputs.toTypedArray())
             onSeen(gathered)
             var merged = SyncMerger.resolve(gathered).copy(savedByClientId = clientId())
+            // A42: One Liners are settled with this device's restore and Delete forever times.
+            merged = OneLinerMerger.resolve(merged, oneLinerState?.ledger ?: OneLinerLedger(), now(), oneLinerState?.trashedIds.orEmpty())
             // A41: a song from any input whose repaired time lost to a tombstone is kept aside on
             // this device before the manifest that held it is overwritten.
             // Back up leaves this device's lists as they are, so a version they hold by content needs
@@ -1654,6 +1664,35 @@ class DriveSyncService(
                 val bytes = RecordingFileStore.readForUpload(file, entry)
                 uploaded[name] = driveClient.uploadNewFile(token, name, BackupManifest.RECORDING_MIME_TYPE, bytes, recordingAppProperties(entry))
             }
+            // A42: One Liner audio as raw `ol_<id>` objects, uploaded only from this device's own file
+            // with the listed digest, and never over an object already under that name.
+            val oneLinerObjects = if (merged.oneLiners.isEmpty() && merged.trashedOneLiners.isEmpty() && oneLinerState?.ledger?.deletedAt.isNullOrEmpty()) {
+                emptyMap()
+            } else {
+                driveClient.listFilesByNamePrefix(token, OneLinerMerger.DRIVE_PREFIX).groupBy { it.name }
+            }
+            fun oneLinerIntact(file: DriveFileMetadata, entry: SyncOneLiner) =
+                file.appProperties["sha256"] == entry.audioSha256 && file.appProperties["bytes"] == entry.audioBytes.toString()
+            for (entry in merged.oneLiners + merged.trashedOneLiners) {
+                if (!entry.hasBackedUpAudio) continue
+                val state = oneLinerState ?: continue
+                val held = state.audioFiles[entry.id] ?: continue
+                val mine = (state.active + state.trashed).firstOrNull { it.id == entry.id } ?: continue
+                if (mine.audioSha256 != entry.audioSha256 || mine.line.audioFileName != entry.line.audioFileName) continue
+                val name = OneLinerMerger.driveName(entry.id)
+                val existing = oneLinerObjects[name].orEmpty()
+                if (existing.any { oneLinerIntact(it, entry) }) continue
+                if (existing.isNotEmpty()) {
+                    conflicting++
+                    continue
+                }
+                val bytes = withContext(Dispatchers.IO) { held.readBytes() }
+                if (bytes.size.toLong() != entry.audioBytes || BackupManifest.sha256Hex(bytes) != entry.audioSha256) continue
+                driveClient.uploadNewFile(
+                    token, name, BackupManifest.RECORDING_MIME_TYPE, bytes,
+                    mapOf("id" to entry.id, "sha256" to entry.audioSha256!!, "bytes" to entry.audioBytes.toString(), "kind" to "oneLiner")
+                )
+            }
 
             val writtenAt = now()
             // A32: every entry keeps the precedence time fixed when it was gathered; a write never stamps one.
@@ -1702,6 +1741,15 @@ class DriveSyncService(
                 }
             }
 
+            // A42: the audio of a line deleted forever here goes from Drive once no listed line names it.
+            val listedOneLiners = (merged.oneLiners + merged.trashedOneLiners).mapTo(HashSet()) { it.id }
+            for (id in oneLinerState?.ledger?.deletedAt?.keys.orEmpty()) {
+                if (id in listedOneLiners) continue
+                oneLinerObjects[OneLinerMerger.driveName(id)].orEmpty()
+                    .filter { it.appProperties["id"] == id }
+                    .forEach { driveClient.deleteFile(token, it.id) }
+            }
+
             var damaged = 0
             var missing = 0
             var restored = 0
@@ -1728,15 +1776,22 @@ class DriveSyncService(
                     entry.id to driveFiles[BackupManifest.recordingDriveName(entry.id)].orEmpty()
                         .sortedBy { if (intact(it, entry)) 0 else 1 }.map { it.id }
                 }
-                damaged = restoreRemoteRecordings(token, repository, merged.recordings, filesById + uploaded, localFiles, candidates, merged.deletions)
+                damaged += restoreRemoteRecordings(token, repository, merged.recordings, filesById + uploaded, localFiles, candidates, merged.deletions)
                 val heldHere = localFiles.mapTo(HashSet()) { it.entry.id }
-                missing = merged.recordings.count { it.isTransferable && it.id !in heldHere && driveFileFor(it) == null }
+                missing += merged.recordings.count { it.isTransferable && it.id !in heldHere && driveFileFor(it) == null }
+                // A42: One Liner audio this device lacks is placed before the rows that name it.
+                oneLiners()?.let { store ->
+                    val (oneLinerDamaged, oneLinerMissing) = restoreOneLinerAudio(token, store, merged, oneLinerObjects)
+                    damaged += oneLinerDamaged
+                    missing += oneLinerMissing
+                }
                 // The unresolved inputs go to the transactional apply, which resolves them
                 // once more together with what this device holds at commit time.
                 // The apply needs the last reconciliation to still hold (it throws otherwise).
                 val commit: suspend () -> Unit = {
                     RecordingTransitions.reconcile(repository, filesDir)
                     committed = repository.applySyncResult(gathered, base)
+                    oneLiners()?.applySync(merged.oneLiners, merged.trashedOneLiners, now())
                 }
                 if (aroundCommit != null) aroundCommit(commit) else commit()
                 quarantineDeletedRecordings(repository, filesDir)
@@ -1757,6 +1812,45 @@ class DriveSyncService(
             return PushOutcome(merged, committed, skipped, damaged, notMigrated.size, conflicting, keptDeleted, missing, restored)
         }
         throw DriveNetworkException(CONFLICT_MESSAGE)
+    }
+
+    /**
+     * A42: downloads the audio of each listed One Liner whose file is not here, verified by
+     * size and digest before it is placed; nothing here is replaced. Returns how many did not
+     * match their digest and how many Drive does not hold.
+     */
+    private suspend fun restoreOneLinerAudio(
+        token: String,
+        store: OneLinersStore,
+        merged: SyncBlob,
+        objects: Map<String, List<DriveFileMetadata>>
+    ): Pair<Int, Int> {
+        var damaged = 0
+        var missing = 0
+        val placed = HashSet<String>()
+        for (entry in merged.oneLiners + merged.trashedOneLiners) {
+            val fileName = entry.line.audioFileName ?: continue
+            if (!entry.hasBackedUpAudio || fileName in placed || store.hasAudio(fileName)) continue
+            if (entry.audioBytes!! > RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES) continue
+            val candidates = objects[OneLinerMerger.driveName(entry.id)].orEmpty()
+                .sortedBy { if (it.appProperties["sha256"] == entry.audioSha256) 0 else 1 }
+            if (candidates.isEmpty()) {
+                missing++
+                continue
+            }
+            val bytes = candidates.firstNotNullOfOrNull { file ->
+                runCatching { driveClient.downloadFile(token, file.id, entry.audioBytes) }
+                    // A copy too large for its listing, or one gone since the listing, is not this take's audio.
+                    .getOrElse { if (it is DriveDownloadTooLargeException || (it is DriveHttpException && it.statusCode == 404)) null else throw it }
+                    ?.takeIf { it.size.toLong() == entry.audioBytes && BackupManifest.sha256Hex(it) == entry.audioSha256 }
+            }
+            if (bytes == null) {
+                damaged++
+                continue
+            }
+            if (store.placeAudio(fileName, bytes, entry.audioSha256!!)) placed += fileName
+        }
+        return damaged to missing
     }
 
     /**
