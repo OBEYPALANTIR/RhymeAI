@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
@@ -1161,6 +1162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var oneLinerInstantAction by mutableStateOf(OneLinerInstantAction.KEYBOARD)
         private set
+    /** The lyric editor's text size in sp (Settings › Editor & Analysis › Text Size). */
+    var editorFontSizeSp by mutableStateOf(EditorFontSize.DEFAULT_SP)
+        private set
     private var _selectedProvider by mutableStateOf(AIProvider.LOCAL)
     var selectedProvider: AIProvider
         get() = _selectedProvider
@@ -2003,6 +2007,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appearanceLoaded = true
             _dominantHand = repo.dominantHandFlow.firstOrDefault(DominantHand.RIGHT)
             oneLinerInstantAction = repo.oneLinerInstantActionFlow.firstOrDefault(OneLinerInstantAction.KEYBOARD)
+            editorFontSizeSp = repo.editorFontSizeFlow.firstOrDefault(EditorFontSize.DEFAULT_SP)
             LaunchTestHooks.beforeLoading?.await()
             var established = false
             try {
@@ -2395,6 +2400,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = e.message ?: "Failed to save dominant hand"
             }
         }
+    }
+
+    fun setEditorFontSize(sizeSp: Float) {
+        val size = EditorFontSize.clamped(sizeSp)
+        if (editorFontSizeSp == size) return
+        editorFontSizeSp = size
+        saveSetting("Could not save the text size. Try again.") { repo.saveEditorFontSize(size) }
     }
 
     fun saveOneLinerInstantAction(action: OneLinerInstantAction) {

@@ -470,6 +470,8 @@ class MainActivity : ComponentActivity() {
                             onDominantHandChange = viewModel::setDominantHand,
                             oneLinerInstantAction = viewModel.oneLinerInstantAction,
                             onOneLinerInstantActionChange = viewModel::saveOneLinerInstantAction,
+                            editorFontSizeSp = viewModel.editorFontSizeSp,
+                            onEditorFontSizeChange = viewModel::setEditorFontSize,
                             openAiSetup = viewModel.settingsOpensAiSetup,
                             onDismiss = viewModel::dismissSettings
                         )
