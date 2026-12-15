@@ -1,3 +1,4 @@
+#if os(iOS)
 import ActivityKit
 import AppIntents
 import SwiftUI
@@ -178,3 +179,4 @@ private struct OneLinerActivityTimer: View {
     )
     OneLinerActivityAttributes.ContentState(phase: .saved, transcript: "Found the Lord in a gas station bathroom", levels: [])
 }
+#endif
