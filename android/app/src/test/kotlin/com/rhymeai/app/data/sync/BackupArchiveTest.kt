@@ -115,7 +115,7 @@ class BackupArchiveTest {
         assertTrue(RecordingFileStore.importVerified(repo, target, local.entry, local.file.readBytes(), RecordingRecord.IMPORTED))
 
         val archive = File(root, "lazy.zip")
-        BackupArchive.write(library, files, 1L, "device", archive::outputStream)
+        BackupArchive.write(library, files, 1L, "device", openOutput = archive::outputStream)
         val contents = BackupArchive.read(archive)
         ZipOutputStream(archive.outputStream()).use { zip ->
             val names = BackupArchive.exportNames(contents.manifest.recordings)
@@ -146,7 +146,7 @@ class BackupArchiveTest {
         fun blob(text: String) = base.copy(trashed = listOf(TrashedSongProject(project.copy(lyrics = text), deletedAt = 2L)))
         val archive = File(root, "limit.zip")
 
-        BackupArchive.write(blob(lyrics), emptyList(), 3L, "device", archive::outputStream)
+        BackupArchive.write(blob(lyrics), emptyList(), 3L, "device", openOutput = archive::outputStream)
         assertEquals(DriveSyncService.MAX_SYNC_BLOB_BYTES, ZipFile(archive).use { it.getEntry(BackupArchive.MANIFEST_ENTRY).size })
         val repo = repository("manifest-limit")
         val target = File(root, "target").apply { mkdirs() }
