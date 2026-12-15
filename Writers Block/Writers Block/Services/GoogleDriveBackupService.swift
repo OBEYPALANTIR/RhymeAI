@@ -1581,7 +1581,7 @@ final class BackupService {
                 for object in lineFiles?[entry.driveName] ?? [] {
                     do {
                         let data = try await self.driveClient.downloadFile(id: object.id, accessToken: accessToken)
-                        if data.count == entry.audioBytes, RecordingBackupManifest.sha256Hex(data) == entry.audioSha256 {
+                        if Int64(data.count) == entry.audioBytes, RecordingBackupManifest.sha256Hex(data) == entry.audioSha256 {
                             return data
                         }
                     } catch BackupError.remoteFileMissing {
