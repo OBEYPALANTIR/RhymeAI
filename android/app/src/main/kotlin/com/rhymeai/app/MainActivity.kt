@@ -57,6 +57,9 @@ import com.rhymeai.app.ui.components.LocalStatusBarTop
 import com.rhymeai.app.ui.components.ProjectsDrawer
 import com.rhymeai.app.ui.components.BackupSectionActions
 import com.rhymeai.app.ui.components.BackupSectionState
+import com.rhymeai.app.ui.components.QuarantineRow
+import com.rhymeai.app.ui.components.RecordingAttentionRow
+import com.rhymeai.app.ui.components.RecoveredDraftRow
 import com.rhymeai.app.ui.components.RestoreOfferSheet
 import com.rhymeai.app.ui.components.SettingsDialog
 import com.rhymeai.app.ui.components.TemplatesDialog
@@ -389,6 +392,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (viewModel.showSettingsDialog) {
+                        // Backup settings' recovery lists are read each time Settings opens.
+                        LaunchedEffect(Unit) { viewModel.refreshBackupRecovery() }
                         SettingsDialog(
                             currentAppearance = viewModel.appAppearance,
                             onAppearanceChange = viewModel::setAppAppearance,
@@ -435,7 +440,21 @@ class MainActivity : ComponentActivity() {
                                 migrationError = viewModel.migrationError,
                                 emptyBackupConfirm = viewModel.emptyBackupConfirm,
                                 revisions = viewModel.backupRevisions,
-                                chosenRevision = viewModel.chosenRevision
+                                chosenRevision = viewModel.chosenRevision,
+                                recoveredDrafts = viewModel.recoveredSongs.map { kept ->
+                                    RecoveredDraftRow(recoveredSongKey(kept), kept.project.title.ifBlank { "Untitled song" }, kept.project.lyrics)
+                                },
+                                oversizedRecordings = viewModel.oversizedRecordingCount,
+                                recordingsNeedingAttention = viewModel.recordingsNeedingAttention.map { file ->
+                                    RecordingAttentionRow(file.path, viewModel.recordingAttentionLabel(file.parentFile?.name.orEmpty(), file.name))
+                                },
+                                quarantined = viewModel.quarantinedRecordings.map { item ->
+                                    QuarantineRow(
+                                        item.file.path,
+                                        viewModel.recordingAttentionLabel(item.projectId, item.file.name),
+                                        "Set aside " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(item.movedAt))
+                                    )
+                                }
                             ),
                             backupActions = remember(viewModel) {
                                 BackupSectionActions(
@@ -452,7 +471,12 @@ class MainActivity : ComponentActivity() {
                                     onListRevisions = viewModel::listBackupRevisions,
                                     onCloseRevisions = viewModel::closeBackupRevisions,
                                     onChooseRevision = viewModel::chooseBackupRevision,
-                                    onRecoverRevision = viewModel::recoverBackupRevision
+                                    onRecoverRevision = viewModel::recoverBackupRevision,
+                                    onRestoreDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::restoreRecoveredSong) },
+                                    onDismissDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::dismissRecoveredSong) },
+                                    onKeepSeparately = { key -> viewModel.recordingsNeedingAttention.firstOrNull { it.path == key }?.let(viewModel::keepRecordingSeparately) },
+                                    onRestoreQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::restoreQuarantinedRecording) },
+                                    onDeleteQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::deleteQuarantinedRecordingForever) }
                                 )
                             },
                             // Editor toggles — each change is persisted via viewModel.persistEditorToggles().
@@ -484,3 +508,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/** A stable key for a kept-aside song row. */
+internal fun recoveredSongKey(kept: com.rhymeai.app.data.repository.RecoveredSong): String =
+    "${kept.project.id}:${kept.keptAt}:${kept.wasInTrash}:${kept.trashedAt}"

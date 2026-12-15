@@ -925,6 +925,35 @@ class VoiceMemoService(private val context: Context) {
         }
     }
 
+    // ---------------------------------------------------------------------------
+    // Backup settings: quarantine, attention, oversized
+    // ---------------------------------------------------------------------------
+
+    /** Recordings kept in quarantine, newest first. */
+    internal suspend fun quarantinedRecordings(): List<RecordingTransitions.QuarantinedRecording> =
+        withContext(Dispatchers.IO) { RecordingTransitions.quarantined(context.filesDir) }
+
+    /** Puts a quarantined recording back in its song as a new recording. */
+    internal suspend fun restoreQuarantined(item: RecordingTransitions.QuarantinedRecording): File =
+        withContext(Dispatchers.IO) {
+            RecordingTransitions.restoreQuarantined(catalog, context.filesDir, item, System.currentTimeMillis())
+        }.also { memoChangeEvents.tryEmit(Unit) }
+
+    /** Deletes a quarantined recording forever. */
+    internal suspend fun deleteQuarantined(item: RecordingTransitions.QuarantinedRecording): Boolean =
+        withContext(Dispatchers.IO) { RecordingTransitions.deleteQuarantined(catalog, context.filesDir, item) }
+
+    /** "Keep separately": a file left under its old name becomes a recording of its own. */
+    suspend fun keepRecordingSeparately(file: File): File {
+        val projectId = file.parentFile?.name ?: throw java.io.IOException("That recording is no longer in its song")
+        return withContext(Dispatchers.IO) {
+            RecordingTransitions.keepSeparately(catalog, context.filesDir, file, projectId, System.currentTimeMillis())
+        }.also { memoChangeEvents.tryEmit(Unit) }
+    }
+
+    /** Live recordings over 16 MB, which stay on this device only. */
+    suspend fun oversizedRecordingCount(): Int = withContext(Dispatchers.IO) { RecordingTransitions.oversizedCount(context.filesDir) }
+
     /** Copy a selected document into this song; no microphone permission is needed. */
     suspend fun importRecording(projectId: String, uri: Uri): VoiceMemo {
         var staged: File? = null

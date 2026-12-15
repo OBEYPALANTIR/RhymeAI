@@ -1388,6 +1388,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var backupBusyLabel by mutableStateOf<String?>(null)
         private set
 
+    /** Songs kept aside by a merge or at Delete forever (A41), offered in Backup settings to share, restore or dismiss. */
+    internal var recoveredSongs by mutableStateOf<List<com.rhymeai.app.data.repository.RecoveredSong>>(emptyList())
+        private set
+
+    /** Live recordings over 16 MB; they stay on this device only. */
+    var oversizedRecordingCount by mutableStateOf(0)
+        private set
+
+    /** Files the A36 migration left under their old name because another file holds their new one. */
+    var recordingsNeedingAttention by mutableStateOf<List<java.io.File>>(emptyList())
+        private set
+
+    /** Recordings kept in quarantine (`voice-memos-quarantine/`), offered to restore to their song or delete forever. */
+    internal var quarantinedRecordings by mutableStateOf<List<com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording>>(emptyList())
+        private set
+
+    /** Re-reads the Backup settings' recovery lists; called when Settings opens and after each change. */
+    fun refreshBackupRecovery() {
+        viewModelScope.launch {
+            recoveredSongs = runCatching { repo.recoveredSongs() }.getOrDefault(recoveredSongs)
+            oversizedRecordingCount = runCatching { voiceMemoService.oversizedRecordingCount() }.getOrDefault(oversizedRecordingCount)
+            quarantinedRecordings = runCatching { voiceMemoService.quarantinedRecordings() }.getOrDefault(quarantinedRecordings)
+            // A reported file that has since moved (kept separately, or settled by a later check) leaves the list.
+            recordingsNeedingAttention = recordingsNeedingAttention.filter { withContext(Dispatchers.IO) { it.isFile } }
+        }
+    }
+
+    /** "Song title · file name" for a recording in [projectId]'s folder. */
+    fun recordingAttentionLabel(projectId: String, fileName: String): String {
+        val title = projects.firstOrNull { it.id == projectId }?.title?.takeIf { it.isNotBlank() } ?: "Untitled song"
+        return "$title · $fileName"
+    }
+
+    /** Adds a kept-aside song back to the library as a new song. */
+    internal fun restoreRecoveredSong(kept: com.rhymeai.app.data.repository.RecoveredSong) {
+        viewModelScope.launch {
+            val restored = runCatching { repo.restoreRecoveredSong(kept, System.currentTimeMillis()) }
+            restored.getOrNull()?.let { song ->
+                projects = projects + song
+                backupNotice = "Restored “${song.title.ifBlank { "Untitled song" }}” to your songs."
+                scheduleAutoBackup()
+            } ?: run { if (restored.isFailure) backupNotice = "Couldn't restore that song. It is still kept here." }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun dismissRecoveredSong(kept: com.rhymeai.app.data.repository.RecoveredSong) {
+        viewModelScope.launch {
+            if (runCatching { repo.dismissRecoveredSong(kept) }.isFailure) backupNotice = "Couldn't dismiss that song. Try again."
+            refreshBackupRecovery()
+        }
+    }
+
+    /** Keeps a reported file as a recording of its own; the other file keeps its name. Nothing is deleted. */
+    fun keepRecordingSeparately(file: java.io.File) {
+        viewModelScope.launch {
+            try {
+                voiceMemoService.keepRecordingSeparately(file)
+                recordingsNeedingAttention = recordingsNeedingAttention - file
+                scheduleAutoBackup()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backupNotice = "Couldn't keep that recording separately. Both files are still on this device."
+            }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun restoreQuarantinedRecording(item: com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording) {
+        viewModelScope.launch {
+            try {
+                voiceMemoService.restoreQuarantined(item)
+                val title = projects.firstOrNull { it.id == item.projectId }?.title?.takeIf { it.isNotBlank() }
+                backupNotice = if (title != null) "Recording restored to “$title”." else "Recording restored. Its song is not in your library, so it shows under Recordings."
+                scheduleAutoBackup()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backupNotice = "Couldn't restore that recording. It is still kept here."
+            }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun deleteQuarantinedRecordingForever(item: com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording) {
+        viewModelScope.launch {
+            val deleted = runCatching { voiceMemoService.deleteQuarantined(item) }.getOrDefault(false)
+            if (!deleted) backupNotice = "Couldn't delete that recording. It is still kept here."
+            refreshBackupRecovery()
+        }
+    }
+
     /** The older passphrase-encrypted backup is still in Drive. */
     var legacyBackupPresent by mutableStateOf(false)
         private set
@@ -2231,6 +2324,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         queueRecoveryStageCleanup(filesDir)
                     }
+                    // Files left under their old names in a song's folder get "Keep separately" in Backup settings.
+                    val memosRoot = com.rhymeai.app.data.recording.RecordingFiles.memosRoot(filesDir).canonicalFile
+                    val attention = left.filter { it.canonicalFile.parentFile?.parentFile == memosRoot }
+                    withContext(Dispatchers.Main) { recordingsNeedingAttention = attention }
                     val setAside = com.rhymeai.app.data.sync.quarantineDeletedRecordings(repo, filesDir)
                     val unresolved = com.rhymeai.app.data.recording.RecordingTransitions.unresolved
                     val unreadableTrash = com.rhymeai.app.data.recording.RecordingTransitions.unrecognizedTrashFiles
