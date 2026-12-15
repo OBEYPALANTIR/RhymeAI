@@ -1181,6 +1181,30 @@ extension PendingTakeTests {
         #expect(service.failedTakes.isEmpty)
     }
 
+    @Test func quarantineRecoveryPublishesVerifiedBytesAndKeepsInvalidAudio() async throws {
+        let store = try await makeStore()
+        let fixtures = try await AudioFixtures.make(in: store.scratch)
+        let folder = RecordingFiles.quarantineRoot(for: store.library.memosRoot).appendingPathComponent("old-song")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let good = folder.appendingPathComponent("good.m4a")
+        let bad = folder.appendingPathComponent("bad.m4a")
+        try fixtures.complete.write(to: good)
+        try Data([0]).write(to: bad)
+        let editor = EditorViewModel(recordingLibrary: store.library)
+        for item in try await editor.quarantinedRecordings() {
+            if item.url.lastPathComponent == "bad.m4a" {
+                await #expect(throws: (any Error).self) { try await editor.restoreQuarantined(item, to: "song") }
+            } else {
+                try await editor.restoreQuarantined(item, to: "song")
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: bad.path))
+        #expect(!FileManager.default.fileExists(atPath: good.path))
+        let row = try #require(try store.context.fetch(FetchDescriptor<Recording>()).first)
+        #expect(row.projectId == "song")
+        #expect(row.sha256 == RecordingBackupManifest.sha256Hex(fixtures.complete))
+    }
+
     /// T1.21, T1.22: an import is staged as `<id>/<id>.<ext>` beside its record; one
     /// killed just before publication is published under that id at the next launch.
     @Test func anImportKilledBeforePublicationIsPublishedUnderItsIdAtLaunch() async throws {

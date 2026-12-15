@@ -573,7 +573,9 @@ final class EditorViewModel: ObservableObject {
     // These six are persisted to UserDefaults so the user's editor preferences
     // survive app restarts. Keys use an "editor." prefix to namespace them away
     // from provider/model keys. Whole Song Context defaults on (Android parity).
-    @Published var useWholeSongContext: Bool = true
+    @Published var useWholeSongContext: Bool = true {
+        didSet { if oldValue != useWholeSongContext { scheduleDerivedStateRefresh() } }
+    }
     @Published var isHighlightEnabled: Bool = true
     @Published var isSyllableColoringEnabled: Bool = true
     @Published var isStressPreviewEnabled: Bool = false
@@ -1180,12 +1182,14 @@ final class EditorViewModel: ObservableObject {
             let lyrics = self.lyrics
             let cursorPosition = self.cursorPosition
             let rhymeScheme = self.activeRhymeScheme
+            let wholeSong = self.useWholeSongContext
             let derived = await Task.detached(priority: .userInitiated) {
                 LyricsDerivedState(
                     rhymeContext: Self.computeRhymeContext(
                         lyrics: lyrics,
                         cursorPosition: cursorPosition,
-                        activeRhymeScheme: rhymeScheme
+                        activeRhymeScheme: rhymeScheme,
+                        useWholeSongContext: wholeSong
                     )
                 )
             }.value
@@ -1229,7 +1233,7 @@ final class EditorViewModel: ObservableObject {
         lyrics: String,
         cursorPosition: Int,
         activeRhymeScheme: String,
-        useWholeSongContext: Bool = false
+        useWholeSongContext: Bool
     ) -> RhymeContext {
         guard !lyrics.isEmpty else {
             return RhymeContext.emptyContext(currentLetter: String(activeRhymeScheme.first ?? Character("A")))
@@ -3598,6 +3602,7 @@ final class EditorViewModel: ObservableObject {
             failure = error
         }
         let copyNote = handoff.outcome?.copies.isEmpty == false ? "Displaced lyrics were kept locally." : nil
+        if changesLibrary { scheduleTrashPurge() }
         let recoveredDraft = changesLibrary ? reconcileOpenDraftAfterCloudOperation(in: context) : false
         finishCloudEditorOperation()
         if changesLibrary, let url = draftRecoveryURL, (try? parkedDrafts(beside: url).isEmpty) == false {

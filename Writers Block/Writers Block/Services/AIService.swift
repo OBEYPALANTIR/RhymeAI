@@ -1626,7 +1626,7 @@ struct AIService {
                 .components(separatedBy: "\n").count
             // The editor always rejects the selection itself; only an earlier rewrite adds the
             // rule (Android `rejectedPassages`): up to four, whitespace collapsed, 96 units each.
-            let rejectedPassages = rejectedCandidates
+            let rejectedPassages = Set(rejectedCandidates)
                 .filter { $0 != selection && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .sorted().suffix(4)
                 .map { passage -> String in
