@@ -51,6 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ShaderBrush
@@ -1147,6 +1151,24 @@ internal fun VoiceBeamOverlay(
                 drawBandAndCoreWash(native, size.width, size.height, density, f, config, scratch)
             }
         }
+    }
+    // Keep the spectrum at the lower edge so the timer retains a dark backdrop.
+    val rim = remember { Brush.horizontalGradient(
+        0f to Color(0x00c878ff), .18f to Color(0xffd58cff), .34f to Color(0xffff7ab8),
+        .48f to Color(0xffffb36b), .56f to Color(0xffffe48a), .68f to Color(0xff8ff0b8),
+        .82f to Color(0xff6fd3ff), 1f to Color(0x006fd3ff)
+    ) }
+    Canvas(modifier.clip(shape)) {
+        readFrameTick(frameTick.intValue)
+        val level = engine.frame.level.toFloat().coerceIn(.12f, 1f)
+        val presence = engine.frame.presence.toFloat().coerceIn(0f, 1f)
+        drawRect(Brush.radialGradient(
+            0f to Color(0x9ea032b4), .48f to Color(0x476e238c), .78f to Color.Transparent,
+            center = Offset(size.width * .42f, size.height * 1.3f), radius = size.height
+        ), alpha = presence * (.12f + .88f * level), blendMode = BlendMode.Screen)
+        drawRect(rim, Offset(size.width * .14f, size.height - 3.dp.toPx()),
+            Size(size.width * .72f, 3.dp.toPx()), alpha = presence * (.12f + .7f * level),
+            blendMode = BlendMode.Screen)
     }
 }
 
