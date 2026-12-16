@@ -14,6 +14,13 @@ final class TrashedSongProject {
     var title: String = ""
     var lyrics: String = ""
     var theme: String = ""
+    // Keep the CloudKit column primitive even when tags contain punctuation.
+    private var tagData: Data = Data()
+    var tags: [String] {
+        get { tagData.isEmpty ? [] : (try? JSONDecoder().decode([String].self, from: tagData)) ?? [] }
+        set { tagData = newValue.isEmpty ? Data() : (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+    var noteColor: String? = nil
     var updatedAt: Date = Date()
     var deletedAt: Date = Date()
     var deleteAfter: Date = Date()
@@ -50,17 +57,22 @@ final class TrashedSongProject {
             updatedAt: project.updatedAt,
             deletedAt: deletedAt
         )
+        tags = project.tags
+        noteColor = project.noteColor
         // The edit time keeps its mark; the deletion time is a real one.
         precedenceRepaired = project.precedenceRepaired
     }
 
     func restoredProject() -> SongProject {
-        SongProject(
+        let song = SongProject(
             id: id,
             title: title,
             lyrics: lyrics,
             theme: theme,
             updatedAt: Date()
         )
+        song.tags = tags
+        song.noteColor = noteColor
+        return song
     }
 }
