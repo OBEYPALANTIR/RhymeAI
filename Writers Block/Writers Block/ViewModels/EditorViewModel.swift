@@ -2031,36 +2031,111 @@ final class EditorViewModel: ObservableObject {
     static let recordingTrashNotice = "Stop the recording before moving this song to Trash."
 
     @discardableResult
+    func updateSong(_ song: SongProject, title newTitle: String? = nil, color: SongSwatch? = nil) -> Bool {
+        let name = newTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rename = name.map { !$0.isEmpty && $0 != song.title } ?? false
+        let editing = loadedProjectRow == song.persistentModelID
+        if rename && editing && !flushCurrentDraft() { return false }
+        let saved = changeLibrary([song]) { row in
+            if rename, let name { row.title = name }
+            if let color { row.noteColor = color.rawValue }
+        }
+        if saved && rename && editing {
+            title = song.title
+            bindEditor(to: song)
+        }
+        return saved
+    }
+
+    @discardableResult
+    func toggleSongTag(_ input: String, on songs: [SongProject], addOnly: Bool = false) -> Bool {
+        let tag = SongProject.normalizedTag(input)
+        guard !tag.isEmpty else { return false }
+        let remove = !addOnly && SongProject.tagState(tag, in: songs) == .full
+        return changeLibrary(songs) { song in
+            if remove { song.tags.removeAll { $0 == tag } }
+            else if !song.tags.contains(tag) { song.tags.append(tag) }
+        }
+    }
+
+    private func changeLibrary(_ songs: [SongProject], edit: (SongProject) -> Void) -> Bool {
+        guard activeCloudEditorOperation == nil, let context = modelContext, !songs.isEmpty,
+              songs.allSatisfy({ $0.modelContext === context && !$0.isDeleted }) else { return false }
+        let now = Date()
+        for song in songs {
+            let before = SyncSongProject(project: song)
+            edit(song)
+            if before != SyncSongProject(project: song) {
+                song.updatedAt = now
+                song.precedenceRepaired = false
+            }
+        }
+        do {
+            try saveModelContext(context)
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
+    }
+
+    @discardableResult
     func moveProjectToTrash(_ project: SongProject) -> Bool {
+        moveProjectsToTrash([project]) != nil
+    }
+
+    /// Validate the entire selection before moving any row. Undo refers to this
+    /// deletion's persisted rows, never to a later deletion of the same song.
+    func moveProjectsToTrash(_ songs: [SongProject]) -> Set<PersistentIdentifier>? {
         if activeCloudEditorOperation != nil {
             projectDeletionNotice = "This song can be moved to Trash once the backup or restore finishes."
-            return false
+            return nil
         }
-        if voiceMemoService.isRecording, voiceMemoService.recordingProjectId == project.id {
+        if voiceMemoService.isRecording, songs.contains(where: { $0.id == voiceMemoService.recordingProjectId }) {
             projectDeletionNotice = Self.recordingTrashNotice
-            return false
+            return nil
         }
-        if projectDeletionNotice != nil { projectDeletionNotice = nil }
-        // The flush cancels the open song's pending autosave; trashing another song leaves it running.
-        if currentProjectId == project.id, !flushCurrentDraft(checkpoint: true) { return false }
-        guard let context = modelContext else { return false }
-
-        let trashedProject = TrashedSongProject(project: project)
-        let clearsCurrentEditor = currentProjectId == project.id
+        projectDeletionNotice = nil
+        guard let context = modelContext, !songs.isEmpty,
+              songs.allSatisfy({ $0.modelContext === context && !$0.isDeleted }),
+              Set(songs.map(\.id)).count == songs.count else { return nil }
+        let clearsCurrentEditor = songs.contains { $0.id == currentProjectId }
+        if clearsCurrentEditor && !flushCurrentDraft(checkpoint: true) { return nil }
+        let rows = songs.map { TrashedSongProject(project: $0) }
         do {
-            // A row that cannot be read is not removed, so nothing is saved beside it.
-            try removeExistingTrashEntries(id: project.id, in: context)
-            context.insert(trashedProject)
-            try removeExistingProjects(id: project.id, in: context)
+            for row in rows {
+                try removeExistingTrashEntries(id: row.id, in: context)
+                context.insert(row)
+                try removeExistingProjects(id: row.id, in: context)
+            }
             try saveModelContext(context)
         } catch {
             context.rollback()
             errorMessage = "Couldn't move this song to Trash. Your song was kept."
-            return false
+            return nil
         }
         if clearsCurrentEditor { clearEditorAfterProjectDelete() }
         scheduleTrashPurge()
-        return true
+        return Set(rows.map(\.persistentModelID))
+    }
+
+    func undoSongTrash(_ ids: Set<PersistentIdentifier>) -> Bool {
+        guard let context = modelContext, activeCloudEditorOperation == nil, !ids.isEmpty else { return false }
+        do {
+            let rows = try context.fetch(FetchDescriptor<TrashedSongProject>()).filter { ids.contains($0.persistentModelID) }
+            let active = Set(try context.fetch(FetchDescriptor<SongProject>()).map(\.id))
+            guard rows.count == ids.count, rows.allSatisfy({ !active.contains($0.id) }) else { return false }
+            for row in rows {
+                context.insert(row.restoredProject())
+                context.delete(row)
+            }
+            try saveModelContext(context)
+            scheduleTrashPurge()
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
     }
 
     /// Returns the restored song, which the Trash's toast can open, or nil

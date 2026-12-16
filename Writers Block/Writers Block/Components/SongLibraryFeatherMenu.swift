@@ -1,0 +1,135 @@
+#if os(iOS)
+import SwiftUI
+
+enum LibraryAction: Int, CaseIterable {
+    case newSong, importSong, template, oneLiners
+
+    var title: String {
+        switch self {
+        case .newSong: "New Song"
+        case .importSong: "Import Song"
+        case .template: "Template"
+        case .oneLiners: "One Liners"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .newSong: "plus"
+        case .importSong: "square.and.arrow.down"
+        case .template: "doc.text"
+        case .oneLiners: "text.quote"
+        }
+    }
+
+    static let radius: CGFloat = 134
+
+    func angle(left: Bool) -> Angle {
+        .degrees(Double(rawValue) * (left ? 30 : -30))
+    }
+}
+
+struct SongLibraryFeatherMenu: View {
+    @Binding var open: Bool
+    let perform: (LibraryAction) -> Void
+    @AppStorage(DominantHand.storageKey) private var hand = DominantHand.right.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @AccessibilityFocusState private var focused: LibraryAction?
+    private var left: Bool { DominantHand.resolve(hand) == .left }
+
+    var body: some View {
+        ZStack {
+            ForEach(LibraryAction.allCases, id: \.self) { action in
+                arm(action)
+            }
+            Button { open.toggle() } label: {
+                Quill().fill(Color(hex: 0x121211))
+                    .frame(width: 72, height: 72)
+                    .background(Color(hex: 0xf6f2e8), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(FeatherPress(reduced: reduced))
+            .accessibilityLabel(open ? "Close new menu" : "New")
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+        }
+        .shadow(color: .black.opacity(0.45), radius: 7, y: 6)
+        .padding(.horizontal, 23)
+        .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
+        .environment(\.layoutDirection, .leftToRight)
+        .task(id: open) {
+            guard open else { return }
+            try? await Task.sleep(for: .milliseconds(260))
+            if !Task.isCancelled { focused = .newSong }
+        }
+    }
+
+    private func arm(_ action: LibraryAction) -> some View {
+        let travel = open || reduced
+        let angle = travel ? action.angle(left: left) : Angle.zero
+        let delay = open ? 0.06 + Double(action.rawValue) * 0.04 : Double(3 - action.rawValue) * 0.02
+        let fade = Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.26)
+        let close = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.16)
+        let motion = open ? Animation.spring(response: 0.42, dampingFraction: 0.80) : close
+        let label = open ? Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.16).delay(delay + 0.26)
+                         : Animation.timingCurve(0.4, 0, 1, 1, duration: 0.1)
+        return Button {
+            open = false
+            perform(action)
+        } label: {
+            Image(systemName: action.icon)
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(Color(hex: 0x121211))
+                .frame(width: 56, height: 56)
+                .background(Color(hex: 0xf6f2e8), in: Circle())
+                .contentShape(Circle())
+                .opacity(open ? 1 : 0)
+                .animation(reduced ? fade : (open ? .easeInOut(duration: 0.16) : close).delay(delay), value: open)
+                .overlay(alignment: action == .newSong ? .center : left ? .leading : .trailing) {
+                    Text(action.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xf6f2e8))
+                        .fixedSize()
+                        .offset(x: action == .newSong ? 0 : left ? 66 : -66, y: action == .newSong ? -46 : 0)
+                        .opacity(open ? 1 : 0)
+                        .animation(reduced ? fade : label, value: open)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(action.title)
+        .accessibilityFocused($focused, equals: action)
+        .accessibilityHidden(!open)
+        .allowsHitTesting(open)
+        .scaleEffect(travel ? 1 : 0.4)
+        .rotationEffect(-angle)
+        .offset(y: travel ? -LibraryAction.radius : 0)
+        .rotationEffect(angle, anchor: .center)
+        .animation(reduced ? nil : motion.delay(delay), value: open)
+    }
+}
+
+private struct FeatherPress: ButtonStyle {
+    let reduced: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduced ? 0.98 : 1)
+            .animation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.16), value: configuration.isPressed)
+            .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
+private struct Quill: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for polygon in [[(1063,580),(1296,765),(1240,836),(1007,651)],
+                        [(805,769),(992,669),(1226,855),(1173,1060),(675,1352),(920,1041),
+                         (975,1032),(968,941),(876,955),(881,1010),(635,1322)]] {
+            path.addLines(polygon.map {
+                CGPoint(x: CGFloat($0.0 - 244) * rect.width / 1444, y: CGFloat($0.1 - 244) * rect.height / 1444)
+            })
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+#endif
