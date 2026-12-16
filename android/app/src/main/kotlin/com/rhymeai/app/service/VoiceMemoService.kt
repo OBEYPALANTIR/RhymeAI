@@ -66,13 +66,15 @@ internal data class ReviewNotice(val take: RecordingReviewSnapshot, val trash: T
     val message get() = if (trash == null) "${take.name} saved to ${take.song}" else "${take.name} deleted"
 }
 
-internal class RecordingReview {
+internal class RecordingReview(private val scope: CoroutineScope) {
     var take by mutableStateOf<RecordingReviewSnapshot?>(null)
         private set
     var notice by mutableStateOf<ReviewNotice?>(null)
         private set
     var busy by mutableStateOf(false)
+        private set
     var error by mutableStateOf<String?>(null)
+        private set
 
     fun open(snapshot: RecordingReviewSnapshot) {
         notice = null
@@ -80,14 +82,70 @@ internal class RecordingReview {
         take = snapshot
     }
 
-    fun finish(memo: VoiceMemo, trash: TrashedVoiceMemo?) {
+    // Own file changes beyond a single composition (e.g. rotation during a move).
+    fun finishReview(
+        name: String,
+        delete: Boolean,
+        renameMemo: suspend (VoiceMemo, String) -> VoiceMemo?,
+        trashMemo: suspend (VoiceMemo) -> TrashedVoiceMemo?
+    ) {
+        val current = take ?: return
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val basename = RecordingFiles.sanitizeBasename(name).ifBlank { current.name }
+                val saved = renameMemo(current.memo, basename)
+                if (saved == null) {
+                    error = "Could not save this name. Try again."
+                    return@launch
+                }
+                val trash = if (delete) trashMemo(saved) else null
+                if (delete && trash == null) {
+                    error = "Could not move recording to Trash."
+                    return@launch
+                }
+                finish(saved, trash)
+            } finally {
+                busy = false
+            }
+            val notice = this@RecordingReview.notice ?: return@launch
+            delay(notice.timeoutMs)
+            if (!busy) expire(notice)
+        }
+    }
+
+    fun undoReviewDelete(
+        notice: ReviewNotice,
+        restoreTrashedMemo: suspend (TrashedVoiceMemo) -> Boolean
+    ) {
+        val trash = notice.trash ?: return
+        if (busy || this.notice !== notice) return
+        busy = true
+        scope.launch {
+            try {
+                if (restoreTrashedMemo(trash)) {
+                    undo(notice)
+                } else {
+                    error = "Could not restore recording."
+                    delay(2200)
+                    expire(notice)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun finish(memo: VoiceMemo, trash: TrashedVoiceMemo?) {
         val current = take ?: return
         if (memo.file != current.memo.file) return
         notice = ReviewNotice(current.copy(memo = memo, name = memo.displayName.substringBeforeLast('.')), trash)
         take = null
     }
 
-    fun undo(deleted: ReviewNotice) {
+    private fun undo(deleted: ReviewNotice) {
         if (notice === deleted && deleted.trash != null) open(deleted.take)
     }
 
@@ -98,7 +156,7 @@ internal class RecordingReview {
         }
     }
 
-    fun expire(expected: ReviewNotice) {
+    private fun expire(expected: ReviewNotice) {
         if (notice === expected) notice = null
     }
 }
@@ -216,55 +274,15 @@ class VoiceMemoService(private val context: Context) {
     // Recording review and metering
     // ---------------------------------------------------------------------------
 
-    internal val review = RecordingReview()
+    internal val review = RecordingReview(scope)
 
-    // Own file changes beyond a single composition (e.g. rotation during a move).
     internal fun finishReview(name: String, delete: Boolean) {
-        val current = review.take ?: return
-        if (review.busy) return
-        review.busy = true
-        review.error = null
         stopPlayback()
-        scope.launch {
-            try {
-                val basename = RecordingFiles.sanitizeBasename(name).ifBlank { current.name }
-                val saved = renameMemo(current.memo, basename)
-                if (saved == null) {
-                    review.error = "Could not save this name. Try again."
-                    return@launch
-                }
-                val trash = if (delete) trashMemo(saved) else null
-                if (delete && trash == null) {
-                    review.error = "Could not move recording to Trash."
-                    return@launch
-                }
-                review.finish(saved, trash)
-            } finally {
-                review.busy = false
-            }
-            val notice = review.notice ?: return@launch
-            delay(notice.timeoutMs)
-            if (!review.busy) review.expire(notice)
-        }
+        review.finishReview(name, delete, ::renameMemo, ::trashMemo)
     }
 
     internal fun undoReviewDelete(notice: ReviewNotice) {
-        val trash = notice.trash ?: return
-        if (review.busy || review.notice !== notice) return
-        review.busy = true
-        scope.launch {
-            try {
-                if (restoreTrashedMemo(trash)) {
-                    review.undo(notice)
-                } else {
-                    review.error = "Could not restore recording."
-                    delay(2200)
-                    review.expire(notice)
-                }
-            } finally {
-                review.busy = false
-            }
-        }
+        review.undoReviewDelete(notice, ::restoreTrashedMemo)
     }
 
     private var song = VoiceMemoSession.songTitle(null)

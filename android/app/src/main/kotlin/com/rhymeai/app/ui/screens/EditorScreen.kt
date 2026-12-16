@@ -1003,7 +1003,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         .floatingChromeShadow(pillShape)
                                         .clip(pillShape)
                                         .clickable(
-                                            enabled = floatingChromeVisible && !isRecordingHere,
+                                            enabled = floatingChromeVisible,
                                             interactionSource = unBlockInteractionSource,
                                             indication = ripple()
                                         ) {

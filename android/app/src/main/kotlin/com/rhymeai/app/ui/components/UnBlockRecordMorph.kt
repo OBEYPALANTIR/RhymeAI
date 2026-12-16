@@ -28,6 +28,7 @@ import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.ui.motion.VoiceBeamOverlay
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalAppAppearance
+import com.rhymeai.app.ui.theme.recordingAccentColor
 import kotlin.math.abs
 
 internal val VoiceSettle = CubicBezierEasing(.2f, .9f, .3f, 1.05f)
@@ -132,11 +133,15 @@ internal fun MicPauseMorph(recording: Boolean, busyElsewhere: Boolean) {
         if (recording) FastOutLinearInEasing else FastOutSlowInEasing)
     val color by phase(recording, 260)
     val border by phase(recording, 160)
-    val idle = Color(0xff2b2b28)
-    Box(Modifier.fillMaxSize().background(if (recording) Color(0xff1a1a19) else idle)
-        .border(1.5.dp, lerp(idle, VoiceCoral, border), CircleShape), contentAlignment = Alignment.Center) {
+    val dark = LocalAppAppearance.current.isDark
+    val idle = if (dark) Color(0xff2b2b28) else Color.Transparent
+    val fill = if (dark && recording) Color(0xff1a1a19) else idle
+    val glyph = if (dark) VoiceCream else MaterialTheme.colorScheme.onSurface
+    val accent = if (dark) VoiceCoral else recordingAccentColor(false)
+    Box(Modifier.fillMaxSize().background(fill)
+        .border(1.5.dp, lerp(idle, accent, border), CircleShape), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(20.dp).testTag(if (recording) "micPauseGlyph" else "micGlyph")) {
-            val ink = if (busyElsewhere) VoiceCoral else lerp(VoiceCream, VoiceCoral, color)
+            val ink = if (busyElsewhere) accent else lerp(glyph, accent, color)
             scale(size.width / 24, pivot = Offset.Zero) {
                 val stand = ink.copy(alpha = 1 - fade)
                 drawArc(stand, 180f, -180f * (1 - trim), false, Offset(5.5f, 4.5f),
