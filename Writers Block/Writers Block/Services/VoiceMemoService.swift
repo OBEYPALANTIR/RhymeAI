@@ -1085,6 +1085,7 @@ final class VoiceMemoService {
         audioPlayer = nil
         activePlayURL = nil
         pendingPlayURL = nil
+        pendingSeek = nil
         delegateForwarder = nil
         isPlaying = false
         if hadPlayback { sessionTransitions.deactivate() }
@@ -1098,10 +1099,12 @@ final class VoiceMemoService {
         takePeak = max(takePeak, pow(10, min(0, peakDecibels) / 20))
     }
 
-    /// Opens the review card on a saved take; a take deleted earlier can no longer be undone.
+    /// Opens the review card on a saved take. A review it replaces stops playing; a
+    /// take deleted earlier stays undoable until its toast leaves.
     func presentReview(_ snapshot: RecordingReviewSnapshot) {
-        deletedReview = nil
-        pendingSeek = nil
+        if let replaced = pendingReview, replaced.id != snapshot.id {
+            stopPlayback(ifPlayingAnyOf: [replaced.url])
+        }
         pendingReview = snapshot
     }
 
@@ -1114,9 +1117,9 @@ final class VoiceMemoService {
             return
         }
         let start = position >= review.duration - 0.05 ? 0 : position
-        pendingSeek = (review.url, start)
         togglePlayback(url: review.url)
-        if pendingPlayURL != review.url { pendingSeek = nil }
+        // Set after the toggle, which clears any older seek; applied once the player is up.
+        if pendingPlayURL == review.url { pendingSeek = (review.url, start) }
     }
 
     /// Moves the reviewed take's playback (playing or paused) to `time`.
@@ -1160,12 +1163,14 @@ final class VoiceMemoService {
         return true
     }
 
-    /// Restores the take the review card deleted and opens its card again.
+    /// Restores the take the review card deleted and opens its card again; when another
+    /// take's card is open meanwhile, the take is restored and that card stays.
     @discardableResult
     func undoDeletedReview() -> Bool {
         guard let deleted = deletedReview else { return false }
         deletedReview = nil
         guard let restored = restoreTrashed(deleted.trashed) else { return false }
+        guard pendingReview == nil else { return true }
         var snapshot = deleted.snapshot
         snapshot.url = restored
         presentReview(snapshot)
