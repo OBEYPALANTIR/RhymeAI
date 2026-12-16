@@ -1942,6 +1942,8 @@ struct EditorUnBlockButton: View {
             .rhymeAnimation(.easeInOut(duration: RhymeAITokens.Motion.settleDuration), value: isRecordingCurrentSong)
         }
         .buttonStyle(.rhymePress)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(isRecordingCurrentSong ? [.isButton, .updatesFrequently] : .isButton)
         .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
         .accessibilityValue(
             RecordingElapsedTimer.accessibilityValue(
@@ -1949,7 +1951,6 @@ struct EditorUnBlockButton: View {
                 elapsed: service.recordingElapsed
             )
         )
-        .accessibilityAddTraits(isRecordingCurrentSong ? .updatesFrequently : [])
         .accessibilityIdentifier("unblockButton")
     }
 }
@@ -1958,27 +1959,43 @@ struct EditorUnBlockButton: View {
 /// in the same way. Reduce Motion keeps the fade and drops the roll.
 private struct OdometerWord: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var splitLetters = false
     let text: String
     let rolledAway: Bool
     let font: Font
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(text.enumerated()), id: \.offset) { index, letter in
-                Text(String(letter))
+        Group {
+            if splitLetters || rolledAway {
+                HStack(spacing: 0) {
+                    ForEach(Array(text.enumerated()), id: \.offset) { index, letter in
+                        Text(String(letter))
+                            .font(font)
+                            .opacity(rolledAway ? 0 : 1)
+                            .offset(y: rolledAway && !reduceMotion ? UnBlockOdometer.letterRise : 0)
+                            .animation(
+                                (rolledAway ? UnBlockOdometer.exit(duration: 0.16) : UnBlockOdometer.settle())
+                                    .delay(UnBlockOdometer.letterDelay(index: index, recording: rolledAway)),
+                                value: rolledAway
+                            )
+                    }
+                }
+            } else {
+                Text(text)
                     .font(font)
-                    .opacity(rolledAway ? 0 : 1)
-                    .offset(y: rolledAway && !reduceMotion ? UnBlockOdometer.letterRise : 0)
-                    .animation(
-                        (rolledAway ? UnBlockOdometer.exit(duration: 0.16) : UnBlockOdometer.settle())
-                            .delay(UnBlockOdometer.letterDelay(index: index, recording: rolledAway)),
-                        value: rolledAway
-                    )
             }
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
+        .task(id: rolledAway) {
+            if rolledAway {
+                splitLetters = true
+            } else if splitLetters {
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 480))
+                if !Task.isCancelled && !rolledAway { splitLetters = false }
+            }
+        }
     }
 }
 
