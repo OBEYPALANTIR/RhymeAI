@@ -141,7 +141,7 @@ internal fun BoxScope.RecordingReviewCard(service: VoiceMemoService, left: Boole
                         Text(it, color = danger)
                         // Stop has already published the file. A failed metadata write must
                         // never trap the writer in this modal.
-                        TextButton(onClick = review::dismissAfterFailure) { Text("Close review") }
+                        TextButton(onClick = ::dismiss) { Text("Close review") }
                     }
                     val playing = service.playingFile == memo.file
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,

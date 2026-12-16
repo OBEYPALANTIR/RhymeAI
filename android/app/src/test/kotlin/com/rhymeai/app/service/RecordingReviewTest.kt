@@ -66,7 +66,7 @@ class RecordingReviewTest {
             ?.let { TrashedVoiceMemo(it, "song", memo.displayName, 456, memo.durationMs) }
 
     @Test fun savedTakeUsesCommittedNameAndCannotBeUndone() = runTest {
-        val review = RecordingReview(this)
+        val review = RecordingReview(this) {}
         val take = publishedTake()
         review.open(take)
         review.finishReview(" Bridge ", false, ::rename, ::trash)
@@ -84,7 +84,7 @@ class RecordingReviewTest {
     }
 
     @Test fun undoReopensRenamedAudioAndExpiredUndoLeavesItInTrash() = runTest {
-        val review = RecordingReview(this)
+        val review = RecordingReview(this) {}
         val take = publishedTake()
         review.open(take)
         review.finishReview("Bridge", true, ::rename, ::trash)
@@ -116,7 +116,8 @@ class RecordingReviewTest {
     }
 
     @Test fun failedRenameOrTrashKeepsTheReviewAndAudioAvailable() = runTest {
-        val review = RecordingReview(this)
+        var playing = true
+        val review = RecordingReview(this) { playing = false }
         val take = publishedTake()
         review.open(take)
         review.finishReview("Bridge", true, { _, _ -> null }, { fail("Cannot trash after failed rename") })
@@ -129,7 +130,26 @@ class RecordingReviewTest {
         assertSame(take, review.take)
         assertNull(review.notice)
         assertEquals("audio bytes", take.memo.file.readText())
+        assertFalse(playing)
+        playing = true
         review.dismissAfterFailure()
+        assertFalse(playing)
         assertNull(review.take)
+    }
+
+    @Test fun failedUndoLeavesAudioInTrashAndNeverReopensTheCard() = runTest {
+        val review = RecordingReview(this) {}
+        review.open(publishedTake())
+        review.finishReview("Bridge", true, ::rename, ::trash)
+        runCurrent()
+        val notice = assertNotNull(review.notice)
+        review.undoReviewDelete(notice) { false }
+        runCurrent()
+        assertNotNull(review.error)
+        assertNull(review.take)
+        advanceUntilIdle()
+        assertFalse(review.busy)
+        assertNull(review.notice)
+        assertEquals("audio bytes", assertNotNull(notice.trash).file.readText())
     }
 }

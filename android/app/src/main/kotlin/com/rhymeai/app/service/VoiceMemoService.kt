@@ -66,7 +66,10 @@ internal data class ReviewNotice(val take: RecordingReviewSnapshot, val trash: T
     val message get() = if (trash == null) "${take.name} saved to ${take.song}" else "${take.name} deleted"
 }
 
-internal class RecordingReview(private val scope: CoroutineScope) {
+internal class RecordingReview(
+    private val scope: CoroutineScope,
+    private val stopPlayback: () -> Unit
+) {
     var take by mutableStateOf<RecordingReviewSnapshot?>(null)
         private set
     var notice by mutableStateOf<ReviewNotice?>(null)
@@ -91,6 +94,7 @@ internal class RecordingReview(private val scope: CoroutineScope) {
     ) {
         val current = take ?: return
         if (busy) return
+        stopPlayback()
         busy = true
         error = null
         scope.launch {
@@ -150,7 +154,8 @@ internal class RecordingReview(private val scope: CoroutineScope) {
     }
 
     fun dismissAfterFailure() {
-        if (!busy && error != null) {
+        if (!busy && error != null && take != null) {
+            stopPlayback()
             take = null
             error = null
         }
@@ -274,10 +279,9 @@ class VoiceMemoService(private val context: Context) {
     // Recording review and metering
     // ---------------------------------------------------------------------------
 
-    internal val review = RecordingReview(scope)
+    internal val review = RecordingReview(scope, ::stopPlayback)
 
     internal fun finishReview(name: String, delete: Boolean) {
-        stopPlayback()
         review.finishReview(name, delete, ::renameMemo, ::trashMemo)
     }
 
@@ -874,7 +878,7 @@ class VoiceMemoService(private val context: Context) {
 
     fun seek(memo: VoiceMemo, positionMs: Long) {
         val target = positionMs.coerceIn(0, memo.durationMs.coerceAtLeast(0))
-        if (review.busy) return
+        if (review.busy || review.take?.memo?.file != memo.file) return
         if (playingFile == memo.file) {
             if (positionJob != null) player?.seekTo(target, MediaPlayer.SEEK_CLOSEST)
         } else {
