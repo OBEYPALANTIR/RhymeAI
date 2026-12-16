@@ -1764,6 +1764,12 @@ private fun SongLibraryPanel(
         selection = selection.filterTo(LinkedHashSet()) { it in liveIds }
         if (editId != null && editId !in liveIds) editId = null
         if (filterTag != null && projects.none { filterTag in it.tags }) filterTag = null
+        // A lifted song that left the library (sync, another window) lets go of the bin and the dim.
+        if (liftedId != null && liftedId !in liveIds) {
+            liftedId = null
+            dragOffset = Offset.Zero
+            dragMoved = false
+        }
     }
     LaunchedEffect(messageKey) {
         if (sheetMessage != null) {
@@ -2279,6 +2285,14 @@ private fun SongLibraryPanel(
                         .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }
                 )
             }
+            // The bin's place is measured even while it is hidden, so the first toss already knows where to fly.
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp)
+                    .size(StickyNote.TrashSizeDp.dp)
+                    .onGloballyPositioned { trashCenter = it.boundsInRoot().center }
+            )
             TrashDropTarget(
                 shown = trashShown,
                 hovering = pose?.hovering == true,
@@ -2286,7 +2300,6 @@ private fun SongLibraryPanel(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 20.dp)
-                    .onGloballyPositioned { trashCenter = it.boundsInRoot().center }
             )
 
             AnimatedVisibility(

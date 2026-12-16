@@ -474,9 +474,10 @@ class ProjectRepository internal constructor(
 
     /**
      * Applies [change] to each active song in [ids] in one write (Song Library title, note colour and tags).
-     * A song [change] leaves equal keeps its time; a changed one gets a real edit time that outranks its
-     * stored one, so the change wins the next merge (A37: it clears a repair). The id never changes.
-     * The editor's saved title follows a renamed selected song.
+     * A changed title, words or theme is an edit: it gets a real time that outranks the stored one, so it wins
+     * the next merge (A37: it clears a repair). Tags and colour alone keep the song's time, so an older copy
+     * recoloured offline never outranks words edited elsewhere; they travel with the song's next edit.
+     * The id never changes. The editor's saved title follows a renamed selected song.
      */
     suspend fun updateProjects(ids: Set<String>, now: Long, change: (SongProject) -> SongProject): List<SongProject> =
         projectSaveMutex.withLock {
@@ -487,7 +488,8 @@ class ProjectRepository internal constructor(
                 val next = active.map { current ->
                     if (current.id !in ids) return@map current
                     val changed = change(current).copy(id = current.id, updatedAt = current.updatedAt, precedenceRepaired = current.precedenceRepaired)
-                    if (changed == current) current
+                    val edited = changed.title != current.title || changed.lyrics != current.lyrics || changed.theme != current.theme
+                    if (!edited) changed
                     else changed.copy(updatedAt = maxOf(now, current.updatedAt + 1), precedenceRepaired = false)
                 }
                 if (next != active) prefs[PROJECTS_KEY] = explicitJson.encodeToString(next)

@@ -2,6 +2,7 @@ package com.rhymeai.app.data.sync
 
 import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.SongProject
+import com.rhymeai.app.data.model.SongTags
 import com.rhymeai.app.data.model.TrashedSongProject
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -218,9 +219,10 @@ object BackupManifest {
         theme = fields.string("theme"),
         updatedAt = fields.timeOrUnknown("updatedAt"),
         precedenceRepaired = fields.flag(PRECEDENCE_REPAIRED),
+        // Another writer's tags are normalized and de-duplicated, so each can be found and removed here.
         tags = fields.optionalArray(TAGS_KEY).map { tag ->
             tag.jsonPrimitive.also { require(it.isString) { "$TAGS_KEY must hold strings" } }.content
-        },
+        }.map(SongTags::normalize).filter { it.isNotEmpty() }.distinct(),
         noteColor = fields.optionalString(NOTE_COLOR_KEY)
     )
 

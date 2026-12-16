@@ -301,9 +301,9 @@ internal fun CustomizeSongSheet(
     var name by remember(project.id) { mutableStateOf(project.title) }
     val stored by rememberUpdatedState(project.title)
     val rename by rememberUpdatedState(onRename)
-    fun commitName() { if (name.trim() != stored) rename(name) }
+    fun commitName() { if (name.trim() != stored.trim()) rename(name) }
     // Leaving by Back, a scrim tap or another song still keeps the typed name.
-    DisposableEffect(project.id) { onDispose { if (name.trim() != stored) rename(name) } }
+    DisposableEffect(project.id) { onDispose { if (name.trim() != stored.trim()) rename(name) } }
     val swatch = NoteSwatch.forSong(project.id, project.noteColor)
     val colorScheme = MaterialTheme.colorScheme
     SheetSurface("Customize song", modifier) {
