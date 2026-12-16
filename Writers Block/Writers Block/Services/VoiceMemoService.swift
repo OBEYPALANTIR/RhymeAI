@@ -135,6 +135,20 @@ final class VoiceMemoService {
     /// Bumped whenever the recordings change (a take published, a deletion
     /// applied), so open lists reload.
     private(set) var publishedRevision = 0
+    /// The take just recorded and saved, waiting on the writer's review card: Save
+    /// keeps it under its name, Delete moves it to the Trash with Undo.
+    private(set) var pendingReview: RecordingReviewSnapshot?
+    /// The take the review card last deleted, restorable by Undo until another
+    /// review replaces it.
+    private(set) var deletedReview: (snapshot: RecordingReviewSnapshot, trashed: TrashedVoiceMemo)?
+    /// Whether a stopped take opens the review card. The Mac workspace has no card.
+    @ObservationIgnored var offersReview: Bool = {
+        #if os(macOS)
+        false
+        #else
+        true
+        #endif
+    }()
 
     struct PendingTake: Equatable {
         /// The take folder's name: the recording id it is published under, fixed
@@ -197,6 +211,13 @@ final class VoiceMemoService {
     @ObservationIgnored private var elapsedTimer: Timer?
     // Separate metering timer so elapsed-clock updates do not drive dB reads.
     @ObservationIgnored private var meteringTimer: Timer?
+    /// The take's normalised levels and its linear peak, kept for the review waveform.
+    @ObservationIgnored private var takeLevels: [Float] = []
+    @ObservationIgnored private var takePeak: Double = 0
+    /// Review cards for stopped takes, by take id, until their recording is published.
+    @ObservationIgnored private var reviewDrafts: [String: RecordingReviewDraft] = [:]
+    /// Where a review's playback starts once its player is up.
+    @ObservationIgnored private var pendingSeek: (url: URL, time: TimeInterval)?
     /// The memo playing or paused; observed so its row shows the position.
     private var activePlayURL: URL?
     @ObservationIgnored private var delegateForwarder: VoiceMemoDelegate?
@@ -512,14 +533,22 @@ final class VoiceMemoService {
 
     /// Moves a trashed recording back to its song; it keeps its id and file name (A36).
     func restoreTrashedMemo(_ trashed: TrashedVoiceMemo) {
+        restoreTrashed(trashed)
+    }
+
+    /// The same, returning where the recording is now (nil when it could not be restored).
+    @discardableResult
+    private func restoreTrashed(_ trashed: TrashedVoiceMemo) -> URL? {
         stopPlayback(ifPlayingAnyOf: [trashed.url])
         do {
             guard let publisher else { throw RecordingLibraryError.unavailable }
-            _ = try publisher.untrashRecording(trashed)
+            let restored = try publisher.untrashRecording(trashed)
             RecordingFiles.cleanUpEmptyTrashFolder(trashed.url.deletingLastPathComponent())
             onFilesChanged?()
+            return restored
         } catch {
             lastError = "Couldn't restore recording: \(error.localizedDescription)"
+            return nil
         }
     }
 
@@ -673,6 +702,8 @@ final class VoiceMemoService {
         currentTake = VoiceMemoTake(projectId: projectId, startedAt: now())
         notice = nil
         isRecording = true
+        takeLevels = []
+        takePeak = 0
 
         // Update the elapsed clock once per displayed second; the UI formats it
         // as mm:ss, so sub-second updates redraw the same text. It counts the
@@ -692,11 +723,13 @@ final class VoiceMemoService {
             guard let self, !self.isInterrupted else { return }
             self.audioRecorder?.updateMeters()
             let dB = self.audioRecorder?.averagePower(forChannel: 0) ?? -60
+            let peakDB = self.audioRecorder?.peakPower(forChannel: 0) ?? -160
             let raw = (dB + 60.0) / 60.0
             let clamped = max(0, min(1, raw))
             Task { @MainActor [weak self] in
                 guard let self, self.isRecording, !self.isInterrupted else { return }
                 self.averagePowerNormalized = Float(clamped)
+                self.recordLevel(Float(clamped), peakDecibels: Double(peakDB))
             }
         }
     }
@@ -732,9 +765,21 @@ final class VoiceMemoService {
     func stopRecording() {
         audioIntentRevision &+= 1
         let shouldDeactivateSession = audioRecorder != nil || recordingActivationRevision != nil
-        if let recorder = audioRecorder, let projectId = currentTake?.projectId {
-            finishing = (recorder, projectId, delegateForwarder)
+        if let recorder = audioRecorder, let take = currentTake {
+            finishing = (recorder, take.projectId, delegateForwarder)
+            if offersReview {
+                let takeId = recorder.url.deletingLastPathComponent().lastPathComponent
+                reviewDrafts[takeId] = RecordingReviewDraft(
+                    projectId: take.projectId,
+                    recordedAt: now(),
+                    duration: take.elapsed(at: now()),
+                    levels: takeLevels,
+                    peak: takePeak
+                )
+            }
         }
+        takeLevels = []
+        takePeak = 0
         audioRecorder = nil
         currentTake = nil
         finishing?.recorder.stop()
@@ -982,6 +1027,10 @@ final class VoiceMemoService {
         let forwarder = VoiceMemoDelegate(service: self)
         delegateForwarder = forwarder
         player.delegate = forwarder
+        if let seek = pendingSeek, seek.url == url {
+            player.currentTime = min(max(0, seek.time), player.duration)
+        }
+        pendingSeek = nil
         guard player.play() else {
             failToStartPlayback()
             return
@@ -1041,7 +1090,92 @@ final class VoiceMemoService {
         if hadPlayback { sessionTransitions.deactivate() }
     }
 
-    // MARK: - Delete
+    // MARK: - Review card
+
+    /// One metering tick of the take: its level for the waveform, its peak for the chip.
+    private func recordLevel(_ level: Float, peakDecibels: Double) {
+        takeLevels.append(level)
+        takePeak = max(takePeak, pow(10, min(0, peakDecibels) / 20))
+    }
+
+    /// Opens the review card on a saved take; a take deleted earlier can no longer be undone.
+    func presentReview(_ snapshot: RecordingReviewSnapshot) {
+        deletedReview = nil
+        pendingSeek = nil
+        pendingReview = snapshot
+    }
+
+    /// Plays the reviewed take from `position`, or pauses it while it plays.
+    func toggleReviewPlayback(from position: TimeInterval) {
+        guard let review = pendingReview else { return }
+        if activePlayURL == review.url, audioPlayer != nil {
+            if !isPlaying { seekReview(to: position) }
+            togglePlayback(url: review.url)
+            return
+        }
+        let start = position >= review.duration - 0.05 ? 0 : position
+        pendingSeek = (review.url, start)
+        togglePlayback(url: review.url)
+        if pendingPlayURL != review.url { pendingSeek = nil }
+    }
+
+    /// Moves the reviewed take's playback (playing or paused) to `time`.
+    func seekReview(to time: TimeInterval) {
+        guard let review = pendingReview else { return }
+        if activePlayURL == review.url, let audioPlayer {
+            audioPlayer.currentTime = min(max(0, time), audioPlayer.duration)
+        } else if pendingPlayURL == review.url {
+            pendingSeek = (review.url, time)
+        }
+    }
+
+    /// Keeps the reviewed take under `name` (its "Take N" when left alone) and closes the card.
+    /// Returns the name it was saved under, or nil when there was nothing to review.
+    @discardableResult
+    func saveReview(name: String) -> String? {
+        guard let review = pendingReview else { return nil }
+        stopPlayback(ifPlayingAnyOf: [review.url])
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? review.name : trimmed
+        do {
+            try renameMemo(at: review.url, to: finalName)
+        } catch {
+            lastError = "Couldn't rename the recording: \(error.localizedDescription)"
+        }
+        pendingReview = nil
+        return finalName
+    }
+
+    /// Moves the reviewed take to the Trash and closes the card; `undoDeletedReview`
+    /// brings it back. Returns false (the card stays) when the take could not be trashed.
+    @discardableResult
+    func deleteReview(name: String) -> Bool {
+        guard var review = pendingReview else { return false }
+        guard let trashed = trashMemo(at: review.url, projectId: review.projectId) else { return false }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { review.name = trimmed }
+        pendingReview = nil
+        pendingSeek = nil
+        deletedReview = (review, trashed)
+        return true
+    }
+
+    /// Restores the take the review card deleted and opens its card again.
+    @discardableResult
+    func undoDeletedReview() -> Bool {
+        guard let deleted = deletedReview else { return false }
+        deletedReview = nil
+        guard let restored = restoreTrashed(deleted.trashed) else { return false }
+        var snapshot = deleted.snapshot
+        snapshot.url = restored
+        presentReview(snapshot)
+        return true
+    }
+
+    /// The Undo window passed: the deleted take stays in the Trash.
+    func forgetDeletedReview() {
+        deletedReview = nil
+    }
 
     // MARK: - Rename
 
@@ -1068,6 +1202,7 @@ final class VoiceMemoService {
             try RecordingFiles.writeFinishedMarker(finishedAt, in: folder)
         } catch {
             lastError = "Couldn't finish saving the recording. It is kept on this device; \(PlatformWording.tapLowercase) Retry to save it."
+            reviewDrafts[folder.lastPathComponent] = nil
             onTakeFinished?(projectId, false)
             refreshPendingTakes()
             return
@@ -1135,10 +1270,11 @@ final class VoiceMemoService {
     private func publish(_ take: PendingTake) {
         guard case .finished(let finishedAt) = take.state else { return }
         let staged = take.audio ?? take.folder.appendingPathComponent("missing.m4a")
+        let published: URL
         do {
             // The take's name for the user is its finish time; its file becomes `<id>.m4a`.
             guard let publisher else { throw RecordingLibraryError.unavailable }
-            _ = try publisher.publishFinished(staged, projectId: take.projectId, preferredName: "\(finishedAt.epochMilliseconds).\(staged.pathExtension.lowercased())",
+            published = try publisher.publishFinished(staged, projectId: take.projectId, preferredName: "\(finishedAt.epochMilliseconds).\(staged.pathExtension.lowercased())",
                                               origin: .recorded, id: take.id, finishedAt: finishedAt)
         } catch RecordingLibraryError.busy {
             // Another recordings change holds the library: the take waits (its marker is
@@ -1148,16 +1284,21 @@ final class VoiceMemoService {
         } catch RecordingLibraryError.takeMissing {
             // Neither a row nor its audio: definitively nothing to save.
             markFailed(take)
+            reviewDrafts[take.id] = nil
             onTakeFinished?(take.projectId, false)
             return
         } catch {
             // Before or after the move, the take keeps its marker and waits; a retry
             // resolves it by id.
             lastError = "Couldn't save the recording: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) It is kept on this device; \(PlatformWording.tapLowercase) Retry to save it."
+            reviewDrafts[take.id] = nil
             onTakeFinished?(take.projectId, false)
             return
         }
         forget(take)
+        if let draft = reviewDrafts.removeValue(forKey: take.id) {
+            presentReview(draft.snapshot(id: take.id, url: published))
+        }
         publishedRevision &+= 1
         onTakeFinished?(take.projectId, true)
         onFilesChanged?()
@@ -1209,6 +1350,7 @@ final class VoiceMemoService {
             publishRecording(recorder.url, projectId: finished.projectId)
         } else {
             lastError = "The recording could not be finished. Its audio was kept on this device and was not added to the song."
+            reviewDrafts[recorder.url.deletingLastPathComponent().lastPathComponent] = nil
             onTakeFinished?(finished.projectId, false)
         }
         releaseFinishWaiters()
@@ -1231,6 +1373,76 @@ final class VoiceMemoService {
         elapsedTimer?.invalidate()
         meteringTimer?.invalidate()
         for observer in systemObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
+// MARK: - Review card snapshot
+
+/// A stopped take as its review card shows it: name, when and where it was
+/// recorded, its length, its loudest moment and a 44-bar waveform.
+struct RecordingReviewSnapshot: Equatable, Identifiable {
+    /// The recording id (the take folder's name).
+    let id: String
+    let projectId: String
+    /// The published audio file.
+    var url: URL
+    /// "Take N" until the writer renames it.
+    var name: String
+    let recordedAt: Date
+    let duration: TimeInterval
+    /// The take's peak in dBFS, rounded.
+    let peakDecibels: Int
+    /// `waveformBarCount` heights in 0.06...1.
+    let waveform: [Double]
+
+    nonisolated static let waveformBarCount = 44
+
+    /// The take's metering samples (0...1) bucketed into `count` bars: each bar is
+    /// its bucket's loudest sample, square-rooted so quiet passages still read,
+    /// with a floor so silence keeps a visible tick.
+    nonisolated static func waveformBars(from samples: [Float], count: Int = waveformBarCount) -> [Double] {
+        guard count > 0 else { return [] }
+        let source = samples.isEmpty ? [Float(0.05)] : samples
+        return (0..<count).map { index in
+            let start = index * source.count / count
+            let end = max(start + 1, (index + 1) * source.count / count)
+            let bucketMax = source[start..<min(end, source.count)].max() ?? 0
+            return max(0.06, Double(max(0, bucketMax)).squareRoot())
+        }
+    }
+
+    /// A linear peak (0...1) in whole dBFS, floored at 0.02 (about -34 dB).
+    nonisolated static func peakDecibels(_ peak: Double) -> Int {
+        Int((20 * log10(max(0.02, peak))).rounded())
+    }
+
+    /// "Take N", where N counts the recordings in the take's song folder, itself included.
+    nonisolated static func takeName(for published: URL) -> String {
+        let files = (try? FileManager.default.contentsOfDirectory(at: published.deletingLastPathComponent(), includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        let count = files.filter { RecordingFiles.supportedAudioExtensions.contains($0.pathExtension.lowercased()) }.count
+        return "Take \(max(1, count))"
+    }
+}
+
+/// What a stopped take leaves for its review card until it is published.
+struct RecordingReviewDraft {
+    let projectId: String
+    let recordedAt: Date
+    let duration: TimeInterval
+    let levels: [Float]
+    let peak: Double
+
+    func snapshot(id: String, url: URL) -> RecordingReviewSnapshot {
+        RecordingReviewSnapshot(
+            id: id,
+            projectId: projectId,
+            url: url,
+            name: RecordingReviewSnapshot.takeName(for: url),
+            recordedAt: recordedAt,
+            duration: duration,
+            peakDecibels: RecordingReviewSnapshot.peakDecibels(peak),
+            waveform: RecordingReviewSnapshot.waveformBars(from: levels)
+        )
     }
 }
 
