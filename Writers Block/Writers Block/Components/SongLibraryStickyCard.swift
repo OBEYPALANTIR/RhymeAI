@@ -48,6 +48,7 @@ private struct NoteHold: UIGestureRecognizerRepresentable {
 
 struct SongLibraryStickyCard: View {
     let song: SongProject
+    let isCurrent: Bool
     let selecting: Bool
     let selected: Bool
     let target: CGPoint
@@ -58,6 +59,8 @@ struct SongLibraryStickyCard: View {
     let customize: () -> Void
     let trash: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var center = CGPoint.zero
     private let ink = Color(hex: 0x1a1917)
     private let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6,
@@ -65,29 +68,32 @@ struct SongLibraryStickyCard: View {
 
     private var paper: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(song.libraryTitle).font(.system(size: 17, weight: .heavy))
+            Text(song.libraryTitle).font(.headline.weight(.heavy))
             Text(String(song.lyrics.split(whereSeparator: \.isNewline).first ?? ""))
-                .font(.system(size: 13)).padding(.top, 4)
+                .font(.footnote).padding(.top, 4)
             Text(song.tags.map { "#\($0)" }.joined(separator: "  "))
-                .font(.system(size: 11, weight: .bold)).opacity(0.62).padding(.top, 6)
+                .font(.caption2.bold()).opacity(0.8).padding(.top, 6)
             Spacer(minLength: 2)
             Text(song.updatedAt, format: .dateTime.month(.abbreviated).day().year())
             Text("\(SyllableCounter.wordCount(song.lyrics)) words")
         }
-        .lineLimit(1)
-        .font(.system(size: 11))
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+        .font(.caption2)
         .padding(.horizontal, 16).padding(.top, 30).padding(.bottom, 12)
         .frame(maxWidth: .infinity, minHeight: 142, alignment: .leading)
         .background(song.swatch.color)
         .overlay(alignment: .topTrailing) {
-            Circle().frame(width: 9, height: 9).padding(.top, 12).padding(.trailing, 14)
+            if isCurrent {
+                Circle().frame(width: 9, height: 9).padding(.top, 12).padding(.trailing, 14)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay(alignment: .topLeading) {
             if selecting {
                 Circle().fill(selected ? ink : .white.opacity(0.35))
                     .overlay { Circle().strokeBorder(ink.opacity(0.55), lineWidth: 2) }
                     .overlay {
-                        if selected { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
+                        if selected { Image(systemName: "checkmark").resizable().scaledToFit().padding(5).foregroundStyle(.white) }
                     }
                     .frame(width: 22, height: 22).padding(.top, 9).padding(.leading, 10)
             }
@@ -118,9 +124,9 @@ struct SongLibraryStickyCard: View {
             }
             .clipShape(Crumple(amount: fold, seed: seed))
             .overlay {
-                if selected && !tossing { shape.stroke(Color(hex: 0xf6f2e8), lineWidth: 3).padding(-4) }
+                if selected && !tossing { shape.stroke(appearance.palette.action, lineWidth: 3).padding(-4) }
             }
-            .shadow(color: .black.opacity(held ? 0.6 : 0.45), radius: held ? 18 : 7, y: held ? 18 : 6)
+            .shadow(color: appearance.palette.shadowInk.opacity(held ? 0.5 : 0.22), radius: held ? 18 : 7, y: held ? 18 : 6)
             .scaleEffect(reduced ? 1 : tossing ? (crumpled ? 0.18 : 0.12) : scale)
             .rotationEffect(.degrees(reduced ? 0 : tossing ? (crumpled ? 320 : 24) : Double(tilt)))
             .offset(tossing && !reduced ? delta : offset)
@@ -139,6 +145,7 @@ struct SongLibraryStickyCard: View {
             .gesture(NoteHold(enabled: !selecting, handle: handle))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(isCurrent ? "Currently open" : "")
             .accessibilityAction { tap() }
             .accessibilityAction(named: "Customize", customize)
             .accessibilityAction(named: "Move to Trash", trash)
@@ -218,6 +225,7 @@ private struct Creases: View {
 struct LibraryTrashTarget: View {
     let hover: Bool
     let gulp: Bool
+    @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -234,10 +242,10 @@ struct LibraryTrashTarget: View {
                 .rotationEffect(.degrees(hover && !reduced ? -28 : 0), anchor: UnitPoint(x: 0.21, y: 0.33))
         }
         .frame(width: 24, height: 24).scaleEffect(1.25)
-        .foregroundStyle(Color(hex: hover ? 0x1a0f0e : 0xff8a80))
+        .foregroundStyle(hover ? appearance.palette.canvas : appearance.palette.error)
         .frame(width: 72, height: 72)
-        .background(Color(hex: hover ? 0xff6b5e : 0x2b2b28), in: Circle())
-        .shadow(color: .black.opacity(0.55), radius: 11, y: 8)
+        .background(hover ? appearance.palette.error : appearance.palette.surfaceHigh, in: Circle())
+        .shadow(color: appearance.palette.shadowInk.opacity(0.35), radius: 11, y: 8)
         .scaleEffect(hover && !reduced ? 1.18 : 1)
         .animation(reduced ? nil : .timingCurve(0.2, 0.9, 0.3, 1.05, duration: 0.26), value: hover)
         .keyframeAnimator(initialValue: 1.0, trigger: gulp) { view, scale in

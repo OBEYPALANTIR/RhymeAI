@@ -34,25 +34,55 @@ struct SongLibraryFeatherMenu: View {
     let perform: (LibraryAction) -> Void
     @AppStorage(DominantHand.storageKey) private var hand = DominantHand.right.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AccessibilityFocusState private var focused: LibraryAction?
     private var left: Bool { DominantHand.resolve(hand) == .left }
 
     var body: some View {
-        ZStack {
-            ForEach(LibraryAction.allCases, id: \.self) { action in
-                arm(action)
+        // The radial labels have fixed clearance between adjacent arms.
+        let stacked = dynamicTypeSize > .large
+        VStack(alignment: left ? .leading : .trailing, spacing: 12) {
+            if stacked && open {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(LibraryAction.allCases, id: \.self) { action in
+                            Button {
+                                open = false
+                                perform(action)
+                            } label: {
+                                Label(action.title, systemImage: action.icon)
+                                    .font(.headline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
+                            .accessibilityFocused($focused, equals: action)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .foregroundStyle(appearance.palette.primaryInk)
+                .background(appearance.palette.surfaceHigh, in: RoundedRectangle(cornerRadius: 20))
             }
-            Button { open.toggle() } label: {
-                Quill().fill(Color(hex: 0x121211))
-                    .frame(width: 72, height: 72)
-                    .background(Color(hex: 0xf6f2e8), in: Circle())
-                    .contentShape(Circle())
+            ZStack {
+                if !stacked {
+                    ForEach(LibraryAction.allCases, id: \.self) { action in
+                        arm(action)
+                    }
+                }
+                Button { open.toggle() } label: {
+                    Quill().fill(appearance.palette.onAction)
+                        .frame(width: 72, height: 72)
+                        .background(appearance.palette.action, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(FeatherPress(reduced: reduced))
+                .accessibilityLabel(open ? "Close new menu" : "New")
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
             }
-            .buttonStyle(FeatherPress(reduced: reduced))
-            .accessibilityLabel(open ? "Close new menu" : "New")
-            .accessibilityValue(open ? "Expanded" : "Collapsed")
         }
-        .shadow(color: .black.opacity(0.45), radius: 7, y: 6)
+        .shadow(color: appearance.palette.shadowInk.opacity(0.25), radius: 7, y: 6)
         .padding(.horizontal, 23)
         .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
         .environment(\.layoutDirection, .leftToRight)
@@ -77,17 +107,19 @@ struct SongLibraryFeatherMenu: View {
             perform(action)
         } label: {
             Image(systemName: action.icon)
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(Color(hex: 0x121211))
+                .font(.title2.weight(.medium))
+                .foregroundStyle(appearance.palette.onAction)
                 .frame(width: 56, height: 56)
-                .background(Color(hex: 0xf6f2e8), in: Circle())
+                .background(appearance.palette.action, in: Circle())
                 .contentShape(Circle())
                 .opacity(open ? 1 : 0)
                 .animation(reduced ? fade : (open ? .easeInOut(duration: 0.16) : close).delay(delay), value: open)
                 .overlay(alignment: action == .newSong ? .center : left ? .leading : .trailing) {
                     Text(action.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0xf6f2e8))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.palette.action)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(appearance.palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                         .fixedSize()
                         .offset(x: action == .newSong ? 0 : left ? 66 : -66, y: action == .newSong ? -46 : 0)
                         .opacity(open ? 1 : 0)
