@@ -3110,7 +3110,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun moveProjectsToTrash(ids: List<String>, onCommitted: (List<String>) -> Unit = {}) {
         if (ids.isEmpty() || restoringDraft || savingBeforeNavigation) return onCommitted(emptyList())
         if (currentProjectId in ids) {
-            flushCurrentDraft { moveSavedProjectsToTrash(ids, onCommitted) }
+            // The open song's draft is saved first. A flush that fails (or is overtaken) never runs the move,
+            // so once it settles without starting it, the library hears that nothing moved and shows the notes again.
+            var moveStarted = false
+            flushCurrentDraft {
+                moveStarted = true
+                moveSavedProjectsToTrash(ids, onCommitted)
+            }
+            viewModelScope.launch {
+                delay(50)
+                while (savingBeforeNavigation || editorHeld || restoringDraft) delay(50)
+                if (!moveStarted) onCommitted(emptyList())
+            }
         } else {
             moveSavedProjectsToTrash(ids, onCommitted)
         }
@@ -3161,9 +3172,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun updateSongMetadata(ids: Set<String>, change: (SongProject) -> SongProject) {
         if (ids.isEmpty() || restoringDraft) return
+        // Only a rename touches the editor: a colour or tag change leaves an unsaved typed title alone.
         currentProjectId?.takeIf { it in ids }?.let { id ->
-            projects.firstOrNull { it.id == id }?.let { change(it).title }
-                ?.let(::sanitizedTitle)?.takeIf { it != title }?.let(::onTitleChanged)
+            val stored = projects.firstOrNull { it.id == id } ?: return@let
+            val renamed = change(stored).title
+            if (renamed != stored.title && sanitizedTitle(renamed) != title) onTitleChanged(renamed)
         }
         viewModelScope.launch {
             try {
@@ -3192,7 +3205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tag.isEmpty()) return
         updateSongMetadata(ids) { song ->
             if (add) song.copy(tags = if (tag in song.tags) song.tags else song.tags + tag)
-            else song.copy(tags = song.tags - tag)
+            else song.copy(tags = song.tags.filterNot { it == tag })
         }
     }
 

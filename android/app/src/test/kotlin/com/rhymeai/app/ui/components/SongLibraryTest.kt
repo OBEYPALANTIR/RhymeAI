@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -227,7 +228,7 @@ class SongLibraryTest {
     }
 
     @Test
-    fun metadataEditsBumpOnlyChangedSongsAndBulkTrashMovesThemTogether() = runBlocking {
+    fun onlyRenamesBumpTimeAndBulkTrashMovesSongsTogether() = runBlocking {
         val directory = kotlin.io.path.createTempDirectory("rhymeai-library").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(directory, "library.preferences_pb") }
@@ -235,16 +236,19 @@ class SongLibraryTest {
             val repository = ProjectRepository(dataStore, NoKeys)
             repository.saveProjects(listOf(song("a", updatedAt = 10L), song("b", "ballad", updatedAt = 20L), song("c", updatedAt = 30L)))
 
+            // Tags and colour keep the song's time, so they never outrank words edited on another device.
             val tagged = repository.updateProjects(setOf("a", "b"), now = 15L) { it.copy(tags = (it.tags + "ballad").distinct()) }
             val byId = tagged.associateBy { it.id }
             assertEquals(listOf("ballad"), byId.getValue("a").tags)
-            assertEquals(15L, byId.getValue("a").updatedAt)
-            // b already had the tag: unchanged, so its time stays.
+            assertEquals(10L, byId.getValue("a").updatedAt)
             assertEquals(20L, byId.getValue("b").updatedAt)
-            // An edit never goes back in time, even with a clock behind the stored time.
-            val recoloured = repository.updateProjects(setOf("c"), now = 1L) { it.copy(noteColor = NoteSwatch.Rose.hex, id = "ignored") }
-            assertEquals(31L, recoloured.single { it.id == "c" }.updatedAt)
+            val recoloured = repository.updateProjects(setOf("c"), now = 99L) { it.copy(noteColor = NoteSwatch.Rose.hex, id = "ignored") }
+            assertEquals(30L, recoloured.single { it.id == "c" }.updatedAt)
             assertEquals(NoteSwatch.Rose.hex, recoloured.single { it.id == "c" }.noteColor)
+            assertEquals(NoteSwatch.Rose.hex, repository.projectsFlow.first().single { it.id == "c" }.noteColor)
+            // A rename is an edit and never goes back in time, even with a clock behind the stored time.
+            val renamed = repository.updateProjects(setOf("c"), now = 1L) { it.copy(title = "Renamed") }
+            assertEquals(31L, renamed.single { it.id == "c" }.updatedAt)
 
             val moved = repository.moveProjectsToTrash(listOf("c", "a", "missing"), now = 50L)!!
             assertEquals(listOf("b"), moved.projects.map { it.id })
