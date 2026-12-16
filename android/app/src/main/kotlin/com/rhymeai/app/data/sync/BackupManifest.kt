@@ -51,6 +51,8 @@ object BackupManifest {
     const val DAMAGED_MESSAGE = "Backup file is damaged; it was not merged."
     const val ONE_LINERS_KEY = "oneLiners"
     const val TRASHED_ONE_LINERS_KEY = "trashedOneLiners"
+    const val TAGS_KEY = "tags"
+    const val NOTE_COLOR_KEY = "noteColor"
 
     private val sha256Pattern = Regex("[0-9a-f]{64}")
     private val integerPattern = Regex("-?(0|[1-9][0-9]*)")
@@ -203,6 +205,10 @@ object BackupManifest {
         put("theme", project.theme)
         put("updatedAt", project.updatedAt)
         if (project.precedenceRepaired) put(PRECEDENCE_REPAIRED, true)
+        // Song Library tags and note colour: written only when set, so a song without them is
+        // byte-identical to one written before they existed (shared/fixtures/sync-manifest-v4.json).
+        if (project.tags.isNotEmpty()) putJsonArray(TAGS_KEY) { project.tags.forEach { add(JsonPrimitive(it)) } }
+        project.noteColor?.let { put(NOTE_COLOR_KEY, it) }
     }
 
     private fun projectFrom(fields: JsonObject) = SongProject(
@@ -211,7 +217,11 @@ object BackupManifest {
         lyrics = fields.string("lyrics"),
         theme = fields.string("theme"),
         updatedAt = fields.timeOrUnknown("updatedAt"),
-        precedenceRepaired = fields.flag(PRECEDENCE_REPAIRED)
+        precedenceRepaired = fields.flag(PRECEDENCE_REPAIRED),
+        tags = fields.optionalArray(TAGS_KEY).map { tag ->
+            tag.jsonPrimitive.also { require(it.isString) { "$TAGS_KEY must hold strings" } }.content
+        },
+        noteColor = fields.optionalString(NOTE_COLOR_KEY)
     )
 
     /**

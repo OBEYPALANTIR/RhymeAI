@@ -12,6 +12,7 @@ verification notes describe the builds tested at the time.
 - iOS and iPadOS accept file drops in the editor and library. iPad hardware keyboard commands cover new songs, One Liners, Focus, Song Notebook, suggestions, Word Inspector and text zoom.
 - Android Song Notebook accepts a typed alternate in “Keep a line for later” even without a selection. Word Inspector offers “Settings” to recover from missing AI setup.
 - Empty song Trash reads “No songs in Trash.” Android now draws the insertion highlight with a 45% border around its 12% fill.
+- Known difference: the Android Song Library is a sticky-note grid with `#tag` filter chips, six note colours (Butter, Sage, Sky, Apricot, Lilac, Rose; a song without one gets a fixed colour from an FNV-1a hash of its id), hold-to-trash with Undo, multi-select Tag/Edit/Delete and a feather fan-out for New Song, Import Song, Template and One Liners. Apple keeps its list drawer and has no song tags or note colours yet. The v4 backup manifest carries a song's `tags` (array of strings) and `noteColor` (hex string) only when set, so a song without them is byte-identical to before; Apple reads such manifests (unknown keys are ignored) but does not write them back, so a backup made on Apple drops them.
 
 ## Provider and key handling
 

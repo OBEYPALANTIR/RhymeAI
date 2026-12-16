@@ -437,22 +437,30 @@ class ProjectRepository internal constructor(
 
     data class TrashPurge(val trashedProjects: List<TrashedSongProject>, val purgedIds: List<String>)
 
-    suspend fun moveProjectToTrash(id: String, now: Long): TrashTransition? = projectSaveMutex.withLock {
+    suspend fun moveProjectToTrash(id: String, now: Long): TrashTransition? = moveProjectsToTrash(listOf(id), now)
+
+    /**
+     * Moves every active song in [ids] to Trash in one write (the Song Library's multi-select Delete), in
+     * [ids] order at the top of Trash. Ids no longer active are skipped; null when none of them is.
+     */
+    suspend fun moveProjectsToTrash(ids: List<String>, now: Long): TrashTransition? = projectSaveMutex.withLock {
         var committed: TrashTransition? = null
         dataStore.edit { prefs ->
             val active = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
             val trash = trashedProjectsStore.decode(prefs[TRASHED_PROJECTS_KEY] ?: "[]")
-            val project = active.firstOrNull { it.id == id } ?: return@edit
+            val moving = ids.distinct().mapNotNull { id -> active.firstOrNull { it.id == id } }
+            if (moving.isEmpty()) return@edit
             // A repeated id is refused before anything is written: the move would drop every other copy's words.
-            if (active.count { it.id == id } > 1) throw SameIdActiveCopiesException(id)
-            val nextActive = active.filterNot { it.id == id }
-            val nextTrash = listOf(TrashedSongProject(project, now, now + TRASH_RETENTION_MILLIS)) +
-                trash.filterNot { it.project.id == id }
-            val wasCurrent = prefs[CURRENT_PROJECT_ID_KEY] == id
+            moving.forEach { project -> if (active.count { it.id == project.id } > 1) throw SameIdActiveCopiesException(project.id) }
+            val movingIds = moving.map { it.id }.toSet()
+            val nextActive = active.filterNot { it.id in movingIds }
+            val nextTrash = moving.map { TrashedSongProject(it, now, now + TRASH_RETENTION_MILLIS) } +
+                trash.filterNot { it.project.id in movingIds }
+            val wasCurrent = prefs[CURRENT_PROJECT_ID_KEY] in movingIds
             prefs[PROJECTS_KEY] = explicitJson.encodeToString(nextActive)
             prefs[TRASHED_PROJECTS_KEY] = explicitJson.encodeToString(nextTrash)
             prefs[PENDING_RECORDING_DELETIONS_KEY] =
-                (prefs[PENDING_RECORDING_DELETIONS_KEY] ?: emptySet()) - id
+                (prefs[PENDING_RECORDING_DELETIONS_KEY] ?: emptySet()) - movingIds
             if (wasCurrent) {
                 prefs.remove(CURRENT_PROJECT_ID_KEY)
                 prefs[CURRENT_TITLE_KEY] = ""
@@ -463,6 +471,32 @@ class ProjectRepository internal constructor(
         }
         committed
     }
+
+    /**
+     * Applies [change] to each active song in [ids] in one write (Song Library title, note colour and tags).
+     * A song [change] leaves equal keeps its time; a changed one gets a real edit time that outranks its
+     * stored one, so the change wins the next merge (A37: it clears a repair). The id never changes.
+     * The editor's saved title follows a renamed selected song.
+     */
+    suspend fun updateProjects(ids: Set<String>, now: Long, change: (SongProject) -> SongProject): List<SongProject> =
+        projectSaveMutex.withLock {
+            var committed: List<SongProject>? = null
+            dataStore.edit { prefs ->
+                val active = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
+                ids.forEach { id -> if (active.count { it.id == id } > 1) throw SameIdActiveCopiesException(id) }
+                val next = active.map { current ->
+                    if (current.id !in ids) return@map current
+                    val changed = change(current).copy(id = current.id, updatedAt = current.updatedAt, precedenceRepaired = current.precedenceRepaired)
+                    if (changed == current) current
+                    else changed.copy(updatedAt = maxOf(now, current.updatedAt + 1), precedenceRepaired = false)
+                }
+                if (next != active) prefs[PROJECTS_KEY] = explicitJson.encodeToString(next)
+                val selected = prefs[CURRENT_PROJECT_ID_KEY]
+                if (selected != null && selected in ids) next.firstOrNull { it.id == selected }?.let { prefs[CURRENT_TITLE_KEY] = it.title }
+                committed = next
+            }
+            checkNotNull(committed)
+        }
 
     suspend fun restoreTrashedProject(id: String, now: Long): TrashTransition? = projectSaveMutex.withLock {
         var committed: TrashTransition? = null
