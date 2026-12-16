@@ -1,6 +1,5 @@
 package com.rhymeai.app.ui.screens
 
-import androidx.compose.foundation.layout.RowScope
 import com.rhymeai.app.data.model.DominantHand
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import android.Manifest
@@ -17,12 +16,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -44,7 +40,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -68,15 +63,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FormatQuote
-import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,22 +91,19 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
@@ -130,7 +117,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -164,6 +150,9 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.rhymeai.app.ui.components.SongRecordingsDialog
+import com.rhymeai.app.ui.components.UnBlockRecordMorph
+import com.rhymeai.app.ui.components.MicPauseMorph
+import com.rhymeai.app.ui.components.RecordingReviewCard
 import com.rhymeai.app.R
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.AnnotatedString
@@ -177,7 +166,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.draw.drawBehind
@@ -218,17 +206,13 @@ import com.rhymeai.app.ui.components.syllableUnderlines
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.LocalAppAppearance
-import com.rhymeai.app.ui.theme.recordingAccentColor
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.LocalLyricSelectionBackground
-import com.rhymeai.app.ui.motion.LightRecordingVoiceBeamOptions
-import com.rhymeai.app.ui.motion.RecordingVoiceBeamOptions
 import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.motion.PunchUpPlasmaMath
 import com.rhymeai.app.ui.motion.RewriteHighlightColors
 import com.rhymeai.app.ui.motion.RewriteHighlightState
-import com.rhymeai.app.ui.motion.VoiceBeamOverlay
 import com.rhymeai.app.ui.motion.rememberRewriteGradientFloorProgress
 import com.rhymeai.app.ui.motion.rememberPunchUpPlasmaFrame
 import com.rhymeai.app.ui.motion.rememberPunchUpPlasmaPhase
@@ -557,7 +541,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     try {
                         runCatching {
                             val projectId = viewModel.ensureProjectForRecording()
-                            viewModel.voiceMemoService.startRecording(projectId)
+                            viewModel.voiceMemoService.startRecording(projectId) { viewModel.voiceMemoRecordingSongTitle }
                         }
                             .onSuccess { askToShowRecordingNotification() }
                             .onFailure {
@@ -612,7 +596,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 try {
                     runCatching {
                         val projectId = viewModel.ensureProjectForRecording()
-                        viewModel.voiceMemoService.startRecording(projectId)
+                        viewModel.voiceMemoService.startRecording(projectId) { viewModel.voiceMemoRecordingSongTitle }
                     }
                         .onSuccess { askToShowRecordingNotification() }
                         .onFailure {
@@ -970,32 +954,12 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                             extra = DesignTokens.Rhythm.section,
                             horizontalAlignment = chromeSide(viewModel.dominantHand)
                         ) {
-                            // Live amplitude polled at ~30 Hz into a plain array so VoiceBeam
-                            // samples fresh mic levels each frame without triggering recomposition.
-                            // Pauses when the floating chrome hides or the activity leaves RESUMED.
-                            val liveAmplitude = remember { floatArrayOf(0f) }
                             val lifecycleOwner = LocalLifecycleOwner.current
                             val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
                             val isResumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
                             val isRecordingHere = VoiceMemoSession.isRecordingHere(memoService.isRecording, recordingOtherSong)
                             val voiceBeamActive = isRecordingHere && floatingChromeVisible && isResumed
-                            LaunchedEffect(voiceBeamActive) {
-                                if (!voiceBeamActive) {
-                                    liveAmplitude[0] = 0f
-                                    return@LaunchedEffect
-                                }
-                                while (voiceBeamActive) {
-                                    liveAmplitude[0] = memoService.currentAmplitude()
-                                    delay(33L)
-                                }
-                            }
-
-                            val micTransition = updateTransition(
-                                targetState = isRecordingHere,
-                                label = "micRecording"
-                            )
-
                             val unBlockTextStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)
                             val unBlockTextMeasurer = rememberTextMeasurer()
                             val measuredUnBlockWordmarkWidth = remember(unBlockTextMeasurer, unBlockTextStyle, density) {
@@ -1018,36 +982,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 measuredWordmarkWidth = measuredUnBlockWordmarkWidth,
                                 maxAvailableWidth = maxUnBlockWidth
                             )
-                            val unBlockExpandedWordmarkWidth = unBlockWordmarkWidth(measuredUnBlockWordmarkWidth)
-
-                            val recProgress = micTransition.animateFloat(
-                                label = "recProgress",
-                                transitionSpec = {
-                                    if (animationsEnabled) {
-                                        tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
-                                    } else {
-                                        snap()
-                                    }
-                                }
-                            ) { recording -> if (recording) 1f else 0f }
-
-                            // The UnBlock wordmark's soft fade, scale and blur into the glow (a snap
-                            // when animations are off).
-                            val unBlockDissolve = micTransition.animateFloat(
-                                label = "unBlockDissolve",
-                                transitionSpec = {
-                                    if (animationsEnabled) {
-                                        tween(DesignTokens.EditorChrome.unBlockDissolveMillis, easing = DesignTokens.Motion.standardEasing)
-                                    } else {
-                                        snap()
-                                    }
-                                }
-                            ) { recording -> if (recording) 1f else 0f }
                             val recordingStateDescription = stringResource(R.string.voice_memo_recording_state)
                             val openSuggestionsDescription = stringResource(R.string.open_ai_suggestions)
 
                             val pillShape = RoundedCornerShape(DesignTokens.Radius.pill)
-                            val appAppearance = LocalAppAppearance.current
 
                             val unBlockButton: @Composable () -> Unit = {
                                 val unBlockInteractionSource = remember { MutableInteractionSource() }
@@ -1056,8 +994,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     shape = pillShape,
                                     modifier = Modifier
                                         .testTag("unBlockAction")
-                                        .width(unBlockExtendedWidth)
-                                        .height(DesignTokens.EditorChrome.fabSize)
+                                        .width(unBlockExtendedWidth.coerceAtLeast(150.dp).coerceAtMost(maxUnBlockWidth))
+                                        .height(48.dp)
                                         .graphicsLayer {
                                             scaleX = unBlockPressScale.value
                                             scaleY = unBlockPressScale.value
@@ -1081,88 +1019,10 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    // While a take records into this song, the pill is the
-                                    // sound-reactive rainbow, driven by the live mic level.
-                                    if (recordingOtherSong == null) {
-                                        VoiceBeamOverlay(
-                                            active = voiceBeamActive,
-                                            levelProvider = { liveAmplitude[0].toDouble() },
-                                            dark = true,
-                                            cornerRadius = DesignTokens.Radius.pill,
-                                            options = if (appAppearance.isDark) RecordingVoiceBeamOptions else LightRecordingVoiceBeamOptions,
-                                            reducedMotion = !animationsEnabled,
-                                            modifier = Modifier.matchParentSize()
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.graphicsLayer {
-                                            val dissolve = unBlockDissolve.value
-                                            alpha = 1f - dissolve
-                                            val scale = 1f - (1f - DesignTokens.EditorChrome.unBlockDissolveScale) * dissolve
-                                            scaleX = scale
-                                            scaleY = scale
-                                            val blurPx = DesignTokens.EditorChrome.unBlockDissolveBlur.toPx() * dissolve
-                                            renderEffect = if (blurPx >= 0.5f) BlurEffect(blurPx, blurPx) else null
-                                        },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = null,
-                                            tint = colorScheme.onBackground,
-                                            modifier = Modifier.size(DesignTokens.EditorChrome.unBlockIconSize)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .testTag("unBlockWordmark")
-                                                .width(unBlockExpandedWordmarkWidth)
-                                                .clipToBounds()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.requiredWidth(unBlockExpandedWordmarkWidth),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Spacer(Modifier.width(DesignTokens.EditorChrome.unBlockWordmarkGap))
-                                                UnBlockWordmark()
-                                            }
-                                        }
-                                    }
-                                    val unBlockDissolving by remember {
-                                        derivedStateOf { unBlockDissolve.value > 0.01f }
-                                    }
-                                    if (isRecordingHere || unBlockDissolving) {
-                                        // The service resets on stop. Hold the last tick through the fade.
-                                        // Hide the inner visual text from semantics because UnBlock's
-                                        // contentDescription carries the elapsed time on focus without
-                                        // double-reading or speaking into the focused mic.
-                                        var lastTick by remember { mutableStateOf(0L) }
-                                        val elapsed = if (isRecordingHere) memoService.recordingElapsedMs else lastTick
-                                        SideEffect { lastTick = elapsed }
-                                        Box(Modifier.clearAndSetSemantics { }) {
-                                            Text(
-                                                text = VoiceMemoService.formatDuration(elapsed),
-                                                style = unBlockTextStyle.copy(
-                                                    fontSize = 14.sp,
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                color = colorScheme.onBackground,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.testTag("recordingTimer").graphicsLayer {
-                                                    val dissolve = unBlockDissolve.value
-                                                    alpha = dissolve
-                                                    val scale = DesignTokens.EditorChrome.unBlockDissolveScale
-                                                    scaleX = scale + (1f - scale) * dissolve
-                                                    scaleY = scaleX
-                                                }
-                                            )
-                                        }
-                                    }
+                                    UnBlockRecordMorph(isRecordingHere, voiceBeamActive, memoService)
                                 }
                             }
 
-                            val recordingAccent = recordingAccentColor(appAppearance.isDark)
                             val micButton: @Composable () -> Unit = {
                                 val micInteractionSource = remember { MutableInteractionSource() }
                                 val micPressScale = rememberPressScale(micInteractionSource)
@@ -1177,7 +1037,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .testTag("micButton")
-                                        .size(DesignTokens.EditorChrome.fabSize)
+                                        .size(48.dp)
                                         .graphicsLayer {
                                             scaleX = micPressScale.value
                                             scaleY = micPressScale.value
@@ -1239,44 +1099,14 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                             if (busyDescription != null) stateDescription = busyDescription
                                         }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Mic,
-                                        contentDescription = null,
-                                        tint = if (recordingOtherSong != null) recordingAccent else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(DesignTokens.EditorChrome.recordingIconSize)
-                                            .testTag("micGlyph")
-                                            .graphicsLayer {
-                                                val progress = if (recordingOtherSong == null) recProgress.value else 0f
-                                                alpha = 1f - progress
-                                                scaleX = 1f - 0.16f * progress
-                                                scaleY = scaleX
-                                            }
-                                    )
-                                    // While this song records, the plain circle shows Pause.
-                                    Icon(
-                                        imageVector = Icons.Default.Pause,
-                                        contentDescription = null,
-                                        tint = colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(DesignTokens.EditorChrome.recordingIconSize)
-                                            .testTag("micPauseGlyph")
-                                            .graphicsLayer {
-                                                val progress = if (recordingOtherSong == null) recProgress.value else 0f
-                                                alpha = progress
-                                                scaleX = 0.84f + 0.16f * progress
-                                                scaleY = scaleX
-                                            }
-                                    )
+                                    MicPauseMorph(isRecordingHere, recordingOtherSong != null)
                                 }
                             }
 
                             // Physical order: the round mic is always outermost at the writer's edge.
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Absolute.spacedBy(DesignTokens.Spacing.sm)
+                                horizontalArrangement = Arrangement.Absolute.spacedBy(9.dp)
                             ) {
                                 if (chromeLeft) { micButton(); unBlockButton() } else { unBlockButton(); micButton() }
                             }
@@ -1790,6 +1620,8 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
             }
         }
 
+        RecordingReviewCard(memoService, viewModel.dominantHand == DominantHand.LEFT)
+
         // Export sheet
         recordingsProjectId?.let { projectId ->
             SongRecordingsDialog(
@@ -2164,56 +1996,6 @@ private fun SavedFlourish(
             strokeWidth = strokeWidth,
             cap = StrokeCap.Round
         )
-    }
-}
-
-@Composable
-private fun UnBlockWordmark(
-    color: Color = MaterialTheme.colorScheme.onBackground
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = "UnBlock",
-            color = color,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false
-        )
-        Canvas(
-            modifier = Modifier
-                .width(DesignTokens.EditorChrome.unBlockScribbleWidth)
-                .height(DesignTokens.Spacing.xs)
-        ) {
-            val strokeWidth = 1.6.dp.toPx()
-            drawLine(
-                color = color.copy(alpha = 0.9f),
-                start = Offset(0f, size.height * 0.55f),
-                end = Offset(size.width * 0.18f, size.height * 0.25f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color.copy(alpha = 0.9f),
-                start = Offset(size.width * 0.18f, size.height * 0.25f),
-                end = Offset(size.width * 0.42f, size.height * 0.78f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color.copy(alpha = 0.9f),
-                start = Offset(size.width * 0.42f, size.height * 0.78f),
-                end = Offset(size.width * 0.68f, size.height * 0.28f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color.copy(alpha = 0.9f),
-                start = Offset(size.width * 0.68f, size.height * 0.28f),
-                end = Offset(size.width, size.height * 0.58f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-        }
     }
 }
 
