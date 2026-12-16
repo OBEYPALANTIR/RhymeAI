@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1162,23 +1163,26 @@ internal fun VoiceBeamOverlay(
             Triple(start, end, Brush.horizontalGradient(listOf(from, to)))
         }
     }
-    Canvas(modifier.clip(shape)) {
-        readFrameTick(frameTick.intValue)
-        val level = engine.frame.level.toFloat().coerceIn(.12f, 1f)
-        val presence = engine.frame.presence.toFloat().coerceIn(0f, 1f)
-        drawRect(Brush.radialGradient(
+    Box(modifier.clip(shape).drawWithCache {
+        val bloom = Brush.radialGradient(
             0f to Color(0x9ea032b4), .48f to Color(0x476e238c), .78f to Color.Transparent,
             center = Offset(size.width * .42f, size.height * 1.3f), radius = size.height
-        ), alpha = presence * (.12f + .88f * level), blendMode = BlendMode.Screen)
-        val span = size.width * .72f
-        val height = 3.dp.toPx()
-        for ((start, end, brush) in rim) {
-            inset(size.width * .14f + start * span, size.height - height,
-                size.width * .14f + (1 - end) * span, 0f) {
-                drawRect(brush, alpha = presence * (.12f + .7f * level), blendMode = BlendMode.Screen)
+        )
+        onDrawBehind {
+            readFrameTick(frameTick.intValue)
+            val level = engine.frame.level.toFloat().coerceIn(.12f, 1f)
+            val presence = engine.frame.presence.toFloat().coerceIn(0f, 1f)
+            drawRect(bloom, alpha = presence * (.12f + .88f * level), blendMode = BlendMode.Screen)
+            val span = size.width * .72f
+            val height = 3.dp.toPx()
+            for ((start, end, brush) in rim) {
+                inset(size.width * .14f + start * span, size.height - height,
+                    size.width * .14f + (1 - end) * span, 0f) {
+                    drawRect(brush, alpha = presence * (.12f + .7f * level), blendMode = BlendMode.Screen)
+                }
             }
         }
-    }
+    })
 }
 
 private fun readFrameTick(@Suppress("UNUSED_PARAMETER") tick: Int) = Unit

@@ -285,7 +285,7 @@ class VoiceMemoService(private val context: Context) {
         review.undoReviewDelete(notice, ::restoreTrashedMemo)
     }
 
-    private var song = VoiceMemoSession.songTitle(null)
+    private var recordingTitle: (() -> String?)? = null
     private var samples = ArrayList<Float>()
     @Volatile private var level = 0f
 
@@ -366,7 +366,7 @@ class VoiceMemoService(private val context: Context) {
      * Returns the File being recorded to, so the caller can display a progress
      * indicator before stopRecording() is called. Throws if already recording.
      */
-    suspend fun startRecording(projectId: String, songTitle: String = ""): File = withContext(Dispatchers.IO) { synchronized(recorderLock) {
+    suspend fun startRecording(projectId: String, songTitle: (() -> String?)? = null): File = withContext(Dispatchers.IO) { synchronized(recorderLock) {
         check(!isRecording) { "Already recording — call stopRecording() first" }
 
         // Ensure the directory exists; surface storage failures to the caller.
@@ -425,7 +425,7 @@ class VoiceMemoService(private val context: Context) {
             throw IllegalStateException("A one liner is recording")
         }
 
-        song = VoiceMemoSession.songTitle(songTitle)
+        recordingTitle = songTitle
         samples = ArrayList()
         level = 0f
         recorder = rec
@@ -470,7 +470,7 @@ class VoiceMemoService(private val context: Context) {
      * unpublished in staging) and [RecordingNotSavedException] when its record cannot be
      * written (the take waits in staging for [retryWaitingTakes]).
      */
-    suspend fun stopRecording(songTitle: String? = null): VoiceMemo? = withContext(Dispatchers.IO) {
+    suspend fun stopRecording(): VoiceMemo? = withContext(Dispatchers.IO) {
         val stopped = synchronized(recorderLock) { stopRecorderLocked() } ?: return@withContext null
         val memo = finishTake(stopped.file, stopped.stopError) ?: return@withContext null
         val names = try {
@@ -485,7 +485,7 @@ class VoiceMemoService(private val context: Context) {
         var number = names.size.coerceAtLeast(1)
         while ("Take $number" in names) number++
         review.open(RecordingReviewSnapshot(
-            memo, "Take $number", songTitle ?: stopped.song, waveformBars(stopped.samples),
+            memo, "Take $number", stopped.song, waveformBars(stopped.samples),
             peakDb(stopped.samples.maxOrNull() ?: 0f)
         ))
         memo
@@ -509,6 +509,9 @@ class VoiceMemoService(private val context: Context) {
 
         val rec = recorder
         if (rec != null) sample(rec)
+        // Resolve the recording song before clearing its id, including notification stops.
+        val song = VoiceMemoSession.songTitle(recordingTitle?.invoke())
+        recordingTitle = null
         val captured = samples
         samples = ArrayList()
         val file = recordingFile
@@ -839,6 +842,7 @@ class VoiceMemoService(private val context: Context) {
     }
 
     private fun cancelLocked() {
+        recordingTitle = null
         samples = ArrayList()
         insideCancelForTest?.invoke()
         if (!isRecording) return

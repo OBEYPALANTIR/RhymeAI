@@ -541,7 +541,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                     try {
                         runCatching {
                             val projectId = viewModel.ensureProjectForRecording()
-                            viewModel.voiceMemoService.startRecording(projectId, viewModel.title)
+                            viewModel.voiceMemoService.startRecording(projectId) { viewModel.voiceMemoRecordingSongTitle }
                         }
                             .onSuccess { askToShowRecordingNotification() }
                             .onFailure {
@@ -596,7 +596,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                 try {
                     runCatching {
                         val projectId = viewModel.ensureProjectForRecording()
-                        viewModel.voiceMemoService.startRecording(projectId, viewModel.title)
+                        viewModel.voiceMemoService.startRecording(projectId) { viewModel.voiceMemoRecordingSongTitle }
                     }
                         .onSuccess { askToShowRecordingNotification() }
                         .onFailure {
@@ -1079,7 +1079,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                                 micBusy = true
                                                 scope.launch {
                                                     val failure = try {
-                                                        memoService.stopRecording(viewModel.voiceMemoRecordingSongTitle)
+                                                        memoService.stopRecording()
                                                         null
                                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                                         throw cancelled

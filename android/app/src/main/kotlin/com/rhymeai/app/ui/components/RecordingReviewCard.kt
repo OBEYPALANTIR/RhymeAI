@@ -90,9 +90,11 @@ internal fun BoxScope.RecordingReviewCard(service: VoiceMemoService, left: Boole
         fun finish(delete: Boolean) {
             if (take != null) service.finishReview(name, delete)
         }
-        Dialog(onDismissRequest = {
+        fun dismiss() {
+            if (busy) return
             if (error != null) review.dismissAfterFailure() else finish(false)
-        }, properties = DialogProperties(
+        }
+        Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false
         )) {
             EdgeToEdgeDialogEffect()
@@ -111,7 +113,9 @@ internal fun BoxScope.RecordingReviewCard(service: VoiceMemoService, left: Boole
             }, label = "card") { if (it) 1f else 0f }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.matchParentSize().background(Color(0xff0a0a09).copy(alpha = dim))
-                    .clickable(interactionSource = null, indication = null, onClickLabel = "Save recording") { finish(false) })
+                    .clickable(interactionSource = null, indication = null, enabled = !busy,
+                        onClickLabel = if (error == null) "Save recording" else "Close review",
+                        onClick = ::dismiss))
                 val shape = RoundedCornerShape(28.dp)
                 val gradient = if (dark) listOf(Color(0xff262625), Color(0xff1c1c1b))
                     else listOf(scheme.surfaceContainerHigh, scheme.surface)
