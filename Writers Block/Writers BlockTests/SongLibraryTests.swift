@@ -14,6 +14,8 @@ struct SongLibraryTests {
         #expect(SongProject.sortedTags([a, b]) == ["night", "blue", "train"])
         #expect(SongProject.matching([a, b], searchText: "BLUE", tag: "night").map(\.id) == [b.id])
         #expect(SongProject.matching([a, b], searchText: "Blue", tag: "train").isEmpty)
+        #expect(SongProject.normalizedTag("#Café  Nights!") == "café-nights")
+        #expect(SongProject.normalizedTag(String(repeating: "a", count: 40)).count == 32)
     }
 
     @Test func stablePaperAndExplicitColor() {
@@ -34,20 +36,26 @@ struct SongLibraryTests {
         let context = container.mainContext
         let model = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
         model.modelContext = context
-        let a = SongProject(title: "First"), b = SongProject(title: "Second")
+        let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let a = SongProject(title: "First", updatedAt: initialDate)
+        let b = SongProject(title: "Second", updatedAt: initialDate)
         let songs = [a, b]
         context.insert(a)
         context.insert(b)
         try context.save()
         #expect(SongProject.tagState("slow-jam", in: songs) == .off)
         #expect(model.toggleSongTag("#Slow  Jam", on: [a]))
+        #expect(a.updatedAt == initialDate)
         #expect(SongProject.tagState("slow-jam", in: songs) == .mixed)
         #expect(model.toggleSongTag("slow-jam", on: songs))
         #expect(SongProject.tagState("slow-jam", in: songs) == .full)
         #expect(a.tags == ["slow-jam"])
         #expect(model.toggleSongTag("slow-jam", on: songs))
         #expect(a.tags.isEmpty && b.tags.isEmpty)
+        #expect(model.updateSong(a, color: .sage))
+        #expect(a.updatedAt == initialDate)
         #expect(model.updateSong(a, title: "Renamed", color: .rose))
+        #expect(a.updatedAt > initialDate)
         #expect(model.toggleSongTag("new", on: songs))
         let batch = try #require(model.moveProjectsToTrash(songs))
         #expect(try context.fetchCount(FetchDescriptor<SongProject>()) == 0)

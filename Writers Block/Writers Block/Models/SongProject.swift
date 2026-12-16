@@ -64,9 +64,18 @@ extension SongProject {
 
     var libraryTitle: String { title.isEmpty ? "Untitled Song" : title }
 
+    static let maxTagLength = 32
+
     static func normalizedTag(_ input: String) -> String {
-        input.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: "-")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        let stripped = input
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .drop(while: { $0 == "#" })
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let trimmed = stripped.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return String(trimmed.prefix(maxTagLength))
     }
 
     static func sortedTags(_ songs: [SongProject]) -> [String] {
