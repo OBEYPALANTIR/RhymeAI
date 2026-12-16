@@ -180,14 +180,17 @@ struct RecordingReviewTests {
         #expect(!FileManager.default.fileExists(atPath: review.url.path))
     }
 
-    @Test @MainActor func aNewTakeEndsTheLastDeletesUndo() async throws {
+    @Test @MainActor func undoDuringANewTakesReviewRestoresTheTakeAndKeepsTheNewCard() async throws {
         let h = try ReviewHarness()
         defer { h.cleanUp() }
-        _ = try await h.recordTake(seconds: 2)
+        let first = try await h.recordTake(seconds: 2)
         #expect(h.service.deleteReview(name: "First"))
         let second = try await h.recordTake(seconds: 4)
-        #expect(h.service.deletedReview == nil)
+        #expect(h.service.deletedReview?.snapshot.id == first.id)
+        #expect(h.service.undoDeletedReview())
+        #expect(FileManager.default.fileExists(atPath: first.url.path))
         #expect(h.service.pendingReview?.id == second.id)
+        #expect(h.service.deletedReview == nil)
     }
 
     @Test @MainActor func aTakeThatFailsToFinishOpensNoReview() async throws {

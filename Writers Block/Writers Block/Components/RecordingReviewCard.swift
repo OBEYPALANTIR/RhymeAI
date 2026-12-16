@@ -86,8 +86,9 @@ struct RecordingReviewCard: View {
     let service: VoiceMemoService
     let onSave: (String) -> Void
     let onDelete: (String) -> Void
+    /// The name as typed; the editor owns it so a tap on the scrim saves what was typed.
+    @Binding var name: String
 
-    @State private var name: String = ""
     @State private var renaming = false
     @State private var position: TimeInterval = 0
     @State private var wasPlaying = false
@@ -127,12 +128,7 @@ struct RecordingReviewCard: View {
         .accessibilityLabel("Review recording")
         .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("recordingReviewCard")
-        .onAppear {
-            name = snapshot.name
-            position = 0
-        }
         .onChange(of: snapshot.id) { _, _ in
-            name = snapshot.name
             position = 0
             renaming = false
         }
@@ -146,7 +142,9 @@ struct RecordingReviewCard: View {
                 }
             } else if wasPlaying {
                 wasPlaying = false
-                if service.playbackPosition(at: snapshot.url) == nil { position = duration }
+                // Only a run to the end rests the playhead there; a stop from outside
+                // (the app leaving, an interruption) leaves it where it was.
+                if service.playbackPosition(at: snapshot.url) == nil, position >= duration - 0.25 { position = duration }
             }
         }
     }

@@ -146,6 +146,8 @@ struct EditorView: View {
 
     @State private var recordingElsewhereToastTarget: RecordingElsewhereToastTarget?
     @State private var recordingReviewToast: RecordingReviewToast?
+    /// The review card's name field, kept here so the scrim's save keeps what was typed.
+    @State private var recordingReviewName = ""
     @State private var projectDrawerOpen: Bool = false
     @State private var lyricsEditorIsFocused = false
     /// The song open whose title field holds focus. Keyed by the open token
@@ -552,7 +554,7 @@ struct EditorView: View {
                 RecordingReviewColors(palette: appearance.palette).scrim
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .onTapGesture { saveRecordingReview(name: review.name) }
+                    .onTapGesture { saveRecordingReview(name: recordingReviewName) }
                     .accessibilityHidden(true)
                     .transition(.opacity.animation(.easeInOut(duration: RhymeAITokens.Motion.stateDuration)))
 
@@ -561,7 +563,8 @@ struct EditorView: View {
                     songTitle: viewModel.recordingSongTitle(for: review.projectId),
                     service: service,
                     onSave: { saveRecordingReview(name: $0) },
-                    onDelete: { deleteRecordingReview(name: $0) }
+                    onDelete: { deleteRecordingReview(name: $0) },
+                    name: $recordingReviewName
                 )
                 .id(review.id)
                 .padding(.horizontal, RhymeAITokens.Spacing.sm)
@@ -590,6 +593,9 @@ struct EditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .rhymeAnimation(UnBlockOdometer.settle(), value: recordingReviewToast?.id)
+        .onChange(of: service.pendingReview?.id, initial: true) { _, _ in
+            recordingReviewName = service.pendingReview?.name ?? ""
+        }
     }
 
     private func saveRecordingReview(name: String) {
