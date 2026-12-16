@@ -185,7 +185,7 @@ struct RecordingElapsedTimer: View {
                 digitsVisible = true
             } else {
                 digitsVisible = false
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 240))
+                try? await Task.sleep(for: .milliseconds(240))
                 if !Task.isCancelled && !showing { digitsMounted = false }
             }
         }

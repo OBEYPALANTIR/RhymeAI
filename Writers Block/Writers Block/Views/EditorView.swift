@@ -1960,23 +1960,24 @@ struct EditorUnBlockButton: View {
 private struct OdometerWord: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var splitLetters = false
+    @State private var lettersHidden = false
     let text: String
     let rolledAway: Bool
     let font: Font
 
     var body: some View {
         Group {
-            if splitLetters || rolledAway {
+            if splitLetters {
                 HStack(spacing: 0) {
                     ForEach(Array(text.enumerated()), id: \.offset) { index, letter in
                         Text(String(letter))
                             .font(font)
-                            .opacity(rolledAway ? 0 : 1)
-                            .offset(y: rolledAway && !reduceMotion ? UnBlockOdometer.letterRise : 0)
+                            .opacity(lettersHidden ? 0 : 1)
+                            .offset(y: lettersHidden && !reduceMotion ? UnBlockOdometer.letterRise : 0)
                             .animation(
-                                (rolledAway ? UnBlockOdometer.exit(duration: 0.16) : UnBlockOdometer.settle())
-                                    .delay(UnBlockOdometer.letterDelay(index: index, recording: rolledAway)),
-                                value: rolledAway
+                                (lettersHidden ? UnBlockOdometer.exit(duration: 0.16) : UnBlockOdometer.settle())
+                                    .delay(UnBlockOdometer.letterDelay(index: index, recording: lettersHidden)),
+                                value: lettersHidden
                             )
                     }
                 }
@@ -1991,8 +1992,12 @@ private struct OdometerWord: View {
         .task(id: rolledAway) {
             if rolledAway {
                 splitLetters = true
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                lettersHidden = true
             } else if splitLetters {
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 480))
+                lettersHidden = false
+                try? await Task.sleep(for: .milliseconds(480))
                 if !Task.isCancelled && !rolledAway { splitLetters = false }
             }
         }

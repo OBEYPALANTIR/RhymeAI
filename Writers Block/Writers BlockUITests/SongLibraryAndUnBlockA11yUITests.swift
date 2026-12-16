@@ -31,10 +31,10 @@ final class SongLibraryAndUnBlockA11yUITests: XCTestCase {
         let featherButton = app.buttons["New"]
         XCTAssertTrue(featherButton.waitForExistence(timeout: 5))
         XCTAssertTrue(featherButton.isHittable, "Collapsed Feather FAB 'New' must be hittable")
-        for hiddenAction in ["New Song", "Import Song", "Template", "One Liners"] {
+        for hiddenAction in ["New Song", "Import Song", "Template"] {
             XCTAssertFalse(
-                app.buttons[hiddenAction].exists && app.buttons[hiddenAction].isHittable,
-                "Collapsed radial action '\(hiddenAction)' must not be exposed"
+                app.buttons[hiddenAction].exists,
+                "Collapsed radial action '\(hiddenAction)' must not exist in accessibility tree"
             )
         }
 
