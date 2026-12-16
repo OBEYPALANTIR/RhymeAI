@@ -454,6 +454,7 @@ struct ProjectsDrawerView: View {
         .foregroundStyle(appearance.palette.primaryInk)
         .sheet(item: $sheet) { mode in
             SongLibrarySheets(mode: mode, songs: selectedSongs, tags: tags, finish: endSelection)
+                .dynamicTypeSize(dynamicTypeSize)
         }
         .onChange(of: selection.count) { _, count in
             AccessibilityNotification.Announcement("\(count) selected").post()
