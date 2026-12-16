@@ -52,7 +52,6 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
@@ -60,6 +59,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1153,11 +1153,15 @@ internal fun VoiceBeamOverlay(
         }
     }
     // Keep the spectrum at the lower edge so the timer retains a dark backdrop.
-    val rim = remember { Brush.horizontalGradient(
-        0f to Color(0x00c878ff), .18f to Color(0xffd58cff), .34f to Color(0xffff7ab8),
-        .48f to Color(0xffffb36b), .56f to Color(0xffffe48a), .68f to Color(0xff8ff0b8),
-        .82f to Color(0xff6fd3ff), 1f to Color(0x006fd3ff)
-    ) }
+    val rim = remember {
+        listOf(
+            0f to Color(0x00c878ff), .18f to Color(0xffd58cff), .34f to Color(0xffff7ab8),
+            .48f to Color(0xffffb36b), .56f to Color(0xffffe48a), .68f to Color(0xff8ff0b8),
+            .82f to Color(0xff6fd3ff), 1f to Color(0x006fd3ff)
+        ).zipWithNext { (start, from), (end, to) ->
+            Triple(start, end, Brush.horizontalGradient(listOf(from, to)))
+        }
+    }
     Canvas(modifier.clip(shape)) {
         readFrameTick(frameTick.intValue)
         val level = engine.frame.level.toFloat().coerceIn(.12f, 1f)
@@ -1166,9 +1170,14 @@ internal fun VoiceBeamOverlay(
             0f to Color(0x9ea032b4), .48f to Color(0x476e238c), .78f to Color.Transparent,
             center = Offset(size.width * .42f, size.height * 1.3f), radius = size.height
         ), alpha = presence * (.12f + .88f * level), blendMode = BlendMode.Screen)
-        drawRect(rim, Offset(size.width * .14f, size.height - 3.dp.toPx()),
-            Size(size.width * .72f, 3.dp.toPx()), alpha = presence * (.12f + .7f * level),
-            blendMode = BlendMode.Screen)
+        val span = size.width * .72f
+        val height = 3.dp.toPx()
+        for ((start, end, brush) in rim) {
+            inset(size.width * .14f + start * span, size.height - height,
+                size.width * .14f + (1 - end) * span, 0f) {
+                drawRect(brush, alpha = presence * (.12f + .7f * level), blendMode = BlendMode.Screen)
+            }
+        }
     }
 }
 
