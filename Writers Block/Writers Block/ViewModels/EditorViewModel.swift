@@ -2036,7 +2036,7 @@ final class EditorViewModel: ObservableObject {
         let rename = name.map { !$0.isEmpty && $0 != song.title } ?? false
         let editing = loadedProjectRow == song.persistentModelID
         if rename && editing && !flushCurrentDraft() { return false }
-        let saved = changeLibrary([song]) { row in
+        let saved = changeLibrary([song], bumpsTimestamp: rename) { row in
             if rename, let name { row.title = name }
             if let color { row.noteColor = color.rawValue }
         }
@@ -2052,20 +2052,24 @@ final class EditorViewModel: ObservableObject {
         let tag = SongProject.normalizedTag(input)
         guard !tag.isEmpty else { return false }
         let remove = !addOnly && SongProject.tagState(tag, in: songs) == .full
-        return changeLibrary(songs) { song in
+        return changeLibrary(songs, bumpsTimestamp: false) { song in
             if remove { song.tags.removeAll { $0 == tag } }
             else if !song.tags.contains(tag) { song.tags.append(tag) }
         }
     }
 
-    private func changeLibrary(_ songs: [SongProject], edit: (SongProject) -> Void) -> Bool {
+    private func changeLibrary(
+        _ songs: [SongProject],
+        bumpsTimestamp: Bool,
+        edit: (SongProject) -> Void
+    ) -> Bool {
         guard activeCloudEditorOperation == nil, let context = modelContext, !songs.isEmpty,
               songs.allSatisfy({ $0.modelContext === context && !$0.isDeleted }) else { return false }
         let now = Date()
         for song in songs {
             let before = SyncSongProject(project: song)
             edit(song)
-            if before != SyncSongProject(project: song) {
+            if bumpsTimestamp && before != SyncSongProject(project: song) {
                 song.updatedAt = now
                 song.precedenceRepaired = false
             }
