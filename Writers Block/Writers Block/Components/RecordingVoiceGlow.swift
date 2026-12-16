@@ -143,44 +143,57 @@ struct RecordingElapsedTimer: View {
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var displayedElapsed: TimeInterval = 0
+    @State private var digitsMounted = false
+    @State private var digitsVisible = false
     let service: VoiceMemoService
     /// The take is recording into this song: the digits are in place.
     let showing: Bool
     var compact = false
 
     var body: some View {
-        let characters = Array(UnBlockOdometer.clockText(displayedElapsed))
-        let colon = characters.firstIndex(of: ":") ?? characters.count / 2
-        HStack(spacing: 0) {
-            ForEach(Array(characters.enumerated()), id: \.offset) { index, character in
-                Text(String(character))
-                    .opacity(showing ? 1 : 0)
-                    .offset(y: showing || reduceMotion ? 0 : UnBlockOdometer.digitDrop)
-                    .animation(
-                        (showing ? UnBlockOdometer.settle() : UnBlockOdometer.exit(duration: 0.16))
-                            .delay(UnBlockOdometer.digitDelay(index: index, colonIndex: colon, recording: showing)),
-                        value: showing
-                    )
+        Group {
+            if digitsMounted {
+                let characters = Array(UnBlockOdometer.clockText(displayedElapsed))
+                let colon = characters.firstIndex(of: ":") ?? characters.count / 2
+                HStack(spacing: 0) {
+                    ForEach(Array(characters.enumerated()), id: \.offset) { index, character in
+                        Text(String(character))
+                            .opacity(digitsVisible ? 1 : 0)
+                            .offset(y: digitsVisible || reduceMotion ? 0 : UnBlockOdometer.digitDrop)
+                            .animation(
+                                (digitsVisible ? UnBlockOdometer.settle() : UnBlockOdometer.exit(duration: 0.16))
+                                    .delay(UnBlockOdometer.digitDelay(index: index, colonIndex: colon, recording: digitsVisible)),
+                                value: digitsVisible
+                            )
+                    }
+                }
+                .font(compact ? .footnote.weight(.semibold) : .body.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(appearance.palette.primaryInk)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
-        .font(compact ? .footnote.weight(.semibold) : .body.weight(.semibold))
-        .monospacedDigit()
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .foregroundStyle(appearance.palette.primaryInk)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onAppear {
-            displayedElapsed = service.recordingElapsed
+        .task(id: showing) {
+            if showing {
+                displayedElapsed = service.recordingElapsed
+                digitsMounted = true
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                digitsVisible = true
+            } else {
+                digitsVisible = false
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 240))
+                if !Task.isCancelled && !showing { digitsMounted = false }
+            }
         }
         // Holds its last tick while the digits leave, so stop never flashes 00:00.
         .onChange(of: service.recordingElapsed) { _, next in
             if service.isRecording {
                 displayedElapsed = next
             }
-        }
-        .onChange(of: showing) { _, isShowing in
-            if isShowing { displayedElapsed = service.recordingElapsed }
         }
     }
 }

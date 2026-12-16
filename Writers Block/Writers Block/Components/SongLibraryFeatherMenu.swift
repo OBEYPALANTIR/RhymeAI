@@ -37,6 +37,8 @@ struct SongLibraryFeatherMenu: View {
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AccessibilityFocusState private var focused: LibraryAction?
+    @State private var armsMounted = false
+    @State private var fannedOut = false
     private var left: Bool { DominantHand.resolve(hand) == .left }
 
     var body: some View {
@@ -66,7 +68,7 @@ struct SongLibraryFeatherMenu: View {
                 .background(appearance.palette.surfaceHigh, in: RoundedRectangle(cornerRadius: 20))
             }
             ZStack {
-                if !stacked {
+                if !stacked && armsMounted {
                     ForEach(LibraryAction.allCases, id: \.self) { action in
                         arm(action)
                     }
@@ -87,21 +89,30 @@ struct SongLibraryFeatherMenu: View {
         .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
         .environment(\.layoutDirection, .leftToRight)
         .task(id: open) {
-            guard open else { return }
-            try? await Task.sleep(for: .milliseconds(260))
-            if !Task.isCancelled { focused = .newSong }
+            if open {
+                armsMounted = true
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                fannedOut = true
+                try? await Task.sleep(for: .milliseconds(260))
+                if !Task.isCancelled && open { focused = .newSong }
+            } else {
+                fannedOut = false
+                try? await Task.sleep(for: .milliseconds(reduced ? 280 : 240))
+                if !Task.isCancelled && !open { armsMounted = false }
+            }
         }
     }
 
     private func arm(_ action: LibraryAction) -> some View {
-        let travel = open || reduced
+        let travel = fannedOut || reduced
         let angle = travel ? action.angle(left: left) : Angle.zero
-        let delay = open ? 0.06 + Double(action.rawValue) * 0.04 : Double(3 - action.rawValue) * 0.02
+        let delay = fannedOut ? 0.06 + Double(action.rawValue) * 0.04 : Double(3 - action.rawValue) * 0.02
         let fade = Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.26)
         let close = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.16)
-        let motion = open ? Animation.spring(response: 0.42, dampingFraction: 0.80) : close
-        let label = open ? Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.16).delay(delay + 0.26)
-                         : Animation.timingCurve(0.4, 0, 1, 1, duration: 0.1)
+        let motion = fannedOut ? Animation.spring(response: 0.42, dampingFraction: 0.80) : close
+        let label = fannedOut ? Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.16).delay(delay + 0.26)
+                              : Animation.timingCurve(0.4, 0, 1, 1, duration: 0.1)
         return Button {
             open = false
             perform(action)
@@ -112,8 +123,8 @@ struct SongLibraryFeatherMenu: View {
                 .frame(width: 56, height: 56)
                 .background(appearance.palette.action, in: Circle())
                 .contentShape(Circle())
-                .opacity(open ? 1 : 0)
-                .animation(reduced ? fade : (open ? .easeInOut(duration: 0.16) : close).delay(delay), value: open)
+                .opacity(fannedOut ? 1 : 0)
+                .animation(reduced ? fade : (fannedOut ? .easeInOut(duration: 0.16) : close).delay(delay), value: fannedOut)
                 .overlay(alignment: action == .newSong ? .center : left ? .leading : .trailing) {
                     Text(action.title)
                         .font(.subheadline.weight(.semibold))
@@ -122,8 +133,8 @@ struct SongLibraryFeatherMenu: View {
                         .background(appearance.palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                         .fixedSize()
                         .offset(x: action == .newSong ? 0 : left ? 66 : -66, y: action == .newSong ? -46 : 0)
-                        .opacity(open ? 1 : 0)
-                        .animation(reduced ? fade : label, value: open)
+                        .opacity(fannedOut ? 1 : 0)
+                        .animation(reduced ? fade : label, value: fannedOut)
                 }
         }
         .buttonStyle(.plain)
@@ -135,7 +146,7 @@ struct SongLibraryFeatherMenu: View {
         .rotationEffect(-angle)
         .offset(y: travel ? -LibraryAction.radius : 0)
         .rotationEffect(angle, anchor: .center)
-        .animation(reduced ? nil : motion.delay(delay), value: open)
+        .animation(reduced ? nil : motion.delay(delay), value: fannedOut)
     }
 }
 
