@@ -120,7 +120,9 @@ struct ProjectsDrawerView: View {
     }
 
     private func undoToastView(_ toast: UndoToast) -> some View {
-        HStack(spacing: RhymeAITokens.Spacing.sm) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return layout {
             if let systemImage = toast.systemImage {
                 Image(systemName: systemImage)
                     .font(.subheadline.weight(.semibold))
@@ -131,7 +133,7 @@ struct ProjectsDrawerView: View {
                 .font(.subheadline)
                 .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
-            Spacer(minLength: RhymeAITokens.Spacing.sm)
+            if !stacked { Spacer(minLength: RhymeAITokens.Spacing.sm) }
             if let action = toast.action {
                 Button {
                     withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
@@ -408,11 +410,14 @@ struct ProjectsDrawerView: View {
             let target = CGPoint(x: proxy.size.width / 2, y: proxy.size.height - bottom - 50)
             ZStack(alignment: .bottom) {
                 VStack(spacing: 12) {
-                    libraryHeader
-                    if let message = drawerError ?? viewModel.projectDeletionNotice {
-                        Text(message).font(.caption).foregroundStyle(Color(hex: 0xff8a80))
-                    }
+                    if !dynamicTypeSize.isAccessibilitySize { libraryHeader }
                     songGrid(tags: tags, target: target)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if selecting && !trashVisible {
+                        selectionBar.padding(.vertical, 8).padding(.bottom, bottom)
+                            .background(appearance.palette.surface)
+                    }
                 }
                 .padding(.top, top + 8)
                 .blur(radius: menuOpen && !reduceMotion ? 12 : 0)
@@ -426,32 +431,32 @@ struct ProjectsDrawerView: View {
                         .allowsHitTesting(false)
                 }
 
-                Color(hex: 0x0a0a09).opacity(menuOpen ? 0.5 : 0)
+                appearance.palette.scrim.opacity(menuOpen ? 1 : 0)
                     .animation(backdrop, value: menuOpen)
                     .onTapGesture { menuOpen = false }
                     .allowsHitTesting(menuOpen)
                     .accessibilityHidden(true)
 
-                if !trashVisible {
-                    if selecting {
-                        selectionBar.padding(.bottom, bottom + 8)
-                    } else {
-                        SongLibraryFeatherMenu(open: $menuOpen, perform: perform)
-                            .padding(.bottom, bottom + 20)
-                            .onChange(of: menuOpen) { _, open in
-                                if open { searching = false; undoToast = nil }
-                            }
-                    }
+                if !trashVisible && !selecting {
+                    SongLibraryFeatherMenu(open: $menuOpen, perform: perform)
+                        .padding(.bottom, bottom + 20)
+                        .padding(.top, top)
+                        .onChange(of: menuOpen) { _, open in
+                            if open { searching = false; undoToast = nil }
+                        }
                 }
             }
             .coordinateSpace(name: "songBoard")
-            .background(Color(hex: 0x121211))
+            .background(appearance.palette.canvas)
             .clipped()
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color(hex: 0xf6f2e8))
+        .foregroundStyle(appearance.palette.primaryInk)
         .sheet(item: $sheet) { mode in
             SongLibrarySheets(mode: mode, songs: selectedSongs, tags: tags, finish: endSelection)
+        }
+        .onChange(of: selection.count) { _, count in
+            AccessibilityNotification.Announcement("\(count) selected").post()
         }
         .onChange(of: tags) { _, current in
             if let filter, !current.contains(filter) { self.filter = nil }
@@ -466,17 +471,28 @@ struct ProjectsDrawerView: View {
     }
 
     private var libraryHeader: some View {
-        HStack(spacing: 4) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
             Text(heading)
-                .font(.system(size: 28, weight: .bold))
-                .lineLimit(1).minimumScaleFactor(0.65)
+                .font(.title.bold())
+                .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
+            headerActions
+        }
+        .padding(.leading, 20).padding(.trailing, 10)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: heading)
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 4) {
             Spacer(minLength: 0)
             Button(selecting ? "Done" : "Select") {
                 searching = false
                 if selecting { endSelection() } else { selecting = true; filter = nil }
-            }.font(.system(size: 16, weight: .semibold)).frame(minHeight: 44)
+            }.font(.callout.weight(.semibold)).frame(minHeight: 44)
             if !selecting {
                 Menu {
                     Button("Recordings", systemImage: "waveform") { activeTab = .recordings }
@@ -494,29 +510,23 @@ struct ProjectsDrawerView: View {
                 Image(systemName: "xmark").frame(width: 44, height: 44)
             }.accessibilityLabel("Close drawer")
         }
-        .padding(.leading, 20).padding(.trailing, 10)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: heading)
     }
 
     private func songGrid(tags: [String], target: CGPoint) -> some View {
         let songs = filteredProjects
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         return ScrollView {
             VStack(spacing: 10) {
-                HStack(spacing: 13) {
-                    Image(systemName: "magnifyingglass")
-                    TextField("Search songs", text: $searchText)
-                        .focused($searching).textInputAutocapitalization(.never)
-                        .submitLabel(.search)
-                    if !searchText.isEmpty {
-                        Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("Clear search")
-                    }
+                if dynamicTypeSize.isAccessibilitySize { libraryHeader }
+                if let message = drawerError ?? viewModel.projectDeletionNotice {
+                    Text(message).font(.caption).foregroundStyle(appearance.palette.error)
                 }
-                .environment(\.colorScheme, .dark)
-                .font(.system(size: 16))
-                .padding(.horizontal, 18).frame(height: 50)
-                .background(Color(hex: 0x1c1c1b), in: RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal, 20)
+                searchField
+                    .focused($searching)
+                    .submitLabel(.search)
+                    .font(.callout)
+                    .frame(minHeight: 50)
+                    .padding(.horizontal, 20)
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         filterChip(nil)
@@ -527,9 +537,10 @@ struct ProjectsDrawerView: View {
                     Text(projects.isEmpty ? "No saved songs yet." : "No songs match your search.")
                         .padding(.vertical, 40)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 14) {
+                LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(songs, id: \.persistentModelID) { song in
-                        SongLibraryStickyCard(song: song, selecting: selecting, selected: selection.contains(song.id),
+                        SongLibraryStickyCard(song: song, isCurrent: song.id == viewModel.currentProjectId,
+                                              selecting: selecting, selected: selection.contains(song.id),
                                               target: target, drag: $drag, tossIndex: tossing[song.id], crumpled: crumpled) {
                             if selecting {
                                 if !selection.insert(song.id).inserted { selection.remove(song.id) }
@@ -572,31 +583,46 @@ struct ProjectsDrawerView: View {
     }
 
     private var selectionBar: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            selectionActions
+            deleteButton
+        }
+        .buttonStyle(LibraryBarStyle())
+        .font(.callout.bold())
+        .padding(.horizontal, 20)
+    }
+
+    private var selectionActions: some View {
         HStack(spacing: 10) {
             Button("# Tag") { sheet = .tag }
                 .disabled(selection.isEmpty)
             Button("Edit") { sheet = .customize }
                 .disabled(selection.count != 1)
-            Button { toss(selectedSongs) } label: {
-                Label(selection.isEmpty ? "Delete" : "Delete \(selection.count)", systemImage: "trash")
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(Color(hex: 0x1a0f0e))
-                    .background(Color(hex: 0xff6b5e), in: Capsule())
-            }
-            .disabled(selection.isEmpty)
         }
-        .buttonStyle(LibraryBarStyle())
-        .font(.system(size: 16, weight: .bold))
-        .lineLimit(1).minimumScaleFactor(0.7)
-        .padding(.horizontal, 20)
+    }
+
+    private var deleteButton: some View {
+        Button { toss(selectedSongs) } label: {
+            Label(selection.isEmpty ? "Delete" : "Delete \(selection.count)", systemImage: "trash")
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(appearance.palette.canvas)
+                .background(appearance.palette.error, in: RoundedRectangle(cornerRadius: 26))
+        }
+        .disabled(selection.isEmpty)
     }
 
     private struct LibraryBarStyle: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.appAppearanceStyle) private var appearance
+
         func makeBody(configuration: Configuration) -> some View {
             configuration.label.frame(minWidth: 76, minHeight: 52)
-                .background(Color(hex: 0x232322), in: Capsule())
-                .overlay { Capsule().strokeBorder(Color(hex: 0x3a3a37)) }
+                .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: 26))
+                .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(appearance.palette.outline) }
                 .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
         }
     }
@@ -604,11 +630,14 @@ struct ProjectsDrawerView: View {
     private func trashTarget(_ target: CGPoint) -> some View {
         let hover = drag?.hovering(target) == true
         return LibraryTrashTarget(hover: hover, gulp: gulp)
+            .frame(maxWidth: .infinity).padding(.horizontal, 16)
             .overlay(alignment: .bottom) {
                 if let drag {
                     Text(hover ? "Let go to delete" : drag.moved ? "Drag to the trash to delete" : "Drag to the trash, or let go to customize")
-                        .font(.system(size: 13, weight: .semibold))
-                        .fixedSize().padding(6).background(Color(hex: 0x121211), in: Capsule())
+                        .font(.footnote.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8).background(appearance.palette.surfaceHigh, in: RoundedRectangle(cornerRadius: 16))
                         .offset(y: -82)
                 }
             }
@@ -820,7 +849,7 @@ struct ProjectsDrawerView: View {
                 Text(folder.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(folder.title == "Deleted song" ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
                     .foregroundStyle(appearance.palette.secondaryInk)
@@ -875,7 +904,7 @@ struct ProjectsDrawerView: View {
                 Text(displayLabel(item))
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 VoiceMemoPlaybackProgress(url: item.url, service: viewModel.voiceMemoService)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

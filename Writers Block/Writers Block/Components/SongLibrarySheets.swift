@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct LibraryChip: View {
+    @Environment(\.appAppearanceStyle) private var appearance
     let title: String
     let state: SongProject.TagState
     let action: () -> Void
@@ -11,17 +12,18 @@ struct LibraryChip: View {
         let mixed = state == .mixed
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: on ? 0x141413 : 0xc4beb3))
-                .padding(.horizontal, 14)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(on ? appearance.palette.onAction : appearance.palette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 5).padding(.horizontal, 14)
                 .frame(minHeight: 36)
-                .background(Color(hex: on ? 0xf6f2e8 : 0x1c1c1b), in: Capsule())
+                .background(on ? appearance.palette.action : appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: 18))
                 .overlay {
-                    Capsule().strokeBorder(Color(hex: mixed ? 0xc4beb3 : 0x3a3a37),
+                    RoundedRectangle(cornerRadius: 18).strokeBorder(mixed ? appearance.palette.outlineStrong : appearance.palette.outline,
                                            style: StrokeStyle(lineWidth: on ? 0 : 1, dash: mixed ? [4, 3] : []))
                 }
                 .frame(minHeight: 44)
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -35,6 +37,8 @@ enum LibrarySheet: Int, Identifiable {
 }
 
 struct SongLibrarySheets: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let mode: LibrarySheet
     let songs: [SongProject]
     let tags: [String]
@@ -53,14 +57,16 @@ struct SongLibrarySheets: View {
     }
 
     var body: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                row {
                     Text(heading).font(.headline)
-                    Spacer()
+                    if !stacked { Spacer() }
                     if mode == .customize {
                         Button("Select more") { close(more: true) }
-                            .foregroundStyle(Color(hex: 0xc4beb3))
+                            .foregroundStyle(appearance.palette.secondaryInk)
                     }
                     Button("Done") { close(more: false) }
                 }
@@ -68,9 +74,9 @@ struct SongLibrarySheets: View {
                 .frame(minHeight: 44)
 
                 if mode == .customize, let song = songs.first {
-                    TextField("Song name", text: $name)
+                    TextField("", text: $name, prompt: Text("Song name").foregroundStyle(appearance.palette.placeholder))
                         .padding(12)
-                        .background(Color(hex: 0x1c1c1b), in: RoundedRectangle(cornerRadius: 14))
+                        .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: 14))
                         .onSubmit { close(more: false) }
                     HStack(spacing: 0) {
                         ForEach(SongSwatch.allCases, id: \.self) { swatch in
@@ -90,9 +96,9 @@ struct SongLibrarySheets: View {
                     }
                 }
 
-                if failed { Text("Couldn’t save changes. Try again.").foregroundStyle(Color(hex: 0xff8a80)) }
+                if failed { Text("Couldn’t save changes. Try again.").foregroundStyle(appearance.palette.error) }
                 if let feedback {
-                    Text(feedback).font(.subheadline).foregroundStyle(Color(hex: 0x6ee7b7))
+                    Text(feedback).font(.subheadline).foregroundStyle(appearance.palette.success)
                         .task(id: feedback) {
                             try? await Task.sleep(for: .milliseconds(2200))
                             if !Task.isCancelled { self.feedback = nil }
@@ -106,32 +112,32 @@ struct SongLibrarySheets: View {
                         }
                     }
                 }
-                HStack {
+                row {
                     HStack {
                         Text("#")
-                        TextField("new tag", text: $input)
+                        TextField("", text: $input, prompt: Text("new tag").foregroundStyle(appearance.palette.placeholder))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .onSubmit { apply(input, adding: true) }
                     }
                     .padding(12)
-                    .background(Color(hex: 0x1c1c1b), in: RoundedRectangle(cornerRadius: 14))
+                    .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: 14))
                     Button("Add") { apply(input, adding: true) }
                         .font(.subheadline.bold())
-                        .foregroundStyle(Color(hex: 0x141413))
-                        .padding(.horizontal, 16).frame(height: 44)
-                        .background(Color(hex: 0xf6f2e8), in: Capsule())
+                        .foregroundStyle(appearance.palette.onAction)
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(appearance.palette.action, in: RoundedRectangle(cornerRadius: 18))
                         .disabled(SongProject.normalizedTag(input).isEmpty)
                 }
             }
             .padding(16)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color(hex: 0xf6f2e8))
-        .environment(\.colorScheme, .dark)
-        .presentationBackground(Color(hex: 0x232322))
+        .foregroundStyle(appearance.palette.primaryInk)
+        .environment(\.colorScheme, appearance.preferredColorScheme)
+        .presentationBackground(appearance.palette.surface)
         .presentationCornerRadius(24)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(stacked ? [.large] : [.medium, .large])
         .interactiveDismissDisabled(name != originalName)
         .onAppear {
             originalName = songs.first?.title ?? ""
