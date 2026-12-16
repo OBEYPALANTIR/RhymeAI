@@ -337,7 +337,14 @@ class MainActivity : ComponentActivity() {
                                 viewModel.requestOneLinerAction(OneLinerAction.OPEN)
                             },
                             onRestoreOneLiner = viewModel::restoreOneLiner,
-                            onDeleteOneLinerForever = viewModel::permanentlyDeleteOneLiner
+                            onDeleteOneLinerForever = viewModel::permanentlyDeleteOneLiner,
+                            onOpenTemplates = { viewModel.showTemplatesDialog = true },
+                            onMoveProjectsToTrash = viewModel::moveProjectsToTrash,
+                            onRestoreProjects = viewModel::restoreTrashedProjects,
+                            onRenameProject = viewModel::renameSong,
+                            onSetNoteColor = viewModel::setSongNoteColor,
+                            onSetTag = viewModel::setTagOnSongs,
+                            dominantHand = viewModel.dominantHand
                         )
                     }
 

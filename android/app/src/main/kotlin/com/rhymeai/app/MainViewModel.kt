@@ -3103,6 +3103,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Song Library multi-select Delete: every song in [ids] moves to Trash in one write. [onCommitted]
+     * gets the ids that moved (empty when nothing did), so the library can offer Undo for exactly those.
+     */
+    fun moveProjectsToTrash(ids: List<String>, onCommitted: (List<String>) -> Unit = {}) {
+        if (ids.isEmpty() || restoringDraft || savingBeforeNavigation) return onCommitted(emptyList())
+        if (currentProjectId in ids) {
+            flushCurrentDraft { moveSavedProjectsToTrash(ids, onCommitted) }
+        } else {
+            moveSavedProjectsToTrash(ids, onCommitted)
+        }
+    }
+
+    private fun moveSavedProjectsToTrash(ids: List<String>, onCommitted: (List<String>) -> Unit) {
+        if (voiceMemoService.recordingProjectId?.let { it in ids } == true) {
+            persistenceError = "Stop the recording before moving this song to Trash."
+            return onCommitted(emptyList())
+        }
+        val present = ids.filter { id -> projects.any { it.id == id } }
+        if (present.isEmpty()) return onCommitted(emptyList())
+        if (currentProjectId in present) autoSaveJob?.cancel()
+        viewModelScope.launch {
+            try {
+                val committed = repo.moveProjectsToTrash(present, System.currentTimeMillis())
+                if (committed == null) {
+                    reportMissingTrashProject()
+                    onCommitted(emptyList())
+                    return@launch
+                }
+                val moved = present.filter { id -> committed.projects.none { it.id == id } }
+                pendingProjectCreationIds.removeAll(moved.toSet())
+                projects = committed.projects
+                trashedProjects = committed.trashedProjects
+                if (currentProjectId in moved) clearEditorAfterProjectDelete()
+                scheduleTrashPurge()
+                onCommitted(moved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                persistenceError = trashFailureMessage("move the song to Trash", error)
+                onCommitted(emptyList())
+            }
+        }
+    }
+
+    /** Undo for [moveProjectsToTrash]: restores each song in turn, as [restoreTrashedProject] does one. */
+    fun restoreTrashedProjects(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val remaining = ids.drop(1)
+        restoreTrashedProject(ids.first()) { restoreTrashedProjects(remaining) }
+    }
+
+    /**
+     * Song Library metadata (title, note colour, tags) for songs that need not be open. The open song's
+     * new title also goes through the editor, so its autosave never writes the old title back.
+     */
+    fun updateSongMetadata(ids: Set<String>, change: (SongProject) -> SongProject) {
+        if (ids.isEmpty() || restoringDraft) return
+        currentProjectId?.takeIf { it in ids }?.let { id ->
+            projects.firstOrNull { it.id == id }?.let { change(it).title }
+                ?.let(::sanitizedTitle)?.takeIf { it != title }?.let(::onTitleChanged)
+        }
+        viewModelScope.launch {
+            try {
+                val committed = repo.updateProjects(ids, System.currentTimeMillis(), change)
+                // A song started meanwhile and not yet stored keeps its place in the list.
+                projects = projects.filter { it.id in pendingProjectCreationIds && committed.none { saved -> saved.id == it.id } } + committed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                persistenceError = if (error is SameIdActiveCopiesException) "More than one song shares this identity, so nothing was changed."
+                    else trashFailureMessage("update the song", error)
+            }
+        }
+    }
+
+    fun renameSong(id: String, newTitle: String) =
+        updateSongMetadata(setOf(id)) { it.copy(title = sanitizedTitle(newTitle).trim()) }
+
+    /** Null returns the song to its own default swatch. */
+    fun setSongNoteColor(id: String, swatch: com.rhymeai.app.data.model.NoteSwatch?) =
+        updateSongMetadata(setOf(id)) { it.copy(noteColor = swatch?.hex) }
+
+    /** Adds ([add]) or removes [rawTag] on every song in [ids]; a tag that normalizes to nothing is ignored. */
+    fun setTagOnSongs(ids: Set<String>, rawTag: String, add: Boolean) {
+        val tag = com.rhymeai.app.data.model.SongTags.normalize(rawTag)
+        if (tag.isEmpty()) return
+        updateSongMetadata(ids) { song ->
+            if (add) song.copy(tags = if (tag in song.tags) song.tags else song.tags + tag)
+            else song.copy(tags = song.tags - tag)
+        }
+    }
+
     // Adoption hashes the song's recordings: never on the main thread.
     private suspend fun adoptRecordings(projectIds: Set<String>) = withContext(Dispatchers.IO) {
         com.rhymeai.app.data.recording.RecordingTransitions.adopt(repo, getApplication<Application>().filesDir, projectIds)
