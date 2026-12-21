@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rhymeai.app.data.model.SongProject
@@ -27,6 +28,7 @@ class ProjectRepository(private val context: Context) {
         private val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
         private val SELECTED_PROVIDER_KEY = stringPreferencesKey("selected_provider")
         private val GEMINI_MODEL_KEY = stringPreferencesKey("gemini_model_id")
+        private val REDUCE_TRANSPARENCY_KEY = booleanPreferencesKey("reduce_transparency")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -38,6 +40,10 @@ class ProjectRepository(private val context: Context) {
 
     val currentProjectIdFlow: Flow<String?> = context.dataStore.data.map { prefs ->
         prefs[CURRENT_PROJECT_ID_KEY]
+    }
+
+    val reduceTransparencyFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[REDUCE_TRANSPARENCY_KEY] ?: false
     }
 
     suspend fun saveProjects(projects: List<SongProject>) {
@@ -86,6 +92,12 @@ class ProjectRepository(private val context: Context) {
     suspend fun saveSelectedProvider(provider: String) {
         context.dataStore.edit { prefs ->
             prefs[SELECTED_PROVIDER_KEY] = provider
+        }
+    }
+
+    suspend fun saveReduceTransparency(reduce: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[REDUCE_TRANSPARENCY_KEY] = reduce
         }
     }
 

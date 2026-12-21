@@ -52,6 +52,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,11 +120,13 @@ fun SettingsDialog(
     localModelLoaded: Boolean,
     localModelPath: String?,
     localModelError: String?,
+    reduceTransparency: Boolean,
     onSaveApiKey: (AIProvider, String) -> Unit,
     onSaveProvider: (AIProvider) -> Unit,
     onSaveModel: (AIModel) -> Unit,
     onLoadLocalModel: (String) -> Unit,
     onUnloadLocalModel: () -> Unit,
+    onSaveReduceTransparency: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -136,6 +139,7 @@ fun SettingsDialog(
     var claudeKey by remember { mutableStateOf(apiKeys["CLAUDE"] ?: "") }
     var showKey by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
+    var reduceTransparencySelected by remember(reduceTransparency) { mutableStateOf(reduceTransparency) }
     var modelExpanded by remember { mutableStateOf(false) }
 
     val currentKeyForProvider = when (selectedProvider) {
@@ -331,6 +335,38 @@ fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(DesignTokens.Spacing.base))
+
+                Text("Appearance", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(DesignTokens.Spacing.sm))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colorScheme.surfaceContainer, RoundedCornerShape(DesignTokens.Radius.lg))
+                        .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.lg))
+                        .padding(DesignTokens.Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Reduce transparency", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(
+                            "Use solid tonal surfaces instead of glass.",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Switch(
+                        checked = reduceTransparencySelected,
+                        onCheckedChange = { reduce ->
+                            reduceTransparencySelected = reduce
+                            onSaveReduceTransparency(reduce)
+                            saved = true
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
                 // Provider selector
                 Text("AI Provider", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)

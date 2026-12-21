@@ -81,11 +81,13 @@ class MainActivity : ComponentActivity() {
                         localModelLoaded = viewModel.localModelLoaded,
                         localModelPath = viewModel.localModelPath,
                         localModelError = viewModel.localModelError,
+                        reduceTransparency = viewModel.reduceTransparency,
                         onSaveApiKey = { provider, key -> viewModel.saveApiKey(provider, key) },
                         onSaveProvider = { viewModel.saveProvider(it) },
                         onSaveModel = { viewModel.saveModel(it) },
                         onLoadLocalModel = { viewModel.loadLocalModel(it) },
                         onUnloadLocalModel = { viewModel.unloadLocalModel() },
+                        onSaveReduceTransparency = { viewModel.saveReduceTransparency(it) },
                         onDismiss = { viewModel.showSettingsDialog = false }
                     )
                 }

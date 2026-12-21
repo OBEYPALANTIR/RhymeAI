@@ -1,6 +1,7 @@
 package com.rhymeai.app
 
 import android.app.Application
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var apiKeys by mutableStateOf(mapOf<String, String>())
     var selectedModel by mutableStateOf(AIModel.DEFAULT)
     var showSettingsDialog by mutableStateOf(false)
+    var reduceTransparency by mutableStateOf(false)
 
     val currentApiKey: String get() = apiKeys[selectedProvider.name] ?: ""
 
@@ -118,6 +120,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedProvider = AIProvider.fromName(savedProvider)
             val savedModelId = repo.modelIdFlow.first()
             if (savedModelId.isNotEmpty()) selectedModel = AIModel.fromId(savedModelId)
+            reduceTransparency = repo.reduceTransparencyFlow.first() || isBatterySaverEnabled()
+
 
             // Load editor state
             val (savedTitle, savedLyrics, savedTheme) = repo.editorStateFlow().first()
@@ -455,6 +459,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveReduceTransparency(reduce: Boolean) {
+        reduceTransparency = reduce
+        viewModelScope.launch {
+            repo.saveReduceTransparency(reduce)
+        }
+    }
+
     fun loadLocalModel(path: String) {
         localModelPath = path
         localModelLoading = true
@@ -477,5 +488,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         localModelService.unload()
         localModelLoaded = false
         localModelPath = null
+    }
+
+    private fun isBatterySaverEnabled(): Boolean {
+        return try {
+            getApplication<Application>()
+                .getSystemService(PowerManager::class.java)
+                ?.isPowerSaveMode == true
+        } catch (_: Exception) {
+            false
+        }
     }
 }
