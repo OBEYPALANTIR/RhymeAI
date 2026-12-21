@@ -13,7 +13,7 @@ struct ContentView: View {
     /// What the root does with a request for the One Liners screen.
     enum OneLinersCoverStep: Equatable {
         case present
-        /// A Projects, Templates or Settings sheet is up: close it, then present.
+        /// A Templates or Settings sheet is up: close it, then present.
         case closeSheetsFirst
         /// The first-run restore offer waits for an answer; present once it is gone.
         case wait
@@ -41,7 +41,7 @@ struct ContentView: View {
             if viewModel.showWelcome {
                 // A memo keeps recording after its song is closed; its Live Activity
                 // keeps Stop in reach, and the bar shows only an interruption.
-                WelcomeView()
+                ProjectsDrawerView(isPresented: .constant(true), presentation: .startScreen)
                     .voiceMemoRecordingBar()
                     .transition(.opacity)
             } else {
@@ -50,6 +50,14 @@ struct ContentView: View {
             }
         }
         .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.showWelcome)
+        .alert("Import Failed", isPresented: Binding(
+            get: { viewModel.fileImportError != nil },
+            set: { if !$0 { viewModel.fileImportError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.fileImportError ?? "")
+        }
         .onAppear {
             viewModel.modelContext = modelContext
         }
@@ -76,10 +84,6 @@ struct ContentView: View {
             if newPhase == .active {
                 viewModel.purgeExpiredTrashedProjects()
             }
-        }
-        .sheet(isPresented: $viewModel.showProjectsSheet) {
-            ProjectsView()
-                .voiceMemoRecordingBar()
         }
         .sheet(isPresented: $viewModel.showTemplatesSheet) {
             TemplatesView()
@@ -120,13 +124,12 @@ extension ContentView {
         let step = Self.oneLinersCoverStep(
             handler: OneLinerRouter.shared.handler(screenPresented: viewModel.showOneLinersSheet),
             restoreOfferShown: viewModel.firstRunRestoreOffer != nil,
-            sheetShown: viewModel.showProjectsSheet || viewModel.showTemplatesSheet || viewModel.showSettingsSheet
+            sheetShown: viewModel.showTemplatesSheet || viewModel.showSettingsSheet
         )
         switch step {
         case .present:
             viewModel.showOneLinersSheet = true
         case .closeSheetsFirst:
-            viewModel.showProjectsSheet = false
             viewModel.showTemplatesSheet = false
             viewModel.showSettingsSheet = false
             // shortcut: a fixed wait for the sheet to finish closing; a presentation started sooner is refused.

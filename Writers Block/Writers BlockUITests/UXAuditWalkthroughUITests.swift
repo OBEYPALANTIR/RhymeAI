@@ -90,11 +90,8 @@ final class UXAuditWalkthroughUITests: XCTestCase {
     private func welcomeScene() {
         let app = launch()
         shot(app, "welcome")
-        if tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load Song")).firstMatch, "Load Song") {
-            shot(app, "projects-sheet-empty")
-            tap(app.buttons["Done"], "projects Done")
-        }
-        if tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch, "Song Templates") {
+        app.revealLibraryActions()
+        if tap(app.buttons["Template"], "Template") {
             shot(app, "templates-sheet")
             app.swipeUp()
             shot(app, "templates-sheet-scrolled")
@@ -105,6 +102,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
     @MainActor
     private func editorScene() {
         let app = launch()
+        app.revealLibraryActions()
         guard tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch, "New Song") else {
             app.terminate()
             return
@@ -203,15 +201,15 @@ final class UXAuditWalkthroughUITests: XCTestCase {
             // Return dismisses the keyboard, which otherwise covers the bottom row.
             search.typeText("\n")
         }
+        app.openLibraryOptions()
         if tap(app.buttons["Recordings"], "Recordings tab") {
             shot(app, "drawer-recordings-empty")
             tap(app.buttons["Songs"], "Songs tab")
         }
-        if tap(app.buttons["Move UI Trash Song to Trash"], "Move to Trash") {
-            shot(app, "drawer-undo-toast-songs-empty", settle: 0.4)
-        }
-        // The undo toast covers the drawer's bottom row until it dismisses itself.
-        if tap(app.buttons["Open Trash Bin"], "Open Trash Bin", hittableWithin: 7) {
+        app.trashLibrarySong(titled: "UI Trash Song")
+        shot(app, "drawer-undo-toast-songs-empty", settle: 0.4)
+        app.openLibraryOptions()
+        if tap(app.buttons["Trash"], "Trash", hittableWithin: 7) {
             shot(app, "trash-songs")
             if tap(app.buttons["UI Trash Song"], "trash row") {
                 shot(app, "trash-selected")
@@ -375,6 +373,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
         loading.terminate()
 
         let inspector = launch()
+        inspector.revealLibraryActions()
         if tap(inspector.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch, "New Song") {
             let editor = inspector.textViews["lyricsEditor"]
             if tap(editor, "lyrics editor") {

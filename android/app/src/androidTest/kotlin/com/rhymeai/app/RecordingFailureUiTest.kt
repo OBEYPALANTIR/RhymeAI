@@ -68,7 +68,7 @@ class RecordingFailureUiTest {
 
     @Before fun openEditor() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.onNodeWithText("New Song").performClick()
+        compose.openNewSongFromLibrary()
         scenario.onActivity { viewModel = ViewModelProvider(it)[MainViewModel::class.java] }
         // New Song finishes asynchronously (it clears the current song, then opens the editor);
         // reserving the recording song before that would race it and cancel with "Song changed".
@@ -186,7 +186,7 @@ class RecordingFailureUiTest {
                 compose.onAllNodesWithContentDescription("Stop recording").fetchSemanticsNodes().isNotEmpty()
         }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("New Song").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Song Library").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Stop recording").assertDoesNotExist()
         notification("Midnight Drive")!!.contentIntent.send()
         compose.waitUntil(10_000) {

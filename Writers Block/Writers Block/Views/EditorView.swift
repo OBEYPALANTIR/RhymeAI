@@ -179,7 +179,7 @@ struct EditorView: View {
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
         .dropDestination(for: URL.self) { urls, _ in
-            viewModel.importDroppedFiles(urls) { viewModel.errorMessage = $0 }
+            viewModel.importDroppedFiles(urls)
         }
         .focusedSceneValue(\.focusModeAction, EditorMenuAction(editorID: menuActionID) { isFocusMode.toggle() })
         .focusedSceneValue(\.unblockAction, EditorMenuAction(editorID: menuActionID, perform: showAssistantAndGetSuggestions))
@@ -344,7 +344,6 @@ struct EditorView: View {
             viewModel.showExportSheet ||
             viewModel.showNotebook ||
             viewModel.showInspector ||
-            viewModel.showProjectsSheet ||
             viewModel.showTemplatesSheet ||
             viewModel.showOneLinersSheet ||
             viewModel.firstRunRestoreOffer != nil ||

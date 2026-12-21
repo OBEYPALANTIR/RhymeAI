@@ -22,7 +22,7 @@ enum LibraryAction: Int, CaseIterable {
         }
     }
 
-    static let radius: CGFloat = 134
+    static let radius: CGFloat = 128
 
     func angle(left: Bool) -> Angle {
         .degrees(Double(rawValue) * (left ? 30 : -30))
@@ -58,6 +58,7 @@ struct SongLibraryFeatherMenu: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(12)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityFocused($focused, equals: action)
                         }
@@ -75,7 +76,7 @@ struct SongLibraryFeatherMenu: View {
                 }
                 Button { open.toggle() } label: {
                     Quill().fill(appearance.palette.onAction)
-                        .frame(width: 72, height: 72)
+                        .frame(width: 64, height: 64)
                         .background(appearance.palette.action, in: Circle())
                         .contentShape(Circle())
                 }
@@ -85,7 +86,7 @@ struct SongLibraryFeatherMenu: View {
             }
         }
         .shadow(color: appearance.palette.shadowInk.opacity(0.25), radius: 7, y: 6)
-        .padding(.horizontal, 23)
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
         .environment(\.layoutDirection, .leftToRight)
         .task(id: open) {
@@ -120,7 +121,7 @@ struct SongLibraryFeatherMenu: View {
             Image(systemName: action.icon)
                 .font(.title2.weight(.medium))
                 .foregroundStyle(appearance.palette.onAction)
-                .frame(width: 56, height: 56)
+                .frame(width: 48, height: 48)
                 .background(appearance.palette.action, in: Circle())
                 .contentShape(Circle())
                 .opacity(fannedOut ? 1 : 0)
@@ -129,10 +130,10 @@ struct SongLibraryFeatherMenu: View {
                     Text(action.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.palette.action)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(appearance.palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                         .fixedSize()
-                        .offset(x: action == .newSong ? 0 : left ? 66 : -66, y: action == .newSong ? -46 : 0)
+                        .offset(x: action == .newSong ? 0 : left ? 56 : -56, y: action == .newSong ? -42 : 0)
                         .opacity(fannedOut ? 1 : 0)
                         .animation(reduced ? fade : label, value: fannedOut)
                 }

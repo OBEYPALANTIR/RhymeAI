@@ -100,6 +100,7 @@ final class BackupUITests: XCTestCase {
 
     @MainActor
     private func createNewSong(in app: XCUIApplication) {
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 3) {
             welcomeNewSong.tap()
@@ -108,7 +109,8 @@ final class BackupUITests: XCTestCase {
         let drawer = app.buttons["Open songs drawer"]
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
         drawer.tap()
-        let create = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let create = app.buttons["New Song"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
     }

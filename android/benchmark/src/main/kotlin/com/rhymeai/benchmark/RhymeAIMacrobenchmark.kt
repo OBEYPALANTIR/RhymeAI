@@ -120,11 +120,12 @@ class RhymeAIMacrobenchmark {
         device.executeShellCommand(
             "am start -W -S -n $PACKAGE_NAME/.MainActivity" + fakeRecordingArgument
         )
-        check(device.wait(Until.hasObject(By.text("New Song")), UI_TIMEOUT_MILLIS)) {
-            "New Song action was not exposed to UI Automator"
-        }
-        val newSongText = device.findObject(By.text("New Song"))
-        checkNotNull(newSongText?.parent?.parent) { "New Song card was not clickable" }.click()
+        checkNotNull(device.wait(Until.findObject(By.desc("New")), UI_TIMEOUT_MILLIS)) {
+            "Song Library feather was not exposed to UI Automator"
+        }.click()
+        checkNotNull(device.wait(Until.findObject(By.desc("New Song")), UI_TIMEOUT_MILLIS)) {
+            "New Song was not exposed to UI Automator"
+        }.click()
         check(device.wait(Until.hasObject(By.res("lyricsEditor")), UI_TIMEOUT_MILLIS)) {
             "lyricsEditor was not exposed to UI Automator"
         }

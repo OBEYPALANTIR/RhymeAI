@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,9 +70,9 @@ import kotlinx.coroutines.launch
  * up and the arms sweep toward the screen's middle (left for a right hand, right when mirrored).
  */
 internal object FeatherFan {
-    const val ButtonSizeDp = 72f
-    const val ActionSizeDp = 56f
-    const val RadiusDp = 134f
+    const val ButtonSizeDp = 64f
+    const val ActionSizeDp = 48f
+    const val RadiusDp = 128f
     val AnglesDeg = floatArrayOf(0f, 30f, 60f, 90f)
 
     const val PressScale = 0.98f
@@ -108,7 +109,7 @@ internal object FeatherFan {
 
     fun labelDelayMillis(index: Int): Int = LabelFirstDelayMillis + LabelStaggerMillis * index
 
-    /** Gap between neighbouring circles: the chord between arms 30° apart less one diameter (about 13 dp). */
+    /** Gap between neighbouring circles: the chord between arms 30° apart less one diameter. */
     fun neighbourGapDp(): Float = (2.0 * RadiusDp * sin(15.0 * PI / 180.0)).toFloat() - ActionSizeDp
 }
 
@@ -265,6 +266,8 @@ internal fun BoxScope.FeatherFanMenu(
                         maxLines = 1,
                         modifier = Modifier
                             .graphicsLayer { this.alpha = labels[index].value }
+                            .background(colorScheme.surface, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                             .clearAndSetSemantics { }
                     )
                 }

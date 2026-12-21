@@ -9,9 +9,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModelProvider
@@ -49,7 +47,7 @@ class LyricSyllableColourUiTest {
         scenario!!.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         waitUntil { vm.appearanceLoaded }
         originalAppearance = vm.appAppearance
-        composeRule.onNodeWithText("New Song", useUnmergedTree = true).performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         waitUntil { !vm.savingBeforeNavigation && !vm.showStartMenu && vm.lyrics.isEmpty() }
         onMain {
             vm.onTitleChanged("Syllable colours")

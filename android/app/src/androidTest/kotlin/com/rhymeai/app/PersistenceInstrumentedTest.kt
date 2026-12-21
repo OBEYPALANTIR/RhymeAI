@@ -98,6 +98,36 @@ class PersistenceInstrumentedTest {
     }
 
     @Test
+    fun failedImportStillOpensItsUnsavedDraft() {
+        seedEditorStateForInit()
+        val viewModel = MainViewModel(app).also(handBuilt::add)
+        waitUntil { viewModel.title == INIT_SENTINEL_TITLE }
+        val imported = SongProject(title = "Failed import", lyrics = "still in the editor")
+        val openedProjectId = CompletableDeferred<String?>()
+
+        try {
+            onMain {
+                assertTrue(viewModel.showStartMenu)
+                DraftSaveTestHooks.failNext.set(true)
+                viewModel.importProject(imported) {
+                    openedProjectId.complete(viewModel.currentProjectId)
+                }
+            }
+            waitUntil { viewModel.saveStatus == SaveStatus.FAILED && viewModel.persistenceError != null }
+
+            assertTrue("The editor navigation callback ran", openedProjectId.isCompleted)
+            assertEquals(viewModel.currentProjectId, runBlocking { openedProjectId.await() })
+            assertNotEquals(imported.id, viewModel.currentProjectId)
+            assertEquals(imported.title, viewModel.title)
+            assertEquals(imported.lyrics, viewModel.lyrics)
+            assertTrue(!viewModel.showStartMenu)
+            assertTrue(runBlocking { repo.projectsFlow.first().isEmpty() })
+        } finally {
+            DraftSaveTestHooks.failNext.set(false)
+        }
+    }
+
+    @Test
     fun autoSaveCreatesProjectAndRestoresEditorState() {
         seedEditorStateForInit()
         val viewModel = MainViewModel(app).also(handBuilt::add)

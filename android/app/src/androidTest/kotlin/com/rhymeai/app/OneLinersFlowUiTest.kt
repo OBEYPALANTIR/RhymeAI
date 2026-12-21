@@ -2,6 +2,8 @@ package com.rhymeai.app
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -29,6 +31,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.repository.OneLinersStore
 import com.rhymeai.app.data.repository.ProjectRepository
+import com.rhymeai.app.ui.navigation.OneLinerAction
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -75,9 +78,8 @@ class OneLinersFlowUiTest {
     }
 
     @Test
-    fun typedLineIsSavedFromTheDrawerCard() {
-        composeRule.onNodeWithText("Load Song").performClick()
-        composeRule.onNodeWithText("One Liners").performClick()
+    fun typedLineIsSavedFromTheLibrary() {
+        composeRule.chooseLibraryAction("One Liners")
         assertKeyboardCapture()
         composeRule.onNodeWithTag("oneLinerField").performTextInput(line)
         composeRule.onNodeWithText("Save").performClick()
@@ -93,8 +95,7 @@ class OneLinersFlowUiTest {
 
     @Test
     fun grabTabClosesOneLinersWithoutABackButton() {
-        composeRule.onNodeWithText("Load Song").performClick()
-        composeRule.onNodeWithText("One Liners").performClick()
+        composeRule.chooseLibraryAction("One Liners")
         assertKeyboardCapture()
         closeCapture()
         composeRule.onNodeWithTag("oneLinersScreen").assertIsDisplayed()
@@ -105,23 +106,27 @@ class OneLinersFlowUiTest {
 
         composeRule.onNodeWithTag("oneLinersGrabTab").performClick()
         composeRule.waitUntil(5_000) { composeRule.onAllNodesWithTag("oneLinersScreen").fetchSemanticsNodes().isEmpty() }
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
     }
 
     @Test
-    fun welcomeCardOpensTheSheetWithTheKeyboardUp() {
-        composeRule.onNodeWithText("One Liners").performScrollTo().performClick()
+    fun typeDeepLinkOpensCaptureOverTheStartScreen() {
+        scenario?.close()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(OneLinerAction.TYPE.link), app, MainActivity::class.java)
+        scenario = ActivityScenario.launch<MainActivity>(intent).onActivity { activity ->
+            store = ViewModelProvider(activity)[MainViewModel::class.java].oneLinersStore
+        }
         assertKeyboardCapture()
-    }
-
-    @Test
-    fun welcomeTypeOpensTheSheetWithTheKeyboardUp() {
-        composeRule.onNodeWithContentDescription("Type a one liner").performScrollTo().performClick()
-        assertKeyboardCapture()
+        closeCapture()
+        composeRule.onNodeWithContentDescription("Close One Liners").performClick()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
     }
 
     @Test
     fun editorButtonOpensTheSheetWithTheKeyboardUp() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithTag("oneLinersButton").performClick()
         assertKeyboardCapture()
     }
@@ -130,7 +135,7 @@ class OneLinersFlowUiTest {
     fun micSettingUpdatesTheExamplePersistsAndStartsRecordingFromTheEditor() {
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()

@@ -35,8 +35,13 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -49,12 +54,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.ui.components.LocalImeBottom
 import com.rhymeai.app.ui.components.LocalNavBottom
 import com.rhymeai.app.ui.components.LocalStatusBarTop
-import com.rhymeai.app.ui.components.ProjectsDrawer
 import com.rhymeai.app.ui.components.BackupSectionActions
 import com.rhymeai.app.ui.components.BackupSectionState
 import com.rhymeai.app.ui.components.QuarantineRow
@@ -69,6 +74,8 @@ import com.rhymeai.app.ui.components.TemplatesDialog
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.navigation.RhymeNavGraph
 import com.rhymeai.app.ui.navigation.Routes
+import com.rhymeai.app.ui.navigation.SongLibraryDestination
+import com.rhymeai.app.ui.navigation.openSongEditor
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.RhymeAITheme
@@ -193,21 +200,18 @@ class MainActivity : ComponentActivity() {
                     LocalStatusBarTop provides topInset
                 ) {
                     val navController = rememberNavController()
+                    val backStackEntry by navController.currentBackStackEntryAsState()
+                    val editorDrawerShown = viewModel.showProjectsDialog && backStackEntry?.destination?.route == Routes.EDITOR
                     LaunchedEffect(viewModel.recordingEditorRequested, viewModel.initialized) {
                         if (viewModel.recordingEditorRequested && viewModel.initialized) {
                             viewModel.openRecordingEditor {
-                                if (navController.currentDestination?.route != Routes.EDITOR) {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
+                                navController.openSongEditor()
                             }
                         }
                     }
 
-                    // Determine start destination
-                    val startDest = if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR
+                    // Keep the graph stable as the ViewModel switches between the library and editor.
+                    val startDest = rememberSaveable { if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR }
                     // Rises over the editor like the iOS full-screen cover; a bare `if` popped it in with no motion.
                     // While it slides away it is inert and silent, and nothing beneath comes back until it is gone.
                     val animationsEnabled = LocalAnimationsEnabled.current
@@ -218,13 +222,25 @@ class MainActivity : ComponentActivity() {
                         // Opened from the songs drawer: back returns there, once the screen has left.
                         if (oneLinersVisibility.isIdle && !oneLinersVisibility.currentState && viewModel.oneLinersOpenedFromDrawer) {
                             viewModel.oneLinersOpenedFromDrawer = false
-                            viewModel.showProjectsDialog = true
+                            viewModel.showProjectsDialog = navController.currentDestination?.route == Routes.EDITOR
                         }
                     }
+                    val memoService = viewModel.voiceMemoService
+                    val recordingBarVisible = VoiceMemoSession.showsRecordingBar(
+                        isRecording = memoService.isRecording,
+                        recordingProjectId = memoService.recordingProjectId,
+                        offEditorScreen = viewModel.showStartMenu || viewModel.showProjectsDialog ||
+                            viewModel.showTemplatesDialog || viewModel.showSettingsDialog,
+                        oneLinersShown = oneLinersShown
+                    )
+                    var recordingBarHeight by remember { mutableIntStateOf(0) }
+                    val recordingBarSpace = if (recordingBarVisible) {
+                        (with(density) { recordingBarHeight.toDp() } - navBottom).coerceAtLeast(0.dp)
+                    } else 0.dp
                     val navModifier =
                         if (
                             oneLinersShown ||
-                            viewModel.showProjectsDialog ||
+                            editorDrawerShown ||
                             viewModel.showTemplatesDialog ||
                             viewModel.showSettingsDialog
                         ) {
@@ -244,7 +260,8 @@ class MainActivity : ComponentActivity() {
                         navController = navController,
                         viewModel = viewModel,
                         startDestination = startDest,
-                        modifier = navModifier
+                        modifier = navModifier,
+                        recordingBarSpace = recordingBarSpace
                     )
 
                     viewModel.cloudAISharingRequest?.let { request ->
@@ -281,71 +298,8 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Handle dialog navigation to the editor without rebuilding it unnecessarily.
-                    if (viewModel.showProjectsDialog) {
-                        ProjectsDrawer(
-                            projects = viewModel.projects,
-                            trashedProjects = viewModel.trashedProjects,
-                            currentProjectId = viewModel.currentProjectId,
-                            onLoadProject = { project ->
-                                viewModel.loadProject(project) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onNewProject = {
-                                viewModel.newProject() {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onDeleteProject = { id, onCommitted -> viewModel.moveProjectToTrash(id, onCommitted) },
-                            onRestoreProject = { id, onCommitted -> viewModel.restoreTrashedProject(id, onCommitted) },
-                            onPermanentlyDeleteProject = { viewModel.permanentlyDeleteTrashedProject(it) },
-                            onPurgeExpiredTrash = { viewModel.purgeExpiredTrashedProjects() },
-                            onRecordingPurgeIncomplete = viewModel::reportRecordingPurgeFailure,
-                            onImportProject = { project ->
-                                viewModel.importProject(project) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onDismiss = { viewModel.showProjectsDialog = false },
-                            service = viewModel.voiceMemoService,
-                            oneLiners = viewModel.oneLiners,
-                            trashedOneLiners = viewModel.trashedOneLiners,
-                            onOpenOneLiners = {
-                                viewModel.oneLinersOpenedFromDrawer = true
-                                viewModel.requestOneLinerAction(OneLinerAction.OPEN)
-                            },
-                            onRestoreOneLiner = viewModel::restoreOneLiner,
-                            onDeleteOneLinerForever = viewModel::permanentlyDeleteOneLiner,
-                            onOpenTemplates = { viewModel.showTemplatesDialog = true },
-                            onMoveProjectsToTrash = viewModel::moveProjectsToTrash,
-                            onRestoreProjects = viewModel::restoreTrashedProjects,
-                            onRenameProject = viewModel::renameSong,
-                            onSetNoteColor = viewModel::setSongNoteColor,
-                            onSetTag = viewModel::setTagOnSongs,
-                            dominantHand = viewModel.dominantHand
-                        )
+                    if (editorDrawerShown) {
+                        SongLibraryDestination(viewModel, navController, inEditor = true)
                     }
 
                     AnimatedVisibility(
@@ -386,16 +340,7 @@ class MainActivity : ComponentActivity() {
                     if (viewModel.showTemplatesDialog) {
                         TemplatesDialog(
                             onSelectTemplate = { name, theme, lyrics ->
-                                viewModel.applyTemplate(name, theme, lyrics) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
+                                viewModel.applyTemplate(name, theme, lyrics, onReady = navController::openSongEditor)
                             },
                             onDismiss = { viewModel.showTemplatesDialog = false }
                         )
@@ -513,21 +458,13 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // A take keeps recording off its editor; the bar keeps Open Song and Stop in reach.
-                    val memoService = viewModel.voiceMemoService
                     VoiceMemoRecordingBar(
-                        visible = VoiceMemoSession.showsRecordingBar(
-                            isRecording = memoService.isRecording,
-                            recordingProjectId = memoService.recordingProjectId,
-                            offEditorScreen = viewModel.showStartMenu || viewModel.showProjectsDialog ||
-                                viewModel.showTemplatesDialog || viewModel.showSettingsDialog,
-                            oneLinersShown = oneLinersShown
-                        ),
+                        visible = recordingBarVisible,
                         songTitle = viewModel.voiceMemoRecordingSongTitle.orEmpty(),
                         elapsedMs = memoService.recordingElapsedMs,
                         onOpenSong = viewModel::requestRecordingEditor,
                         onStop = viewModel::stopVoiceMemo,
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                        modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { recordingBarHeight = it.height }
                     )
                     }
                 }

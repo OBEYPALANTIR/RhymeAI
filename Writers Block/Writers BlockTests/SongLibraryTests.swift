@@ -96,7 +96,7 @@ struct SongLibraryTests {
         let actions = LibraryAction.allCases
         #expect(zip(actions.map { $0.angle(left: false).degrees }, [0.0, -30, -60, -90]).allSatisfy { abs($0 - $1) < 1e-9 })
         #expect(zip(actions.map { $0.angle(left: true).degrees }, [0.0, 30, 60, 90]).allSatisfy { abs($0 - $1) < 1e-9 })
-        #expect(LibraryAction.radius == 134)
+        #expect(LibraryAction.radius == 128)
         var drag = LibraryDrag(id: "a", start: .zero, center: CGPoint(x: 50, y: 50))
         drag.move(to: CGPoint(x: 100, y: 100))
         #expect(!drag.hovering(CGPoint(x: 150, y: 224)))

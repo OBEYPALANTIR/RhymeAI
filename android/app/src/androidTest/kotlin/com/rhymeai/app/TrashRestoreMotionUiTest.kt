@@ -55,7 +55,7 @@ class TrashRestoreMotionUiTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription("Open Trash Bin").performClick()
+        compose.openLibraryTrash()
         compose.onNodeWithText("Harbour Lights").assertIsDisplayed()
     }
 

@@ -36,17 +36,26 @@ extension EditorViewModel {
     }
 
     #if os(iOS)
-    func importDroppedFiles(_ urls: [URL], opened: () -> Void = {}, report: @escaping (String) -> Void) -> Bool {
+    func importDroppedFiles(_ urls: [URL], opened: () -> Void = {}) -> Bool {
         var seen = Set<URL>()
         let files = urls.filter { $0.isFileURL && seen.insert($0.standardizedFileURL).inserted }
         func failures(_ skipped: [URL]) {
-            if !skipped.isEmpty { report("Could not import " + skipped.map(\.lastPathComponent).joined(separator: ", ")) }
+            if !skipped.isEmpty {
+                fileImportError = "Could not import " + skipped.map(\.lastPathComponent).joined(separator: ", ")
+            }
         }
         switch EditorDropRoute.route(files, songOpen: !showWelcome) {
         case .songs(let songs):
             var skipped = files.filter { !songs.contains($0) }
-            for url in songs where (try? importSongFile(at: url)) != true { skipped.append(url) }
-            if skipped.isEmpty { opened() }
+            var importedSong = false
+            for url in songs {
+                if (try? importSongFile(at: url)) == true {
+                    importedSong = true
+                } else {
+                    skipped.append(url)
+                }
+            }
+            if importedSong { opened() }
             failures(skipped)
         case .recordings(let audio):
             guard let id = ensureProjectForRecording() else { return false }

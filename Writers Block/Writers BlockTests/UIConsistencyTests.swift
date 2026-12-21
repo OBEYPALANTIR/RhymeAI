@@ -80,7 +80,6 @@ struct UIConsistencyTests {
         #expect(RhymeAITokens.Layout.accessoryBarMaxWidth == RhymeAITokens.Layout.assistantReadableWidth)
         #expect(RhymeAITokens.Layout.accessoryBarRadius(wraps: false) == RhymeAITokens.Radius.pill)
         #expect(RhymeAITokens.Layout.accessoryBarRadius(wraps: true) == RhymeAITokens.Radius.xl)
-        #expect(RhymeAITokens.Layout.welcomeMaxWidth == 660)
     }
 
     @Test

@@ -27,7 +27,7 @@ class ModelNavigationUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         composeRule.waitUntil(10_000) { vm.appearanceLoaded }
-        composeRule.onNodeWithText("New Song").performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.runOnIdle {
             vm.selectedProvider = AIProvider.LOCAL
             vm.setAppAppearance(AppAppearance.GRAPHITE)
