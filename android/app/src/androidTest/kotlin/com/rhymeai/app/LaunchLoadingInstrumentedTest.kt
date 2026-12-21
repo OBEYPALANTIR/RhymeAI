@@ -174,7 +174,7 @@ class LaunchLoadingInstrumentedTest {
         launch()
         waitUntil { vm.initialized }
         val draft = "unsaved words ${UUID.randomUUID()}"
-        onMain { vm.applyTemplate("Verse", "", "template line") }
+        compose.openNewSongFromLibrary()
         onMain { vm.onLyricsChanged(TextFieldValue("first words")) }
         waitUntil { vm.currentProjectId != null && runBlocking { repo.projectsFlow.first().any { it.id == vm.currentProjectId } } }
         val id = vm.currentProjectId!!
