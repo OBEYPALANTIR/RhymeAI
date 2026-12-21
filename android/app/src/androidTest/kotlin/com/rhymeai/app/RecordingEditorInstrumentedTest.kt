@@ -41,7 +41,7 @@ class RecordingEditorInstrumentedTest {
 
     @Before fun openEditor() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.onNodeWithText("New Song").performClick()
+        compose.openNewSongFromLibrary()
         scenario.onActivity { viewModel = ViewModelProvider(it)[MainViewModel::class.java] }
     }
 

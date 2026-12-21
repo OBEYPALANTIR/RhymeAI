@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -57,7 +56,7 @@ class RecordingDeletionUiTest {
         }
         backupPrefs().edit().clear().putBoolean("drive_connected", true).commit()
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.onNodeWithText("New Song").performClick()
+        compose.openNewSongFromLibrary()
         scenario.onActivity { viewModel = ViewModelProvider(it)[MainViewModel::class.java] }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("songActionsMenuButton").fetchSemanticsNodes().isNotEmpty() }
         projectId = runBlocking(Dispatchers.Main) { viewModel.ensureProjectForRecording() }

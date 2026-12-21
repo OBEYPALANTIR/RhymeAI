@@ -67,14 +67,9 @@ final class AccessibilityAuditUITests: XCTestCase {
     func testTrashScreenPassesAudit() throws {
         let app = launch(["--ui-test-seed-trash-song"])
         openDrawer(app)
-        app.buttons["Move UI Trash Song to Trash"].tap()
-        let openTrash = app.buttons["Open Trash Bin"]
-        // Trashing the open song can close the drawer; reopen it if so.
-        if !openTrash.waitForExistence(timeout: 3) {
-            openDrawer(app)
-        }
-        XCTAssertTrue(waitUntilHittable(openTrash, timeout: 8))
-        openTrash.tap()
+        app.trashLibrarySong(titled: "UI Trash Song")
+        app.openLibraryOptions()
+        app.buttons["Trash"].tap()
         XCTAssertTrue(app.buttons["Back to songs"].waitForExistence(timeout: 5))
         // Audit the list, not the empty state the screen shows until the
         // trashed song arrives.
@@ -118,6 +113,7 @@ final class AccessibilityAuditUITests: XCTestCase {
     @MainActor
     func testWordInspectorPassesAudit() throws {
         let app = launch()
+        app.revealLibraryActions()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch.tap()
         let editor = app.textViews["lyricsEditor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))

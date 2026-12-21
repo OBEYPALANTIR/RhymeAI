@@ -123,20 +123,20 @@ class SongLibraryTest {
     // Feather fan-out
 
     @Test
-    fun featherActionsSitOnA134DpArcAtZeroToNinetyDegrees() {
+    fun featherActionsSitOnA128DpArcAtZeroToNinetyDegrees() {
         assertEquals(listOf(0f, 30f, 60f, 90f), FeatherFan.AnglesDeg.toList())
         val (upX, upY) = FeatherFan.actionOffsetDp(0f)
         assertNear(0f, upX)
-        assertNear(-134f, upY)
+        assertNear(-128f, upY)
         val (leftX, leftY) = FeatherFan.actionOffsetDp(90f)
-        assertNear(-134f, leftX)
+        assertNear(-128f, leftX)
         assertNear(0f, leftY)
         val (x30, y30) = FeatherFan.actionOffsetDp(30f)
-        assertNear(-67f, x30)
-        assertNear(-116.05f, y30)
+        assertNear(-64f, x30)
+        assertNear(-110.85f, y30)
         FeatherFan.AnglesDeg.forEach { angle ->
             val (x, y) = FeatherFan.actionOffsetDp(angle)
-            assertNear(134f, kotlin.math.hypot(x, y))
+            assertNear(128f, kotlin.math.hypot(x, y))
             // A left hand mirrors the fan to sweep right.
             val (mx, my) = FeatherFan.actionOffsetDp(angle, mirrored = true)
             assertNear(-x, mx)
@@ -144,9 +144,9 @@ class SongLibraryTest {
         }
         // Halfway through the swing the arm is at half its angle and half its reach.
         val (hx, hy) = FeatherFan.actionOffsetDp(60f, progress = 0.5f)
-        assertNear(-33.5f, hx)
-        assertNear(-58.02f, hy)
-        assertNear(13.36f, FeatherFan.neighbourGapDp(), tolerance = 0.05f)
+        assertNear(-32f, hx)
+        assertNear(-55.43f, hy)
+        assertNear(18.26f, FeatherFan.neighbourGapDp(), tolerance = 0.05f)
     }
 
     @Test

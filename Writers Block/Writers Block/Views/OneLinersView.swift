@@ -657,7 +657,7 @@ struct OneLinersView: View {
                                 .font(.headline)
                                 .fontDesign(.serif)
                                 .foregroundStyle(palette.primaryInk)
-                            Text(project.id == viewModel.currentProjectId ? "Open now · goes in at the cursor" : "Goes in as the last line")
+                            Text(viewModel.isEditingSong(project) ? "Open now · goes in at the cursor" : "Goes in as the last line")
                                 .font(.caption)
                                 .foregroundStyle(palette.secondaryInk)
                         }

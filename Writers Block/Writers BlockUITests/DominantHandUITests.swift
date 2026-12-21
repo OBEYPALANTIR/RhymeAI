@@ -136,6 +136,7 @@ final class DominantHandUITests: XCTestCase {
         app.launchArguments = ["--ui-test-in-memory-store", "-oneLinerInstantAction", "keyboard"]
             + (hand.map { ["-dominantHand", $0] } ?? []) + extraArguments
         app.launch()
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if newSong.waitForExistence(timeout: 5) { newSong.tap() }
         let tip = app.buttons["Continue"]

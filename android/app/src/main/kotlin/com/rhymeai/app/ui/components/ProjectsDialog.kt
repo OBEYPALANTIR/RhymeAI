@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -52,6 +54,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -62,6 +65,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Mic
@@ -74,6 +79,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -101,7 +108,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
@@ -128,6 +134,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
@@ -138,13 +145,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -200,7 +208,7 @@ fun ProjectsDrawer(
     onPurgeExpiredTrash: () -> Unit,
     onRecordingPurgeIncomplete: () -> Unit,
     onImportProject: (SongProject) -> Unit,
-    onDismiss: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
     service: VoiceMemoService? = null,
     oneLiners: List<OneLiner> = emptyList(),
     trashedOneLiners: List<TrashedOneLiner> = emptyList(),
@@ -214,13 +222,16 @@ fun ProjectsDrawer(
     onRenameProject: (String, String) -> Unit = { _, _ -> },
     onSetNoteColor: (String, NoteSwatch) -> Unit = { _, _ -> },
     onSetTag: (Set<String>, String, Boolean) -> Unit = { _, _, _ -> },
-    dominantHand: DominantHand = DominantHand.RIGHT
+    dominantHand: DominantHand = DominantHand.RIGHT,
+    onOpenSettings: (() -> Unit)? = null,
+    recordingBarSpace: Dp = 0.dp
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
-    val drawerTransition = remember { MutableTransitionState(false).apply { targetState = true } }
+    val fullScreen = onDismiss == null
+    val drawerTransition = remember { MutableTransitionState(fullScreen).apply { targetState = true } }
     val animationsEnabled = LocalAnimationsEnabled.current
     var isClosing by remember { mutableStateOf(false) }
     var showTrashBin by remember { mutableStateOf(false) }
@@ -255,24 +266,29 @@ fun ProjectsDrawer(
         closeTrashBin()
     }
 
-    fun closeDrawer(onSelection: (() -> Unit)? = null) {
+    fun finishLibraryAction(onSelection: (() -> Unit)? = null) {
+        if (fullScreen) {
+            closeTrashBin()
+            onSelection?.invoke()
+            return
+        }
         if (isClosing) return
         isClosing = true
         if (onSelection != null) {
             onSelection()
-            onDismiss()
+            onDismiss?.invoke()
         } else {
             drawerTransition.targetState = false
         }
     }
 
-    BackHandler(enabled = !showTrashBin) {
-        closeDrawer()
+    BackHandler(enabled = !fullScreen && !showTrashBin) {
+        finishLibraryAction()
     }
 
     LaunchedEffect(drawerTransition.isIdle, drawerTransition.currentState, isClosing) {
         if (isClosing && drawerTransition.isIdle && !drawerTransition.currentState) {
-            onDismiss()
+            onDismiss?.invoke()
         }
     }
 
@@ -288,7 +304,7 @@ fun ProjectsDrawer(
                 }
                 val project = LyricsExporter.parseJson(text)
                 importError = null
-                closeDrawer { onImportProject(project) }
+                finishLibraryAction { onImportProject(project) }
             } catch (e: Exception) {
                 importError = e.message?.takeIf { it.startsWith("Project files must be") }
                     ?: "Could not import this file. Pick a RhymeAI project JSON."
@@ -298,13 +314,13 @@ fun ProjectsDrawer(
 
     // The feather's fan: New Song, Import Song, Template, One Liners, at 0°, 30°, 60° and 90°.
     val featherActions = buildList {
-        add(FeatherAction("New Song", FeatherIcons.NewSong) { closeDrawer(onSelection = onNewProject) })
+        add(FeatherAction("New Song", FeatherIcons.NewSong) { finishLibraryAction(onSelection = onNewProject) })
         add(FeatherAction("Import Song", FeatherIcons.ImportSong) {
             importError = null
             importLauncher.launch(arrayOf("application/json", "*/*"))
         })
-        onOpenTemplates?.let { open -> add(FeatherAction("Template", FeatherIcons.Template) { closeDrawer(onSelection = open) }) }
-        onOpenOneLiners?.let { open -> add(FeatherAction("One Liners", FeatherIcons.OneLiners) { closeDrawer(onSelection = open) }) }
+        onOpenTemplates?.let { open -> add(FeatherAction("Template", FeatherIcons.Template) { finishLibraryAction(onSelection = open) }) }
+        onOpenOneLiners?.let { open -> add(FeatherAction("One Liners", FeatherIcons.OneLiners) { finishLibraryAction(onSelection = open) }) }
     }
 
     // Push-style reveal: while the trash screen slides in from the right, the
@@ -325,7 +341,7 @@ fun ProjectsDrawer(
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val panelWidth = DesignTokens.Drawer.panelWidth(maxWidth)
+            val panelWidth = if (fullScreen) maxWidth else DesignTokens.Drawer.panelWidth(maxWidth)
             val isSidePanel = panelWidth < maxWidth
             val panelEdge = if (isSidePanel && LocalAppAppearance.current.isDark) {
                 Modifier.drawBehind {
@@ -348,7 +364,7 @@ fun ProjectsDrawer(
                             .clickable(
                                 interactionSource = null,
                                 indication = null,
-                                onClick = { if (!showTrashBin) closeDrawer() }
+                                onClick = { if (!showTrashBin) finishLibraryAction() }
                             )
                             .clearAndSetSemantics { }
                     )
@@ -356,7 +372,7 @@ fun ProjectsDrawer(
             }
             AnimatedVisibility(
                 visibleState = drawerTransition,
-                enter = if (animationsEnabled) {
+                enter = if (!fullScreen && animationsEnabled) {
                     slideInHorizontally(
                         animationSpec = tween(
                             DrawerAnimationMillis,
@@ -367,7 +383,7 @@ fun ProjectsDrawer(
                 } else {
                     EnterTransition.None
                 },
-                exit = if (animationsEnabled) {
+                exit = if (!fullScreen && animationsEnabled) {
                     slideOutHorizontally(
                         animationSpec = tween(
                             DrawerDismissMillis,
@@ -386,7 +402,7 @@ fun ProjectsDrawer(
                         .fillMaxHeight()
                         // surfaceDim is surfaceContainerHigh under Ink and Paper; under Graphite it is the
                         // darkest tone, so the song slabs still sit above the panel instead of in wells.
-                        .appWritingSurface(baseColor = colorScheme.surfaceDim)
+                        .appWritingSurface(baseColor = if (fullScreen) colorScheme.background else colorScheme.surfaceDim)
                         .then(panelEdge)
                         .imePadding()
                         .then(if (showTrashBin) Modifier.clearAndSetSemantics { } else Modifier.semantics { paneTitle = "Song Library" })
@@ -403,11 +419,21 @@ fun ProjectsDrawer(
                         sawSongs = sawSongs,
                         snackbarHostState = snackbarHostState,
                         mirrored = dominantHand == DominantHand.LEFT,
-                        showRecordings = service != null,
+                        recordingsService = service,
+                        trashedItemCount = trashedProjects.size + trashedOneLiners.size,
                         importError = importError,
                         featherActions = featherActions,
-                        onClose = { closeDrawer() },
-                        onOpenSong = { selected -> closeDrawer { onLoadProject(selected) } },
+                        onClose = onDismiss?.let { { finishLibraryAction() } },
+                        onOpenSettings = onOpenSettings,
+                        fullScreen = fullScreen,
+                        columns = when {
+                            fullScreen && panelWidth >= 840.dp -> 4
+                            fullScreen && panelWidth >= 600.dp -> 3
+                            else -> 2
+                        },
+                        coveredByTrash = showTrashBin,
+                        recordingBarSpace = recordingBarSpace,
+                        onOpenSong = { selected -> finishLibraryAction { onLoadProject(selected) } },
                         onOpenRecordings = { showLibraryRecordings = true },
                         onOpenTrash = {
                             onPurgeExpiredTrash()
@@ -450,10 +476,11 @@ fun ProjectsDrawer(
                 TrashBinPage(
                     trashedProjects = trashedProjects,
                     onRestoreProject = onRestoreProject,
-                    onOpenProject = { project -> closeDrawer { onLoadProject(project) } },
+                    onOpenProject = { project -> finishLibraryAction { onLoadProject(project) } },
                     onPermanentlyDeleteProject = onPermanentlyDeleteProject,
                     onRecordingPurgeIncomplete = onRecordingPurgeIncomplete,
                     onDismiss = ::closeTrashBin,
+                    recordingBarSpace = recordingBarSpace,
                     service = service,
                     projects = projects,
                     snackbarHostState = snackbarHostState,
@@ -467,7 +494,7 @@ fun ProjectsDrawer(
                 LibraryRecordingsSheet(
                     projects = projects,
                     service = service,
-                    onOpenSong = { project -> closeDrawer { onLoadProject(project) } },
+                    onOpenSong = { project -> finishLibraryAction { onLoadProject(project) } },
                     onDismiss = { showLibraryRecordings = false }
                 )
             }
@@ -483,7 +510,7 @@ fun ProjectsDrawer(
                         start = DesignTokens.Rhythm.standard,
                         // The library's toast leaves the feather's corner clear.
                         end = if (showTrashBin) DesignTokens.Rhythm.standard else 106.dp,
-                        bottom = DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related
+                        bottom = DesignTokens.Touch.minTarget + DesignTokens.Rhythm.related + recordingBarSpace
                     )
             )
     }
@@ -758,7 +785,8 @@ internal fun EmptyDrawerState(
     icon: (@Composable () -> Unit)?,
     text: String,
     caption: String? = null,
-    animateIn: Boolean = false
+    animateIn: Boolean = false,
+    verticalPadding: Dp = DesignTokens.Spacing.golden
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val animationsEnabled = LocalAnimationsEnabled.current
@@ -772,7 +800,7 @@ internal fun EmptyDrawerState(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = DesignTokens.Spacing.golden),
+                .padding(vertical = verticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (icon != null) {
@@ -817,7 +845,8 @@ private fun TrashBinPage(
     snackbarHostState: SnackbarHostState,
     trashedOneLiners: List<TrashedOneLiner>,
     onRestoreOneLiner: suspend (String) -> Boolean,
-    onDeleteOneLinerForever: suspend (String) -> Boolean
+    onDeleteOneLinerForever: suspend (String) -> Boolean,
+    recordingBarSpace: Dp
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -915,7 +944,7 @@ private fun TrashBinPage(
         memoPaths.isNotEmpty() && selectedMemoPaths.containsAll(memoPaths)
     }
     // The bar sits on the navigation bar: its surface takes the inset once, with no floor below it.
-    val navigationBarInset = navigationBarBottomPadding(extra = 0.dp)
+    val navigationBarInset = navigationBarBottomPadding(extra = recordingBarSpace)
     val bottomActionBarHeight = DesignTokens.Touch.minTarget + DesignTokens.Spacing.md + DesignTokens.Spacing.md
     val contentBottomPadding = navigationBarInset + bottomActionBarHeight + DesignTokens.Spacing.xl
 
@@ -1514,53 +1543,6 @@ private fun TrashOneLinerSelectableRow(
     }
 }
 
-/** Opens every song's recordings in one sheet (the Mac sidebar's Recordings, the iOS drawer's Recordings tab). */
-@Composable
-private fun RecordingsDrawerCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colorScheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(DesignTokens.Radius.lg)
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = DesignTokens.Touch.minTarget)
-            .raisedSurface(SurfaceLevel.Raised, shape, topHighlight = true)
-            .testTag("openLibraryRecordings"),
-        shape = shape,
-        color = Color.Transparent
-    ) {
-        Row(
-            modifier = Modifier.padding(DesignTokens.Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Touch.minTarget)
-                    .background(colorScheme.surface, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Recordings", fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
-                Text(
-                    "Voice memos from every song",
-                    fontSize = DesignTokens.Typography.caption,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 @Composable
 private fun SelectionCircle(selected: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1714,10 +1696,16 @@ private fun SongLibraryPanel(
     sawSongs: Boolean,
     snackbarHostState: SnackbarHostState,
     mirrored: Boolean,
-    showRecordings: Boolean,
+    recordingsService: VoiceMemoService?,
+    trashedItemCount: Int,
     importError: String?,
     featherActions: List<FeatherAction>,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)?,
+    onOpenSettings: (() -> Unit)?,
+    fullScreen: Boolean,
+    columns: Int,
+    coveredByTrash: Boolean,
+    recordingBarSpace: Dp,
     onOpenSong: (SongProject) -> Unit,
     onOpenRecordings: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -1738,6 +1726,9 @@ private fun SongLibraryPanel(
     val moveToTrash by androidx.compose.runtime.rememberUpdatedState(onMoveToTrash)
     val restore by androidx.compose.runtime.rememberUpdatedState(onRestore)
 
+    val focusManager = LocalFocusManager.current
+    var optionsOpen by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var filterTag by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -1784,7 +1775,19 @@ private fun SongLibraryPanel(
         editId = null
         tagSheetOpen = false
     }
-    BackHandler(enabled = selecting) { exitSelect() }
+    BackHandler(
+        enabled = !coveredByTrash && (selecting || fullScreen && (searchFocused || searchQuery.isNotEmpty()))
+    ) {
+        when {
+            tagSheetOpen -> tagSheetOpen = false
+            editId != null -> editId = null
+            selecting -> exitSelect()
+            else -> {
+                focusManager.clearFocus()
+                searchQuery = ""
+            }
+        }
+    }
 
     fun setTag(ids: Set<String>, tag: String, add: Boolean) {
         if (ids.isEmpty()) return
@@ -1884,7 +1887,7 @@ private fun SongLibraryPanel(
     }
 
     val tags = remember(projects) { SongTags.byFrequency(projects) }
-    val visible = remember(projects, searchQuery, filterTag, hidden) {
+    val visible = remember(projects, searchQuery, filterTag, hidden, selecting) {
         SongLibraryModel.visibleSongs(projects, searchQuery, if (selecting) null else filterTag).filterNot { it.id in hidden }
     }
     val lifted = liftedId != null
@@ -1893,14 +1896,18 @@ private fun SongLibraryPanel(
     val editing = editId?.takeIf { selecting && selection == setOf(it) }?.let { id -> projects.firstOrNull { it.id == id } }
     val selectedSongs = projects.filter { it.id in selection }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier.fillMaxSize()
+            .then(if (fullScreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+            .padding(bottom = recordingBarSpace)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .featherBackdropBlur(fan)
                 .displayCutoutPadding()
                 .statusBarsPadding()
-                .padding(horizontal = DesignTokens.Rhythm.standard)
+                .padding(horizontal = DesignTokens.Spacing.lg)
                 .padding(top = DesignTokens.Rhythm.related)
         ) {
             Row(
@@ -1924,18 +1931,12 @@ private fun SongLibraryPanel(
                     } else {
                         Text(
                             text = "Song Library",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
                             color = colorScheme.onSurface
                         )
-                    }
-                }
-                if (!selecting) {
-                    IconButton(
-                        onClick = onOpenTrash,
-                        modifier = Modifier.size(DesignTokens.Touch.minTarget).semantics { contentDescription = "Open Trash Bin" }
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
                 TextButton(
@@ -1949,54 +1950,44 @@ private fun SongLibraryPanel(
                     modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget)
                 ) { Text(if (selecting) "Done" else "Select", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface) }
                 if (!selecting) {
+                    Box {
+                        IconButton(onClick = { optionsOpen = true }) {
+                            Icon(Icons.Default.MoreHoriz, contentDescription = "Recordings and Trash", tint = colorScheme.onSurfaceVariant)
+                        }
+                        LibraryOptionsMenu(
+                            expanded = optionsOpen,
+                            onDismiss = { optionsOpen = false },
+                            recordingsService = recordingsService,
+                            trashedItemCount = trashedItemCount,
+                            onOpenRecordings = onOpenRecordings,
+                            onOpenTrash = onOpenTrash
+                        )
+                    }
+                }
+                if (fullScreen && !selecting && onOpenSettings != null) {
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
+                if (!selecting && onClose != null) {
                     IconButton(onClick = onClose, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
                         Icon(Icons.Default.Close, contentDescription = "Close drawer", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                } else null,
-                placeholder = { Text("Search songs", fontSize = 16.sp) },
-                modifier = Modifier.fillMaxWidth().padding(top = DesignTokens.Spacing.sm),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outline else Color.Transparent,
-                    focusedBorderColor = colorScheme.primary,
-                    unfocusedContainerColor = colorScheme.surfaceContainerHigh,
-                    focusedContainerColor = colorScheme.surfaceContainerHigh,
-                    cursorColor = colorScheme.primary,
-                    unfocusedTextColor = colorScheme.onSurface,
-                    focusedTextColor = colorScheme.onSurface,
-                    unfocusedPlaceholderColor = colorScheme.onSurfaceVariant,
-                    focusedPlaceholderColor = colorScheme.onSurfaceVariant,
-                    unfocusedLeadingIconColor = colorScheme.onSurfaceVariant,
-                    focusedLeadingIconColor = colorScheme.primary
-                ),
-                shape = RoundedCornerShape(DesignTokens.Radius.xxl)
+            Spacer(Modifier.height(DesignTokens.Spacing.md))
+            LibrarySearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                modifier = Modifier.onFocusChanged { searchFocused = it.hasFocus }
             )
+            Spacer(Modifier.height(DesignTokens.Spacing.lg))
 
             if (tags.isNotEmpty()) {
                 androidx.compose.foundation.lazy.LazyRow(
-                    modifier = Modifier
-                        .padding(top = DesignTokens.Spacing.md)
-                        .layout { measurable, constraints ->
-                            // The chip row scrolls edge to edge, past the panel's side padding.
-                            val bleed = DesignTokens.Rhythm.standard.roundToPx()
-                            val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + bleed * 2))
-                            layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
-                        }
+                    modifier = Modifier.fillMaxWidth()
                         .semantics { contentDescription = if (selecting) "Select by tag" else "Filter by tag" },
-                    contentPadding = PaddingValues(horizontal = DesignTokens.Rhythm.standard),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(listOf<String?>(null) + tags, key = { it ?: "\u0000all" }) { tag ->
@@ -2028,46 +2019,41 @@ private fun SongLibraryPanel(
                         )
                     }
                 }
+                Spacer(Modifier.height(DesignTokens.Spacing.md))
             }
 
             importError?.let {
                 Text(it, color = colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = DesignTokens.Spacing.sm))
             }
 
-            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(top = DesignTokens.Spacing.md),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 132.dp),
+            val emptyLibrary = projects.isEmpty()
+            if (emptyLibrary || (visible.isEmpty() && tossing.isEmpty())) {
+                Column(Modifier.weight(1f).fillMaxSize()) {
+                    Spacer(Modifier.weight(DesignTokens.Phi.complement))
+                    EmptyDrawerState(
+                        icon = {
+                            Icon(if (emptyLibrary) Icons.Default.MusicNote else Icons.Default.Search, contentDescription = null)
+                        },
+                        text = when {
+                            emptyLibrary -> "No saved songs yet."
+                            searchQuery.isNotBlank() -> "No songs match your search."
+                            filterTag != null -> "No songs tagged #$filterTag."
+                            else -> "No saved songs yet."
+                        },
+                        caption = if (emptyLibrary) "Tap the feather to start a new song." else null,
+                        animateIn = emptyLibrary && sawSongs,
+                        verticalPadding = 0.dp
+                    )
+                    Spacer(Modifier.weight(DesignTokens.Phi.inverse))
+                }
+            } else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 132.dp),
                 horizontalArrangement = Arrangement.spacedBy(StickyNote.GridGap),
                 verticalArrangement = Arrangement.spacedBy(StickyNote.GridGap),
                 userScrollEnabled = !lifted
             ) {
-                val fullSpan: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan) =
-                    { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
-                if (showRecordings && !selecting) {
-                    item(key = "openRecordings", span = fullSpan) { RecordingsDrawerCard(onClick = onOpenRecordings) }
-                }
-                if (projects.isEmpty()) {
-                    item(key = "empty", span = fullSpan) {
-                        EmptyDrawerState(
-                            icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                            text = "No saved songs yet.",
-                            caption = "Tap the feather to start a new song.",
-                            animateIn = sawSongs
-                        )
-                    }
-                } else if (visible.isEmpty() && tossing.isEmpty()) {
-                    item(key = "noMatch", span = fullSpan) {
-                        EmptyDrawerState(
-                            icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            text = when {
-                                searchQuery.isNotBlank() -> "No songs match your search."
-                                filterTag != null -> "No songs tagged #$filterTag."
-                                else -> "No saved songs yet."
-                            }
-                        )
-                    }
-                }
                 gridItems(visible, key = { it.id }) { project ->
                     val id = project.id
                     val isLifted = liftedId == id
@@ -2371,9 +2357,110 @@ private fun SongLibraryPanel(
                 state = fan,
                 actions = featherActions,
                 mirrored = mirrored,
-                visible = !selecting && !trashShown,
-                margin = 20.dp
+                visible = !selecting && !trashShown && !coveredByTrash,
+                margin = DesignTokens.Spacing.lg
             )
         }
     }
+}
+
+@Composable
+private fun LibraryOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    recordingsService: VoiceMemoService?,
+    trashedItemCount: Int,
+    onOpenRecordings: () -> Unit,
+    onOpenTrash: () -> Unit
+) {
+    val recordingCount by produceState(0, expanded, recordingsService) {
+        value = if (expanded) {
+            try {
+                val now = System.currentTimeMillis()
+                recordingsService?.trashedMemos()?.count { it.deleteAfter > now } ?: 0
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            }
+        } else 0
+    }
+    val count = trashedItemCount + recordingCount
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (recordingsService != null) {
+            DropdownMenuItem(
+                text = { Text("Recordings") },
+                leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    onOpenRecordings()
+                }
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(if (count > 0) "Trash ($count)" else "Trash") },
+            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onOpenTrash()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibrarySearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(14.dp)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colors.outline else Color.Transparent,
+        focusedBorderColor = colors.primary,
+        unfocusedContainerColor = colors.surfaceContainerHigh,
+        focusedContainerColor = colors.surfaceContainerHigh,
+        unfocusedPlaceholderColor = colors.onSurfaceVariant,
+        focusedPlaceholderColor = colors.onSurfaceVariant,
+        unfocusedLeadingIconColor = colors.onSurfaceVariant,
+        focusedLeadingIconColor = colors.primary
+    )
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        interactionSource = interactionSource,
+        decorationBox = { innerTextField ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = query,
+                innerTextField = innerTextField,
+                enabled = true,
+                singleLine = true,
+                visualTransformation = VisualTransformation.None,
+                interactionSource = interactionSource,
+                placeholder = { Text("Search songs", fontSize = 16.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
+                colors = fieldColors,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                container = {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = true,
+                        isError = false,
+                        interactionSource = interactionSource,
+                        colors = fieldColors,
+                        shape = shape
+                    )
+                }
+            )
+        }
+    )
 }

@@ -262,7 +262,7 @@ struct OneLinersStore {
         guard !text.isEmpty else { throw OneLinersStoreError.noWords }
         let previousMarker = line.usedInProjectId
         let previous = (project.lyrics, project.updatedAt, project.precedenceRepaired)
-        if let editor, editor.currentProjectId == project.id {
+        if let editor, editor.isEditingSong(project) {
             // The marker is saved first: if that fails, nothing went into the song.
             try markUsed(line, projectId: project.id)
             editor.insertSuggestion(text)

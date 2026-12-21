@@ -12,8 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -68,9 +67,9 @@ internal object StickyNote {
     val TrashIdleIcon = Color(0xFFFF8A80)
     val TrashHot = Color(0xFFFF6B5E)
     val TrashHotIcon = Color(0xFF1A0F0E)
-    val Shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomEnd = 18.dp, bottomStart = 6.dp)
-    val CardHeight: Dp = 142.dp
-    val GridGap: Dp = 14.dp
+    val Shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 20.dp)
+    val MinCardHeight: Dp = 152.dp
+    val GridGap: Dp = 12.dp
 
     const val HoldMillis = 450L
     const val LiftScale = 1.05f
@@ -215,7 +214,6 @@ internal fun StickyNoteCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(StickyNote.CardHeight)
             .graphicsLayer {
                 shape = crumpleShape(project.id, crumple)
                 clip = true
@@ -224,16 +222,23 @@ internal fun StickyNoteCard(
             .background(fill)
             .paperCreases(project.id, crumple * 0.92f)
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 30.dp, bottom = 12.dp).graphicsLayer { alpha = 1f - crumple * 0.92f }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = StickyNote.MinCardHeight)
+                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 14.dp)
+                .graphicsLayer { alpha = 1f - crumple * 0.92f }
+        ) {
             Text(
                 project.title.ifEmpty { "Untitled Song" },
-                color = StickyNote.Ink, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.ExtraBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = StickyNote.Ink, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = if (selecting) 20.dp else 8.dp)
             )
             if (firstLine.isNotEmpty()) {
                 Text(
-                    firstLine, color = StickyNote.Ink, fontSize = 13.sp, lineHeight = 18.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)
+                    firstLine, color = StickyNote.Ink.copy(alpha = 0.72f), fontSize = 13.sp, lineHeight = 18.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)
                 )
             }
             if (project.tags.isNotEmpty()) {
@@ -243,21 +248,25 @@ internal fun StickyNoteCard(
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text(dateText, color = StickyNote.Ink, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
-            Text(if (words == 1) "1 word" else "$words words", color = StickyNote.Ink, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
+            Text(dateText, color = StickyNote.InkSecondary, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (words == 1) "1 word" else "$words words", color = StickyNote.InkSecondary, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        // The pin.
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-14).dp, y = 12.dp)
-                .size(9.dp)
-                .background(StickyNote.Ink, CircleShape)
-        )
+        // The selection badge replaces the pin in the top corner.
+        if (ringShown < 1f) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 14.dp)
+                    .size(9.dp)
+                    .graphicsLayer { alpha = 1f - ringShown }
+                    .background(StickyNote.Ink, CircleShape)
+            )
+        }
         if (ringShown > 0f) {
             Box(
                 Modifier
-                    .offset(x = 10.dp, y = 9.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 9.dp, end = 10.dp)
                     .size(22.dp)
                     .graphicsLayer {
                         alpha = ringShown

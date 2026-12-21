@@ -11,6 +11,7 @@ final class SongLibraryAndUnBlockA11yUITests: XCTestCase {
         app.launchArguments = ["--ui-test-reset-state"]
         app.launch()
 
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 5) {
             welcomeNewSong.tap()

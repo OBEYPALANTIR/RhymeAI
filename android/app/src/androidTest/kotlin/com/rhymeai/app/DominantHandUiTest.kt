@@ -114,7 +114,7 @@ class DominantHandUiTest {
     }
 
     private fun openEditor() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         waitFor { composeRule.onAllNodesWithTag("micButton").fetchSemanticsNodes().isNotEmpty() }
     }
 

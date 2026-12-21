@@ -64,7 +64,7 @@ final class AppAppearanceUITests: XCTestCase {
         let projectsButton = app.buttons["Open songs drawer"]
         XCTAssertTrue(projectsButton.waitForExistence(timeout: 5))
         projectsButton.tap()
-        XCTAssertTrue(app.buttons["Create New Song"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["New"].waitForExistence(timeout: 5))
         attachScreenshot(app, name: "appearance-graphite-projects")
         app.buttons["Close drawer"].tap()
 

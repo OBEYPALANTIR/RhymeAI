@@ -39,8 +39,8 @@ class SongAnalysisInteractionUiTest {
     fun setUp() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         composeRule.waitForIdle()
-        if (composeRule.onAllNodesWithText("New Song").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithText("New Song").performClick()
+        if (composeRule.onAllNodesWithText("Song Library").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.openNewSongFromLibrary()
             // New Song saves first and clears the editor when the save lands, then opens the
             // editor; seeding before that lets the late clear wipe the fixture and its preview.
             composeRule.waitUntil(10_000) { composeRule.onAllNodesWithTag("songActionsMenuButton").fetchSemanticsNodes().isNotEmpty() }
@@ -84,7 +84,7 @@ class SongAnalysisInteractionUiTest {
         composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Open songs drawer").performClick()
-        composeRule.onNodeWithText("Create New Song").performClick()
+        composeRule.chooseLibraryAction("New Song")
 
         // New Song saves the current draft first, then clears the editor (and the preview) once
         // that save lands; wait for it rather than checking at an arbitrary instant.

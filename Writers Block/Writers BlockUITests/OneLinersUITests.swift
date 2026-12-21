@@ -18,13 +18,15 @@ final class OneLinersUITests: XCTestCase {
         app.launchArguments = ["--ui-test-in-memory-store"] + Self.keyboardInstantAction
         app.launch()
 
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 3) { welcomeNewSong.tap() }
         let openDrawer = app.buttons["Open songs drawer"]
         XCTAssertTrue(openDrawer.waitForExistence(timeout: 8))
         openDrawer.tap()
 
-        // The drawer's card, not the editor's toolbar button behind the drawer.
+        app.revealLibraryActions()
+        // The Feather action has a separate identifier from the editor toolbar button.
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.6)
@@ -102,6 +104,7 @@ final class OneLinersUITests: XCTestCase {
         app.launchArguments = ["--ui-test-in-memory-store"] + Self.keyboardInstantAction
         app.launch()
 
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 3) { welcomeNewSong.tap() }
         // A first-keyboard tip can cover the screen; it has one button.
@@ -116,6 +119,7 @@ final class OneLinersUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
 
         app.buttons["Open songs drawer"].tap()
+        app.revealLibraryActions()
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
@@ -270,75 +274,28 @@ final class OneLinersUITests: XCTestCase {
 
     /// The first screen offers One Liners without opening a song, straight into a typed line.
     @MainActor
-    func testWelcomeCardOpensOneLiners() throws {
+    func testStartLibraryFeatherOpensOneLiners() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-test-in-memory-store"] + Self.keyboardInstantAction
         app.launch()
 
-        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "One Liners")).firstMatch
+        app.revealLibraryActions()
+        let card = app.buttons["One Liners"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        attach(app, "welcome-card")
+        attach(app, "start-library-card")
         card.tap()
 
         XCTAssertTrue(app.staticTexts["New one liner"].waitForExistence(timeout: 5))
         assertCaptureFieldFocused(in: app)
-        attach(app, "welcome-instant-capture")
+        attach(app, "start-library-instant-capture")
         app.typeText("Caught it on the way in")
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Caught it on the way in"].waitForExistence(timeout: 5), "The line lands in One Liners")
-        attach(app, "welcome-one-liners")
+        attach(app, "start-library-one-liners")
         Thread.sleep(forTimeInterval: 4.5)  // the saved toast leaves
         dismissOneLinersSheet(in: app)
         XCTAssertTrue(app.staticTexts["Caught it on the way in"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "Swiping down returns to the welcome screen")
-    }
-
-    @MainActor
-    func testWelcomeTypeActionOpensTheCaptureFocused() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-in-memory-store"]
-        app.launch()
-
-        let type = app.buttons["welcomeTypeOneLiner"]
-        XCTAssertTrue(type.waitForExistence(timeout: 8))
-        type.tap()
-
-        XCTAssertTrue(app.staticTexts["New one liner"].waitForExistence(timeout: 8))
-        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-        XCTAssertTrue(focused.waitForExistence(timeout: 5), "The field has the keyboard with no tap")
-        XCTAssertEqual(focused.placeholderValue, "Say it or type it")
-        XCTAssertFalse(app.buttons["Stop recording"].exists, "Type does not record")
-        XCTAssertFalse(app.buttons["Discard take"].exists, "No take, no take row")
-        attach(app, "welcome-type")
-        app.typeText("Straight from the welcome screen")
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts["Straight from the welcome screen"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testWelcomeRecordActionOpensTheCaptureRecording() throws {
-        let app = XCUIApplication()
-        // Explicit Record ignores the instant action: Keyboard here still records.
-        app.launchArguments = ["--ui-test-in-memory-store"] + Self.keyboardInstantAction
-        app.launch()
-
-        let record = app.buttons["welcomeRecordOneLiner"]
-        XCTAssertTrue(record.waitForExistence(timeout: 8))
-        record.tap()
-
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for _ in 0..<2 {
-            let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK"])).firstMatch
-            if allow.waitForExistence(timeout: 3) { allow.tap() }
-        }
-        XCTAssertTrue(app.staticTexts["New one liner"].waitForExistence(timeout: 8))
-        let stop = app.buttons["Stop recording"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 8), "The sheet opens already recording")
-        Thread.sleep(forTimeInterval: 1)
-        attach(app, "welcome-record")
-        stop.tap()
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.buttons["Play take"].waitForExistence(timeout: 5), "The take lands in One Liners")
+        XCTAssertTrue(app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -347,6 +304,7 @@ final class OneLinersUITests: XCTestCase {
         app.launchArguments = ["--ui-test-in-memory-store"] + Self.keyboardInstantAction
         app.launch()
 
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 3) { welcomeNewSong.tap() }
         let tip = app.buttons["Continue"]
@@ -446,6 +404,7 @@ final class OneLinersUITests: XCTestCase {
     /// Settings opens from the editor, not the welcome screen.
     @MainActor
     private func openSong(in app: XCUIApplication) {
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if newSong.waitForExistence(timeout: 5) { newSong.tap() }
         let tip = app.buttons["Continue"]

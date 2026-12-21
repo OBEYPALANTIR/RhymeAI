@@ -690,8 +690,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var restoringDraft by mutableStateOf(false)
         private set
-    /** Welcome's Continue: the song last open in the editor (persisted as the current song). */
-    val recentProject: SongProject? get() = continueSong(projects, currentProjectId)
 
     // One Liners: a pool of stray lines beside the songs. The widget snapshot follows every change.
     val oneLinersStore = com.rhymeai.app.data.repository.OneLinersStore(application) {
@@ -2957,6 +2955,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     openingSong = false
                     openRevision++
                     newSongOpenRevision = openRevision
+                    onReady()
                     NewSongTestHooks.beforeSelectionSave?.await()
                     // Typing (or another song opened) since the editor cleared owns the stored
                     // selection now; the empty new song's selection is stored only if untouched.
@@ -2964,7 +2963,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val committed = if (untouched) repo.saveActiveState(null, false, "", "", "") else repo.projectsFlow.first()
                     // A song started (or opened) meanwhile keeps its place in the list.
                     projects = projects.filter { it.id in pendingProjectCreationIds && committed.none { saved -> saved.id == it.id } } + committed
-                    onReady()
                 } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                     persistenceError = trashFailureMessage("open a new song", error)
                 } finally {
@@ -3413,11 +3411,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 openRevision++
                 val attempt = ++saveAttempts
                 val savedAt = editRevision
+                onReady()
                 viewModelScope.launch {
                     try {
                         persistActiveProjectSnapshot(project, project.title, project.lyrics, project.theme, attempt)
                         markEditorSaved(savedAt)
-                        onReady()
                     } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                         reconcileFailedProjectSave(project, error, attempt)
                     }
@@ -4521,7 +4519,3 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cancelEditorAIWork(keepRewriteTarget = true)
     }
 }
-
-/** The song last open in the editor, else the most recently updated one. */
-internal fun continueSong(projects: List<SongProject>, lastOpenedId: String?): SongProject? =
-    projects.firstOrNull { it.id == lastOpenedId } ?: projects.maxByOrNull { it.updatedAt }

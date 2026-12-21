@@ -158,7 +158,7 @@ class AppearanceUiTest {
     }
 
     private fun openEditor() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithContentDescription("Song actions")
                 .fetchSemanticsNodes()

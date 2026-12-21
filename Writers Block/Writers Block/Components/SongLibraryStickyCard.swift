@@ -61,26 +61,42 @@ struct SongLibraryStickyCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var titleSize = 18.0
+    @ScaledMetric(relativeTo: .caption2) private var footerSize = 12.0
     @State private var center = CGPoint.zero
     private let ink = Color(hex: 0x1a1917)
-    private let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6,
-                                               bottomTrailingRadius: 18, topTrailingRadius: 6)
+    private let shape = UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 8,
+                                               bottomTrailingRadius: 20, topTrailingRadius: 8)
 
     private var paper: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(song.libraryTitle).font(.headline.weight(.heavy))
-            Text(String(song.lyrics.split(whereSeparator: \.isNewline).first ?? ""))
-                .font(.footnote).padding(.top, 4)
-            Text(song.tags.map { "#\($0)" }.joined(separator: "  "))
-                .font(.caption2.bold()).opacity(0.8).padding(.top, 6)
+            Text(song.libraryTitle)
+                .font(.system(size: titleSize, weight: .bold))
+                .padding(.leading, selecting ? 22 : 0)
+                .padding(.trailing, isCurrent ? 12 : 0)
+            let preview = song.lyrics.split(whereSeparator: \.isNewline).prefix(2).joined(separator: "\n")
+            if !preview.isEmpty {
+                Text(preview)
+                    .font(.footnote)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .opacity(0.72)
+                    .padding(.top, 4)
+            }
+            if !song.tags.isEmpty {
+                Text(song.tags.map { "#\($0)" }.joined(separator: "  "))
+                    .font(.caption2.bold()).opacity(0.8).padding(.top, 6)
+            }
             Spacer(minLength: 2)
-            Text(song.updatedAt, format: .dateTime.month(.abbreviated).day().year())
-            Text("\(SyllableCounter.wordCount(song.lyrics)) words")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(song.updatedAt, format: .dateTime.month(.abbreviated).day().year())
+                Text("\(SyllableCounter.wordCount(song.lyrics)) words")
+            }
+            .font(.system(size: footerSize))
+            .opacity(0.62)
         }
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-        .font(.caption2)
-        .padding(.horizontal, 16).padding(.top, 30).padding(.bottom, 12)
-        .frame(maxWidth: .infinity, minHeight: 142, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 14)
+        .frame(maxWidth: .infinity, minHeight: 152, alignment: .leading)
         .background(song.swatch.color)
         .overlay(alignment: .topTrailing) {
             if isCurrent {

@@ -93,7 +93,7 @@ class PageTransitionUiTest {
 
     @Test
     fun settingsRemainsStationaryAndDismissesAfterFade() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithContentDescription("Song actions").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("Song actions").performClick()
@@ -115,7 +115,7 @@ class PageTransitionUiTest {
 
     @Test
     fun settingsProviderChoiceAppliesAtOnceWithoutAKeyPrompt() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithContentDescription("Song actions").performClick()
         composeRule.onNodeWithText("Settings").performClick()
         val aiRow = composeRule.onNodeWithTag("settingsHubAiRow")
@@ -150,16 +150,18 @@ class PageTransitionUiTest {
     }
 
     @Test
-    fun templatesRiseFromBottomWithStableContentAndCloseBackToWelcome() {
-        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
+    fun templatesRiseFromBottomWithStableContentAndCloseBackToSongLibrary() {
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
         val activityWindow = Rect()
         scenario!!.onActivity {
             activityWindow.set(it.windowManager.currentWindowMetrics.bounds)
         }
         val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
         val tolerancePx = density * 0.5f
+        composeRule.onNodeWithContentDescription("New").performClick()
+        val template = composeRule.onNodeWithContentDescription("Template").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("Song Templates").performClick()
+        template.performClick()
         val entrySamples = mutableListOf<SheetSample>()
         var settledFrames = 0
         // A bounded 2 s observation, not a specified native animation duration.
@@ -224,15 +226,15 @@ class PageTransitionUiTest {
         assertTrue("Sheet did not move toward the bottom: $exitSamples", exitSamples.any { it.offsetPx > settled.offsetPx + tolerancePx })
         assertTrue("Sheet exit reversed its native travel: $exitSamples", exitSamples.zipWithNext().all { (a, b) -> b.offsetPx >= a.offsetPx - tolerancePx })
         composeRule.onNode(hasText("Song Templates") and isHeading()).assertDoesNotExist()
-        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = true
-        composeRule.onNodeWithText("Song Templates").performClick()
+        composeRule.chooseLibraryAction("Template")
         composeRule.onNode(hasText("Song Templates") and isHeading()).assertIsDisplayed()
     }
 
     @Test
     fun templateSelectionOpensEditorWithSelectedContent() {
-        composeRule.onNodeWithText("Song Templates").performClick()
+        composeRule.chooseLibraryAction("Template")
         composeRule.onNodeWithText("Pop Song").performClick()
         var viewModel: MainViewModel? = null
         scenario!!.onActivity { viewModel = ViewModelProvider(it)[MainViewModel::class.java] }

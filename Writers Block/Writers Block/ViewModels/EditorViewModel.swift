@@ -667,7 +667,9 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Navigation
 
     @Published var showWelcome: Bool = true
-    @Published var showProjectsSheet: Bool = false
+    #if os(iOS)
+    @Published var fileImportError: String?
+    #endif
     @Published var showTemplatesSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
     @Published var settingsInitialDestination: SettingsDestination? = nil
@@ -1958,7 +1960,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .idle
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation()
     }
@@ -1996,7 +1997,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .idle
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation(recordingSnapshot: nextRecordingSnapshot)
     }
@@ -2012,16 +2012,6 @@ final class EditorViewModel: ObservableObject {
         return listed.first { $0.persistentModelID == loadedProjectRow }
             ?? listed.first { $0.id == currentProjectId }
             ?? listed.max { $0.updatedAt < $1.updatedAt }
-    }
-
-    /// Continue's tap. Opens `song` through `loadProject` only while Welcome is up and only if,
-    /// read from the store now, it is still the song to continue.
-    func continueSong(_ song: SongProject) {
-        // A refused open leaves Welcome up, so the tap can be tried again.
-        guard showWelcome, let context = modelContext,
-              let current = continueSong(in: (try? context.fetch(FetchDescriptor<SongProject>())) ?? [], context: context),
-              current.persistentModelID == song.persistentModelID else { return }
-        loadProject(current)
     }
 
     /// Why the last `moveProjectToTrash` was refused, for the song lists. Kept
@@ -2643,7 +2633,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .saved
         showWelcome = false
-        showProjectsSheet = false
     }
 
     private func seedFailedTakeForUITestsIfNeeded() {
@@ -2688,7 +2677,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .saved
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation()
         // A different song is on screen, as after loadProject.
@@ -2718,6 +2706,10 @@ final class EditorViewModel: ObservableObject {
         trackSelectedDraftDuringCloudOperation(isUnsaved: true)
         editorOpen = EditorOpen(isNewSong: false)
         triggerAutoSave()
+    }
+
+    func isEditingSong(_ project: SongProject) -> Bool {
+        !showWelcome && currentProjectId == project.id
     }
 
     func goToStartMenu() {
@@ -2780,7 +2772,6 @@ final class EditorViewModel: ObservableObject {
             guard !showWelcome && currentProjectId == projectId else { return false }
         }
         showOneLinersSheet = false
-        showProjectsSheet = false
         showTemplatesSheet = false
         showSettingsSheet = false
         settingsInitialDestination = nil
