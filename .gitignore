@@ -27,8 +27,9 @@ Writers Block/Secrets.xcconfig
 **/*.xcworkspace/xcuserdata/
 DerivedData/
 
-# Claude
-.claude/
+# Claude (settings stay local; skills are checked in)
+.claude/*
+!.claude/skills/
 
 # AgenTeam
 .agenteam/events/
