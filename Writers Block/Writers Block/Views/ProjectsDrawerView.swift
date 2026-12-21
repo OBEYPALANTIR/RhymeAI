@@ -284,7 +284,7 @@ struct ProjectsDrawerView: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { closeDrawer() }
 
-                drawerContent(topInset: proxy.safeAreaInsets.top, bottomInset: proxy.safeAreaInsets.bottom)
+                drawerContent(topInset: proxy.safeAreaInsets.top, bottomInset: 0)
                     .frame(width: drawerWidth)
                     .frame(maxHeight: .infinity)
                     // The background opts out of hit testing, so without a
@@ -305,6 +305,7 @@ struct ProjectsDrawerView: View {
                                     .fill(appearance.palette.outline)
                                     .frame(width: RhymeAITokens.Spacing.hairline)
                             }
+                            .ignoresSafeArea()
                     }
                     // Push-style reveal: while the trash screen slides in from
                     // the right, the drawer slides toward the left like a
@@ -312,7 +313,9 @@ struct ProjectsDrawerView: View {
                     .offset(x: drawerVisible ? (trashBinPresented ? -drawerWidth * 0.3 : 0) : -drawerWidth)
             }
         }
-        .ignoresSafeArea()
+        // The keyboard stays up so a writer keeps their place when switching
+        // songs; the bottom edge stops there so the feather clears it.
+        .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .onAppear {
             DispatchQueue.main.async {
                 withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
@@ -454,9 +457,9 @@ struct ProjectsDrawerView: View {
             }
             .coordinateSpace(name: "songBoard")
             .background(appearance.palette.canvas)
-            // The start screen is inset by the safe area; clipping it there
-            // would leave the status bar and home indicator undimmed.
-            .clipShape(Rectangle().inset(by: isStartScreen ? -200 : 0))
+            // Clipping at the safe area would leave the status bar and home
+            // indicator undimmed.
+            .mask { Rectangle().ignoresSafeArea() }
         }
         .buttonStyle(.plain)
         .foregroundStyle(appearance.palette.primaryInk)
