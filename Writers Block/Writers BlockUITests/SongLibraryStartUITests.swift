@@ -65,6 +65,39 @@ final class SongLibraryStartUITests: XCTestCase {
         XCTAssertEqual(title.value as? String, "UI Trash Song")
         XCTAssertTrue(grid.waitForNonExistence(timeout: 5))
     }
+
+    func testOpeningDrawerWhileTypingKeepsNewButtonReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-in-memory-store"]
+        app.launch()
+
+        XCTAssertTrue(app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 8))
+        app.buttons["New"].tap()
+        app.buttons["New Song"].tap()
+        let title = app.textFields["songTitleEditor"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+
+        app.buttons["Open songs drawer"].tap()
+        XCTAssertTrue(app.buttons["Close drawer"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        let keyboardTop = app.keyboards.firstMatch.frame.minY
+        XCTAssertLessThanOrEqual(app.buttons["New"].frame.maxY, keyboardTop)
+        app.buttons["New"].tap()
+        XCTAssertTrue(app.buttons["New Song"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        for action in ["New Song", "Import Song", "Template", "One Liners"] {
+            // The editor's toolbar, covered by the drawer, has a One Liners button too.
+            let reachable = app.buttons.matching(identifier: action).allElementsBoundByIndex
+                .contains { $0.isHittable && $0.frame.maxY <= keyboardTop }
+            XCTAssertTrue(reachable, "\(action) must be reachable above the keyboard")
+        }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Drawer actions above the keyboard"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
 }
 
 extension XCUIApplication {
