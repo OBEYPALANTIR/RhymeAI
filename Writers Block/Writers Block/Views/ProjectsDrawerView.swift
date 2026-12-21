@@ -437,6 +437,7 @@ struct ProjectsDrawerView: View {
                 }
 
                 appearance.palette.scrim.opacity(menuOpen ? 1 : 0)
+                    .ignoresSafeArea()
                     .animation(backdrop, value: menuOpen)
                     .onTapGesture { menuOpen = false }
                     .allowsHitTesting(menuOpen)
@@ -453,7 +454,9 @@ struct ProjectsDrawerView: View {
             }
             .coordinateSpace(name: "songBoard")
             .background(appearance.palette.canvas)
-            .clipped()
+            // The start screen is inset by the safe area; clipping it there
+            // would leave the status bar and home indicator undimmed.
+            .clipShape(Rectangle().inset(by: isStartScreen ? -200 : 0))
         }
         .buttonStyle(.plain)
         .foregroundStyle(appearance.palette.primaryInk)
