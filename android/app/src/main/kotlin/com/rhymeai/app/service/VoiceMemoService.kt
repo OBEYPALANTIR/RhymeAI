@@ -40,6 +40,131 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.log10
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+internal fun waveformBars(samples: List<Float>): List<Float> = List(44) { i ->
+    val start = i * samples.size / 44
+    val end = maxOf(start + 1, (i + 1) * samples.size / 44).coerceAtMost(samples.size)
+    var peak = 0f
+    for (j in start until end) peak = maxOf(peak, samples[j])
+    sqrt(peak).coerceIn(.06f, 1f)
+}
+
+internal fun peakDb(peak: Float) = (20 * log10(peak.coerceIn(.02f, 1f))).roundToInt()
+
+internal data class RecordingReviewSnapshot(
+    val memo: VoiceMemo,
+    val name: String,
+    val song: String,
+    val bars: List<Float>,
+    val peakDb: Int
+)
+
+internal data class ReviewNotice(val take: RecordingReviewSnapshot, val trash: TrashedVoiceMemo?) {
+    val timeoutMs get() = if (trash == null) 2200L else 3500L
+    val message get() = if (trash == null) "${take.name} saved to ${take.song}" else "${take.name} deleted"
+}
+
+internal class RecordingReview(
+    private val scope: CoroutineScope,
+    private val stopPlayback: () -> Unit
+) {
+    var take by mutableStateOf<RecordingReviewSnapshot?>(null)
+        private set
+    var notice by mutableStateOf<ReviewNotice?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun open(snapshot: RecordingReviewSnapshot) {
+        notice = null
+        error = null
+        take = snapshot
+    }
+
+    // Own file changes beyond a single composition (e.g. rotation during a move).
+    fun finishReview(
+        name: String,
+        delete: Boolean,
+        renameMemo: suspend (VoiceMemo, String) -> VoiceMemo?,
+        trashMemo: suspend (VoiceMemo) -> TrashedVoiceMemo?
+    ) {
+        val current = take ?: return
+        if (busy) return
+        stopPlayback()
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val basename = RecordingFiles.sanitizeBasename(name).ifBlank { current.name }
+                val saved = renameMemo(current.memo, basename)
+                if (saved == null) {
+                    error = "Could not save this name. Try again."
+                    return@launch
+                }
+                val trash = if (delete) trashMemo(saved) else null
+                if (delete && trash == null) {
+                    error = "Could not move recording to Trash."
+                    return@launch
+                }
+                finish(saved, trash)
+            } finally {
+                busy = false
+            }
+            val notice = this@RecordingReview.notice ?: return@launch
+            delay(notice.timeoutMs)
+            if (!busy) expire(notice)
+        }
+    }
+
+    fun undoReviewDelete(
+        notice: ReviewNotice,
+        restoreTrashedMemo: suspend (TrashedVoiceMemo) -> Boolean
+    ) {
+        val trash = notice.trash ?: return
+        if (busy || this.notice !== notice) return
+        busy = true
+        scope.launch {
+            try {
+                if (restoreTrashedMemo(trash)) {
+                    undo(notice)
+                } else {
+                    error = "Could not restore recording."
+                    delay(2200)
+                    expire(notice)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun finish(memo: VoiceMemo, trash: TrashedVoiceMemo?) {
+        val current = take ?: return
+        if (memo.file != current.memo.file) return
+        notice = ReviewNotice(current.copy(memo = memo, name = memo.displayName.substringBeforeLast('.')), trash)
+        take = null
+    }
+
+    private fun undo(deleted: ReviewNotice) {
+        if (notice === deleted && deleted.trash != null) open(deleted.take)
+    }
+
+    fun dismissAfterFailure() {
+        if (!busy && error != null && take != null) {
+            stopPlayback()
+            take = null
+            error = null
+        }
+    }
+
+    private fun expire(expected: ReviewNotice) {
+        if (notice === expected) notice = null
+    }
+}
 
 data class VoiceMemo(
     /** The audio file, named `<recordingId>.<ext>` (A36). */
@@ -151,23 +276,30 @@ class VoiceMemoService(private val context: Context) {
     private val durationCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // ---------------------------------------------------------------------------
-    // Amplitude (for mic pill VoiceBeam)
+    // Recording review and metering
     // ---------------------------------------------------------------------------
 
-    /**
-     * Return the peak amplitude since the last call, normalized perceptually to 0..1.
-     *
-     * MediaRecorder exposes a linear peak in 0..32767; mapping it through decibels
-     * over a -60..0 dB range makes normal speech visibly drive the VoiceBeam glow.
-     * Calling when not recording returns 0f.
-     */
-    fun currentAmplitude(): Float {
-        val activeRecorder = recorder
-        if (activeRecorder == null) {
-            return if (isRecording) (seededAmplitude ?: 0f) else 0f
-        }
-        val raw = activeRecorder.maxAmplitude
-        return normalizeAmplitude(raw)
+    internal val review = RecordingReview(scope, ::stopPlayback)
+
+    internal fun finishReview(name: String, delete: Boolean) {
+        review.finishReview(name, delete, ::renameMemo, ::trashMemo)
+    }
+
+    internal fun undoReviewDelete(notice: ReviewNotice) {
+        review.undoReviewDelete(notice, ::restoreTrashedMemo)
+    }
+
+    private var recordingTitle: (() -> String?)? = null
+    private var samples = ArrayList<Float>()
+    @Volatile private var level = 0f
+
+    // MediaRecorder resets its peak on read. Only the sampler reads it, even off screen.
+    fun currentAmplitude(): Float = if (isRecording) seededAmplitude ?: level else 0f
+
+    private fun sample(rec: MediaRecorder) {
+        val raw = runCatching { rec.maxAmplitude }.getOrDefault(0)
+        samples.add((raw / 32767f).coerceIn(0f, 1f))
+        level = normalizeAmplitude(raw)
     }
 
     /**
@@ -238,7 +370,7 @@ class VoiceMemoService(private val context: Context) {
      * Returns the File being recorded to, so the caller can display a progress
      * indicator before stopRecording() is called. Throws if already recording.
      */
-    suspend fun startRecording(projectId: String): File = withContext(Dispatchers.IO) { synchronized(recorderLock) {
+    suspend fun startRecording(projectId: String, songTitle: (() -> String?)? = null): File = withContext(Dispatchers.IO) { synchronized(recorderLock) {
         check(!isRecording) { "Already recording — call stopRecording() first" }
 
         // Ensure the directory exists; surface storage failures to the caller.
@@ -297,6 +429,9 @@ class VoiceMemoService(private val context: Context) {
             throw IllegalStateException("A one liner is recording")
         }
 
+        recordingTitle = songTitle
+        samples = ArrayList()
+        level = 0f
         recorder = rec
         recordingFile = file
         seededAmplitude = null
@@ -305,10 +440,15 @@ class VoiceMemoService(private val context: Context) {
         isRecording = true
         recordingElapsedMs = 0L
 
-        tickJob = scope.launch {
+        tickJob = scope.launch(Dispatchers.IO) {
             while (true) {
-                delay(1_000L)
-                recordingElapsedMs = System.currentTimeMillis() - recordingStartMs
+                synchronized(recorderLock) {
+                    if (recorder !== rec) return@launch
+                    sample(rec)
+                    val elapsed = System.currentTimeMillis() - recordingStartMs
+                    if (elapsed / 1000 != recordingElapsedMs / 1000) recordingElapsedMs = elapsed
+                }
+                delay(33)
             }
         }
 
@@ -336,11 +476,29 @@ class VoiceMemoService(private val context: Context) {
      */
     suspend fun stopRecording(): VoiceMemo? = withContext(Dispatchers.IO) {
         val stopped = synchronized(recorderLock) { stopRecorderLocked() } ?: return@withContext null
-        finishTake(stopped.file, stopped.stopError)
+        val memo = finishTake(stopped.file, stopped.stopError) ?: return@withContext null
+        val names = try {
+            catalog?.recordingRecords().orEmpty()
+                .filter { it.projectId == memo.file.parentFile?.name && it.trashedAt == null }
+                .map { it.displayName.substringBeforeLast('.') }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList() // The audio was already published.
+        }
+        var number = names.size.coerceAtLeast(1)
+        while ("Take $number" in names) number++
+        review.open(RecordingReviewSnapshot(
+            memo, "Take $number", stopped.song, waveformBars(stopped.samples),
+            peakDb(stopped.samples.maxOrNull() ?: 0f)
+        ))
+        memo
     }
 
     /** A take whose recorder has stopped: its file and why the recorder could not finish it, if it could not. */
-    private class StoppedTake(val file: File?, val stopError: Exception?)
+    private class StoppedTake(
+        val file: File?, val stopError: Exception?, val song: String, val samples: List<Float>
+    )
 
     /**
      * Stops the recorder and clears the recording state, holding [recorderLock]. The recorder's
@@ -354,6 +512,12 @@ class VoiceMemoService(private val context: Context) {
         tickJob = null
 
         val rec = recorder
+        if (rec != null) sample(rec)
+        // Resolve the recording song before clearing its id, including notification stops.
+        val song = VoiceMemoSession.songTitle(recordingTitle?.invoke())
+        recordingTitle = null
+        val captured = samples
+        samples = ArrayList()
         val file = recordingFile
         recorder = null
         recordingFile = null
@@ -374,7 +538,7 @@ class VoiceMemoService(private val context: Context) {
             }
         }
         MicrophoneOwner.release(this)
-        return StoppedTake(file, stopError)
+        return StoppedTake(file, stopError, song, captured)
     }
 
     /** Publishes a stopped take only when the recorder finished it (A22). */
@@ -682,6 +846,8 @@ class VoiceMemoService(private val context: Context) {
     }
 
     private fun cancelLocked() {
+        recordingTitle = null
+        samples = ArrayList()
         insideCancelForTest?.invoke()
         if (!isRecording) return
 
@@ -709,6 +875,19 @@ class VoiceMemoService(private val context: Context) {
     // ---------------------------------------------------------------------------
     // Playback
     // ---------------------------------------------------------------------------
+
+    fun seek(memo: VoiceMemo, positionMs: Long) {
+        val target = positionMs.coerceIn(0, memo.durationMs.coerceAtLeast(0))
+        if (review.busy || review.take?.memo?.file != memo.file) return
+        if (playingFile == memo.file) {
+            if (positionJob != null) player?.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+        } else {
+            stopPlayback()
+            pausedFile = memo.file
+            pausedRecordingId = memo.file.nameWithoutExtension
+        }
+        playbackPositionMs = target
+    }
 
     /**
      * Start playing [memo]. If another memo is already playing it is stopped first.
@@ -747,19 +926,21 @@ class VoiceMemoService(private val context: Context) {
             mp.setDataSource(memo.file.absolutePath)
             mp.setOnPreparedListener { prepared ->
                 if (player === prepared) {
-                    if (startAtMs > 0L) prepared.seekTo(startAtMs.toInt())
+                    if (playbackPositionMs > 0L) prepared.seekTo(playbackPositionMs, MediaPlayer.SEEK_CLOSEST)
                     prepared.start()
-                    playbackPositionMs = startAtMs
                     positionJob = scope.launch {
                         while (true) {
                             playbackPositionMs = runCatching { prepared.currentPosition.toLong() }.getOrDefault(playbackPositionMs)
-                            delay(POSITION_TICK_MS)
+                            delay(if (review.take?.memo?.file == memo.file) 33L else POSITION_TICK_MS)
                         }
                     }
                 }
             }
             mp.setOnCompletionListener { completed ->
-                if (player === completed) stopPlayback()
+                if (player === completed) {
+                    stopPlayback()
+                    if (review.take?.memo?.file == memo.file) seek(memo, memo.durationMs)
+                }
             }
             mp.setOnErrorListener { errored, _, _ ->
                 if (player === errored) stopPlayback()
@@ -773,6 +954,7 @@ class VoiceMemoService(private val context: Context) {
 
         player = mp
         playingRecordingId = recordingId
+        playbackPositionMs = startAtMs
         playingFile = memo.file
         playersStarted++
     }
