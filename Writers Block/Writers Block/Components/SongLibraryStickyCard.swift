@@ -92,7 +92,7 @@ struct SongLibraryStickyCard: View {
                 Text("\(SyllableCounter.wordCount(song.lyrics)) words")
             }
             .font(.system(size: footerSize))
-            .opacity(0.62)
+            .opacity(0.68) // 4.5:1 or better on every note colour
         }
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 14)
