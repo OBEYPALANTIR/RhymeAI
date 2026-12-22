@@ -295,9 +295,186 @@ struct TrashLifecycleTests {
 
         #expect(harness.viewModel.permanentlyDeleteTrashedProject(trashed))
         #expect(try Self.fetchTrash(harness.context).isEmpty)
+        #expect(try Self.fetchProjects(harness.context).isEmpty)
         let tombstone = try #require(Self.fetchDeletions(harness.context).first)
         #expect(tombstone.projectId == "gone")
         #expect(tombstone.fileName == nil)
+    }
+
+    @MainActor
+    @Test func permanentDeleteRemovesOnlyTheBeatenActiveTwin() throws {
+        var saves = 0
+        let harness = try Self.makeHarness(viewModel: EditorViewModel(saveModelContext: { context in
+            try context.save()
+            saves += 1
+        }))
+        let context = harness.context
+        let past = Date(timeIntervalSince1970: 100)
+        let trash = TrashedSongProject(id: "gone", title: "Trash", lyrics: "private", theme: "", updatedAt: past)
+        context.insert(trash)
+        context.insert(SongProject(id: "gone", title: "Active", lyrics: "private", updatedAt: past))
+        context.insert(SongProject(id: "other", title: "Other", lyrics: "keep these words", updatedAt: past))
+        context.insert(TrashedSongProject(id: "other-trash", title: "Other Trash", lyrics: "", theme: "", updatedAt: past))
+        // Applying all persisted deletions would also remove this unrelated song.
+        context.insert(SyncDeletionRecord(projectId: "other", deletedAt: 200_000))
+        try context.save()
+        let beforeDelete = saves
+
+        #expect(harness.viewModel.permanentlyDeleteTrashedProject(trash))
+        #expect(saves == beforeDelete + 1)
+
+        let saved = ModelContext(harness.container)
+        let active = try Self.fetchProjects(saved)
+        #expect(active.map(\.id) == ["other"])
+        #expect(active.first { $0.id == "other" }?.lyrics == "keep these words")
+        #expect(try Self.fetchTrash(saved).map(\.id) == ["other-trash"])
+        #expect(try Self.fetchDeletions(saved).map(\.projectId) == ["gone", "other"])
+    }
+
+    @MainActor
+    @Test func permanentDeleteKeepsAnActiveTwinEditedAfterDeletion() throws {
+        let harness = try Self.makeHarness()
+        let future = Date().addingTimeInterval(86_400)
+        let trash = TrashedSongProject(id: "back", title: "Trash", lyrics: "", theme: "", updatedAt: Date())
+        harness.context.insert(trash)
+        harness.context.insert(SongProject(id: "back", title: "Later edit", lyrics: "kept", updatedAt: future))
+        try harness.context.save()
+
+        #expect(harness.viewModel.permanentlyDeleteTrashedProject(trash))
+
+        let saved = ModelContext(harness.container)
+        let active = try Self.fetchProjects(saved)
+        #expect(active.map(\.id) == ["back"])
+        #expect(active.first?.lyrics == "kept")
+        #expect(try Self.fetchTrash(saved).isEmpty)
+        #expect(try Self.fetchDeletions(saved).isEmpty)
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
+    func permanentDeleteFlushesAnOpenTwinBeforeComparingTimes(edited: Bool) throws {
+        let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
+        let harness = try Self.makeHarness(viewModel: viewModel)
+        let song = SongProject(id: "open-twin", title: "Open", lyrics: "original", updatedAt: Date(timeIntervalSince1970: 100))
+        let trash = TrashedSongProject(project: song)
+        harness.context.insert(song)
+        harness.context.insert(trash)
+        try harness.context.save()
+        viewModel.loadProject(song)
+        if edited { viewModel.lyrics = "unsaved words" }
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trash))
+
+        let saved = ModelContext(harness.container)
+        #expect(try Self.fetchProjects(saved).map(\.lyrics) == (edited ? ["unsaved words"] : []))
+        #expect(viewModel.currentProjectId == (edited ? "open-twin" : nil))
+        #expect(viewModel.lyrics == (edited ? "unsaved words" : ""))
+        #expect(try Self.fetchTrash(saved).isEmpty)
+        #expect(try Self.fetchDeletions(saved).map(\.projectId) == (edited ? [] : ["open-twin"]))
+    }
+
+    /// A copy edited after the deletion keeps the song: every live row and the open one stay as they are.
+    @MainActor
+    @Test(arguments: [false, true])
+    func permanentDeleteLeavesLiveCopiesAndTheEditorAloneWhenOneIsNewer(newerOpen: Bool) throws {
+        let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
+        let harness = try Self.makeHarness(viewModel: viewModel)
+        let deletedAt = Date().addingTimeInterval(-600)
+        let older = SongProject(id: "bound-twin", title: "Older", lyrics: "older lyrics", updatedAt: deletedAt.addingTimeInterval(-60))
+        let newer = SongProject(id: "bound-twin", title: "Newer", lyrics: "newer lyrics", updatedAt: deletedAt.addingTimeInterval(60))
+        let trash = TrashedSongProject(project: older, deletedAt: deletedAt)
+        harness.context.insert(older)
+        harness.context.insert(newer)
+        harness.context.insert(trash)
+        try harness.context.save()
+        let open = newerOpen ? newer : older
+        viewModel.loadProject(open)
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trash))
+
+        #expect(viewModel.loadedProjectRow == open.persistentModelID)
+        #expect(viewModel.lyrics == (newerOpen ? "newer lyrics" : "older lyrics"))
+        let saved = ModelContext(harness.container)
+        #expect(Set(try Self.fetchProjects(saved).map(\.lyrics)) == ["older lyrics", "newer lyrics"])
+        #expect(try Self.fetchTrash(saved).isEmpty)
+        #expect(try Self.fetchDeletions(saved).isEmpty)
+    }
+
+    @MainActor
+    @Test func permanentDeletePreservesOpenBindingAndRowsWhenDeleteSaveFails() throws {
+        var failDeleteSave = false
+        var saveAttempts = 0
+        let viewModel = EditorViewModel(
+            companionStore: WritingCompanionStore(inMemory: true),
+            saveModelContext: { context in
+                if failDeleteSave {
+                    saveAttempts += 1
+                    if saveAttempts == 2 {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+                try context.save()
+            }
+        )
+        let harness = try Self.makeHarness(viewModel: viewModel)
+        let older = SongProject(
+            id: "bound-twin",
+            title: "Older Open",
+            lyrics: "older lyrics",
+            theme: "older theme",
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+        let newer = SongProject(
+            id: "bound-twin",
+            title: "Newer Twin",
+            lyrics: "newer lyrics",
+            theme: "newer theme",
+            updatedAt: Date(timeIntervalSince1970: 200)
+        )
+        let trash = TrashedSongProject(project: older)
+        harness.context.insert(older)
+        harness.context.insert(newer)
+        harness.context.insert(trash)
+        try harness.context.save()
+        let olderRow = older.persistentModelID
+
+        viewModel.loadProject(older)
+        failDeleteSave = true
+
+        #expect(!viewModel.permanentlyDeleteTrashedProject(trash))
+        #expect(saveAttempts == 2)
+        #expect(viewModel.currentProjectId == "bound-twin")
+        #expect(viewModel.loadedProjectRow == olderRow)
+        #expect(viewModel.title == "Older Open")
+        #expect(viewModel.lyrics == "older lyrics")
+        #expect(viewModel.theme == "older theme")
+        #expect(viewModel.errorMessage == "Couldn't permanently delete this song. It remains in Trash.")
+
+        let saved = ModelContext(harness.container)
+        let active = try Self.fetchProjects(saved)
+        #expect(active.map(\.title) == ["Newer Twin", "Older Open"])
+        #expect(active.map(\.lyrics) == ["newer lyrics", "older lyrics"])
+        #expect(try Self.fetchTrash(saved).map(\.id) == ["bound-twin"])
+        #expect(try Self.fetchDeletions(saved).isEmpty)
+    }
+
+    @MainActor
+    @Test func permanentDeleteRecoversATwinDeliveredWithoutAnEditTime() async throws {
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("DeleteRepairedTwin")
+        viewModel.modelContext = context
+        await viewModel.recordingsLaunchTask?.value
+        let song = SongProject(id: "timeless-twin", title: "Timeless", lyrics: "keep a recovery copy", updatedAt: Date(timeIntervalSince1970: 0))
+        let trash = TrashedSongProject(id: song.id, title: "Trash", lyrics: "", theme: "", updatedAt: Date())
+        context.insert(song)
+        context.insert(trash)
+        try context.save()
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trash))
+
+        #expect(try Self.fetchProjects(ModelContext(container)).isEmpty)
+        let recovered = try #require(SongRecoveryStore.all(memosRoot: library.memosRoot).first?.project)
+        #expect(recovered.lyrics == "keep a recovery copy" && recovered.precedenceRepaired)
+        #expect(recovered.updatedAt.epochMilliseconds > 0)
     }
 
     @MainActor
@@ -470,14 +647,14 @@ struct TrashLifecycleTests {
     }
 
     @MainActor
-    private static func libraryViewModel(_ name: String) async throws -> (viewModel: EditorViewModel, library: RecordingLibrary, context: ModelContext, container: ModelContainer) {
+    private static func libraryViewModel(_ name: String, companionStore: WritingCompanionStore? = nil) async throws -> (viewModel: EditorViewModel, library: RecordingLibrary, context: ModelContext, container: ModelContainer) {
         let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
         let library = RecordingLibrary(memosRoot: scratch.appendingPathComponent("voice-memos", isDirectory: true),
                                        trashRoot: scratch.appendingPathComponent("voice-memos-trash", isDirectory: true),
                                        defaults: UserDefaults(suiteName: "\(name)-\(scratch.lastPathComponent)")!)
-        return (EditorViewModel(recordingLibrary: library), library, container.mainContext, container)
+        return (EditorViewModel(recordingLibrary: library, companionStore: companionStore), library, container.mainContext, container)
     }
 
     @MainActor
@@ -506,6 +683,74 @@ struct TrashLifecycleTests {
         #expect(FileManager.default.fileExists(atPath: trashFileNow.path))
         #expect(try context.fetch(FetchDescriptor<Recording>()).count == 1)
         #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty)
+    }
+
+    /// A song edited after it was deleted keeps its words, recordings and notebook, also through
+    /// the next recordings check; otherwise they go with the Trash copy.
+    @MainActor
+    @Test(arguments: [false, true])
+    func permanentDeleteKeepsASongEditedAfterItWasDeleted(editedAfter: Bool) async throws {
+        let notebooks = WritingCompanionStore(inMemory: true)
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("SurvivingCopy", companionStore: notebooks)
+        _ = container
+        let deletedAt = Date().addingTimeInterval(-600)
+        let take = library.memosRoot.appendingPathComponent("song/\(deletedAt.epochMilliseconds - 60_000)__take.m4a")
+        try FileManager.default.createDirectory(at: take.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: take)
+        context.insert(SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: deletedAt.addingTimeInterval(editedAfter ? 60 : -60)))
+        let trashed = TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: deletedAt)
+        context.insert(trashed)
+        try context.save()
+        viewModel.modelContext = context
+        await viewModel.recordingsLaunchTask?.value
+        #expect(try context.fetch(FetchDescriptor<Recording>()).count == 1)
+        var notebook = WritingCompanion()
+        notebook.keep("hook idea")
+        try notebooks.write(notebook, for: "song")
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trashed))
+        await viewModel.reconcileRecordings()
+
+        let rows = try context.fetch(FetchDescriptor<Recording>())
+        #expect(rows.count == (editedAfter ? 1 : 0))
+        #expect(rows.allSatisfy { row in
+            row.fileURL(memosRoot: library.memosRoot, trashRoot: library.trashRoot).map { FileManager.default.fileExists(atPath: $0.path) } == true
+        })
+        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty == editedAfter)
+        #expect(try context.fetch(FetchDescriptor<SyncDeletionRecord>()).isEmpty == editedAfter)
+        #expect(try context.fetch(FetchDescriptor<SongProject>()).map(\.lyrics) == (editedAfter ? ["words"] : []))
+        #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+        #expect(try notebooks.read("song").alternates.map(\.text) == (editedAfter ? ["hook idea"] : []))
+    }
+
+    /// The Trash copy's device had its clock an hour ahead, so the open song's new edit
+    /// is older than that deletion yet newer than the tombstone: the song stays whole.
+    @MainActor
+    @Test func permanentDeleteKeepsAnOpenEditBesideATrashCopyFromAClockAhead() async throws {
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("ClockAhead", companionStore: WritingCompanionStore(inMemory: true))
+        _ = container
+        let take = library.memosRoot.appendingPathComponent("song/\(Date().epochMilliseconds - 60_000)__take.m4a")
+        try FileManager.default.createDirectory(at: take.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: take)
+        let song = SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: Date(timeIntervalSince1970: 100))
+        let trashed = TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: Date().addingTimeInterval(3_600))
+        context.insert(song)
+        context.insert(trashed)
+        try context.save()
+        viewModel.modelContext = context
+        await viewModel.recordingsLaunchTask?.value
+        viewModel.loadProject(song)
+        viewModel.lyrics = "unsaved words"
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trashed))
+        await viewModel.reconcileRecordings()
+
+        #expect(try context.fetch(FetchDescriptor<SongProject>()).map(\.lyrics) == ["unsaved words"])
+        #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<SyncDeletionRecord>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty)
+        let file = try #require(context.fetch(FetchDescriptor<Recording>()).first?.fileURL(memosRoot: library.memosRoot, trashRoot: library.trashRoot))
+        #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
     @MainActor
@@ -703,11 +948,10 @@ struct TrashLifecycleTests {
     }
 
     @MainActor
-    private static func makeHarness() throws -> Harness {
+    private static func makeHarness(viewModel: EditorViewModel = EditorViewModel()) throws -> Harness {
         let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [configuration])
-        let viewModel = EditorViewModel()
         viewModel.modelContext = container.mainContext
         return Harness(viewModel: viewModel, container: container)
     }
