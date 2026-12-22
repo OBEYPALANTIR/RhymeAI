@@ -1,8 +1,12 @@
 package com.rhymeai.app
 
 import android.app.Application
+import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,6 +19,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.model.TutorialPage
 import com.rhymeai.app.data.repository.ProjectRepository
@@ -115,6 +120,17 @@ class TutorialUiTest {
         expect(TutorialPage.WELCOME)
         Espresso.pressBack()
         compose.waitUntil(5_000) { !shown() }
+    }
+
+    @Test fun aHardwareKeyboardStaysOnTheTutorial() {
+        launch(showsOnLaunch = true)
+        // The library beneath has no semantics, so focus that leaves shows up as no focused node.
+        repeat(12) { press ->
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+            compose.waitForIdle()
+            val focused = compose.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tutorial"))).fetchSemanticsNodes()
+            assertEquals("Tab ${press + 1} left the tutorial", 1, focused.size)
+        }
     }
 
     @Test fun thePageSurvivesRecreation() {
