@@ -90,11 +90,8 @@ final class UXAuditWalkthroughUITests: XCTestCase {
     private func welcomeScene() {
         let app = launch()
         shot(app, "welcome")
-        if tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load Song")).firstMatch, "Load Song") {
-            shot(app, "projects-sheet-empty")
-            tap(app.buttons["Done"], "projects Done")
-        }
-        if tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch, "Song Templates") {
+        app.revealLibraryActions()
+        if tap(app.buttons["Template"], "Template") {
             shot(app, "templates-sheet")
             app.swipeUp()
             shot(app, "templates-sheet-scrolled")
@@ -105,6 +102,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
     @MainActor
     private func editorScene() {
         let app = launch()
+        app.revealLibraryActions()
         guard tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch, "New Song") else {
             app.terminate()
             return
@@ -203,19 +201,19 @@ final class UXAuditWalkthroughUITests: XCTestCase {
             // Return dismisses the keyboard, which otherwise covers the bottom row.
             search.typeText("\n")
         }
+        app.openLibraryOptions()
         if tap(app.buttons["Recordings"], "Recordings tab") {
             shot(app, "drawer-recordings-empty")
             tap(app.buttons["Songs"], "Songs tab")
         }
-        if tap(app.buttons["Move UI Trash Song to Trash"], "Move to Trash") {
-            shot(app, "drawer-undo-toast-songs-empty", settle: 0.4)
-        }
-        // The undo toast covers the drawer's bottom row until it dismisses itself.
-        if tap(app.buttons["Open Trash Bin"], "Open Trash Bin", hittableWithin: 7) {
+        app.trashLibrarySong(titled: "UI Trash Song")
+        shot(app, "drawer-undo-toast-songs-empty", settle: 0.4)
+        app.openLibraryOptions()
+        if tap(app.buttons["Trash"], "Trash", hittableWithin: 7) {
             shot(app, "trash-songs")
             if tap(app.buttons["UI Trash Song"], "trash row") {
                 shot(app, "trash-selected")
-                if tap(app.buttons["Delete"], "trash Delete") {
+                if tap(app.buttons["Delete Forever"], "trash Delete Forever") {
                     shot(app, "trash-delete-forever-alert")
                     tap(app.alerts.buttons["Cancel"], "alert Cancel")
                 }
@@ -375,6 +373,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
         loading.terminate()
 
         let inspector = launch()
+        inspector.revealLibraryActions()
         if tap(inspector.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch, "New Song") {
             let editor = inspector.textViews["lyricsEditor"]
             if tap(editor, "lyrics editor") {
@@ -383,7 +382,7 @@ final class UXAuditWalkthroughUITests: XCTestCase {
                 if inspector.buttons["Look up word"].waitForExistence(timeout: 4) {
                     shot(inspector, "rewrite-chip-bar-keyboard")
                     tap(inspector.buttons["Look up word"], "Look up word")
-                    _ = inspector.staticTexts["Word inspector"].waitForExistence(timeout: 5)
+                    _ = inspector.staticTexts["Word Inspector"].waitForExistence(timeout: 5)
                     // The rhyme dictionary loads off the main thread; the
                     // result chips are the point of this capture.
                     if !inspector.buttons["light"].waitForExistence(timeout: 20) {
@@ -429,22 +428,38 @@ final class UXAuditWalkthroughUITests: XCTestCase {
         }
         // On iPad the editor and assistant scroll views sit behind the sheet;
         // the sheet's own scroll view is the last one in the hierarchy.
-        var scroll = app.scrollViews.element(boundBy: max(app.scrollViews.count - 1, 0))
-        captureScrolling(app, in: scroll, name: "settings-general-local", pages: 4)
-        if tap(app.buttons["cloudBackupDisclosure"], "Cloud backup disclosure", scrolling: scroll) {
-            shot(app, "settings-cloud-backup")
-            scroll.swipeUp()
-            shot(app, "settings-cloud-backup-scrolled")
+        func sheetScroll() -> XCUIElement {
+            app.scrollViews.element(boundBy: max(app.scrollViews.count - 1, 0))
         }
-        // Reopen rather than swipe back to the top: a swipe down at the top
-        // of the sheet dismisses it.
-        tap(app.buttons["Done"], "settings Done")
-        guard tap(app.buttons["settingsButton"], "Settings (reopen)", timeout: 6),
-              app.navigationBars["Settings"].waitForExistence(timeout: 5) else {
+        func back(from title: String) {
+            tap(app.navigationBars[title].buttons.element(boundBy: 0), "\(title) Back")
+        }
+        shot(app, "settings-hub")
+
+        if tap(app.buttons["settingsHubAiRow"], "AI & Models row") {
+            captureScrolling(app, in: sheetScroll(), name: "settings-ai-local", pages: 3)
+            back(from: "AI & Models")
+        }
+        if tap(app.buttons["settingsHubBackupRow"], "Backup row") {
+            shot(app, "settings-cloud-backup")
+            sheetScroll().swipeUp()
+            shot(app, "settings-cloud-backup-scrolled")
+            back(from: "Backup")
+        }
+        if tap(app.buttons["settingsHubEditorRow"], "Editor & Analysis row") {
+            shot(app, "settings-editor")
+            if tap(app.buttons["Whole Song Context help"], "editor help", scrolling: sheetScroll()) {
+                shot(app, "settings-help-sheet")
+                tap(app.navigationBars["Whole Song Context"].buttons["Done"], "help Done")
+            }
+            back(from: "Editor & Analysis")
+        }
+
+        guard tap(app.buttons["settingsHubAiRow"], "AI & Models row (providers)") else {
             app.terminate()
             return
         }
-        scroll = app.scrollViews.element(boundBy: max(app.scrollViews.count - 1, 0))
+        let scroll = sheetScroll()
         for provider in ["Gemini", "OpenAI", "Claude"] {
             let segment = app.buttons[provider]
             if tap(segment, "provider \(provider)", scrolling: scroll) {
@@ -462,6 +477,8 @@ final class UXAuditWalkthroughUITests: XCTestCase {
         if tap(keyField, "API key field", scrolling: scroll) {
             keyField.typeText("ux-audit-placeholder")
             shot(app, "settings-unsaved-key")
+            back(from: "AI & Models")
+            shot(app, "settings-hub-unsaved-key")
             tap(app.buttons["Done"], "settings Done (unsaved key)")
             if app.buttons["Discard Changes"].waitForExistence(timeout: 3) {
                 shot(app, "settings-unsaved-key-dialog")
@@ -469,21 +486,6 @@ final class UXAuditWalkthroughUITests: XCTestCase {
             } else {
                 note("MISSING unsaved key dialog")
             }
-            guard tap(app.buttons["settingsButton"], "Settings (after discard)", timeout: 6),
-                  app.navigationBars["Settings"].waitForExistence(timeout: 5) else {
-                app.terminate()
-                return
-            }
-        }
-        if tap(app.buttons["Editor"], "Editor tab") {
-            shot(app, "settings-editor")
-            if tap(app.buttons["Whole Song Context help"], "editor help") {
-                shot(app, "settings-help-sheet")
-                tap(app.navigationBars["Whole Song Context"].buttons["Done"], "help Done")
-            }
-        }
-        if tap(app.buttons["saveSettingsButton"], "Save Settings") {
-            shot(app, "settings-saved", settle: 0.3)
         }
         app.terminate()
     }

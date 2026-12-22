@@ -28,7 +28,7 @@ class FocusWritingUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario!!.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         waitUntil { vm.appearanceLoaded }
-        composeRule.onNodeWithText("New Song", useUnmergedTree = true).performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         waitUntil { !vm.savingBeforeNavigation && !vm.showStartMenu && vm.lyrics.isEmpty() }
         onMain {
             vm.onTitleChanged("Focus writing QA")

@@ -759,6 +759,19 @@ struct PendingEditSaveTests {
         #expect(song.updatedAt == synced)
     }
 
+    @Test func leavingTheForegroundSavesTheWaitingEditWithoutDriveBackup() throws {
+        let (viewModel, song, _) = try Self.openSong()
+        #expect(!viewModel.cloudBackupConfigured)
+        viewModel.onLyricsChanged("ropes and the last line before the app switcher")
+        viewModel.triggerAutoSave()
+        #expect(song.lyrics == "ropes")
+
+        viewModel.saveBeforeLeavingForeground()
+
+        #expect(song.lyrics == "ropes and the last line before the app switcher")
+        #expect(viewModel.saveStatus != .failed)
+    }
+
     @Test func aPendingTitleEditPreservesNewerStoredLyrics() throws {
         let (viewModel, song, container) = try Self.openSong()
         viewModel.title = "Harbour at Dusk"

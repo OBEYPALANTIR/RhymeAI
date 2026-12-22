@@ -9,13 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -24,7 +24,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,10 +47,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -76,8 +75,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
@@ -102,7 +99,7 @@ import com.rhymeai.app.data.model.RhymeType
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
 import com.rhymeai.app.ui.theme.outlineStrongColorFor
-import com.rhymeai.app.ui.theme.placeholderColorFor
+import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.rhymeMatchColor
 import com.rhymeai.app.ui.theme.subtleColorFor
 import com.rhymeai.app.util.BeatGrid
@@ -115,11 +112,12 @@ fun AssistantPanel(
     rhymeContext: RhymeContext,
     modifier: Modifier = Modifier,
     onSuggestionInserted: () -> Unit = {},
-    onModelSetup: () -> Unit = viewModel::openModelSetup
+    onModelSetup: () -> Unit = viewModel::openModelSetup,
+    topBar: (@Composable () -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val appearance = LocalAppAppearance.current
-    val placeholderColor = placeholderColorFor(appearance)
+    val placeholderColor = LocalAppearancePlaceholder.current
     val subtleColor = subtleColorFor(appearance)
     val outlineStrongColor = outlineStrongColorFor(appearance)
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -145,17 +143,21 @@ fun AssistantPanel(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = DesignTokens.Drawer.expandedWidth)
-    ) {
+    val scrollBody: @Composable (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit = { topPadding, bottomPadding ->
         Column(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                // Inside the scroll, so content scrolls under both frosted bars and its end clears the bottom one.
+                .padding(top = topPadding, bottom = bottomPadding),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Column(
+                // widthIn first: after fillMaxWidth the exact width would override the cap.
+                modifier = Modifier
+                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                    .fillMaxWidth()
+            ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -193,19 +195,14 @@ fun AssistantPanel(
                     tint = colorScheme.onSurfaceVariant,
                     contentDescription = "Context & Theme help"
                 )
-                Icon(
-                    Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (contextExpanded) "Collapse context and theme" else "Expand context and theme",
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(if (contextExpanded) 180f else 0f)
+                DisclosureChevron(
+                    contextExpanded,
+                    description = if (contextExpanded) "Collapse context and theme" else "Expand context and theme",
+                    tint = colorScheme.onSurfaceVariant
                 )
             }
 
-            AnimatedVisibility(
-                visible = contextExpanded,
-                enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else EnterTransition.None,
-                exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else ExitTransition.None
-            ) {
+            DisclosureContent(contextExpanded) {
                 OutlinedTextField(
                     value = viewModel.theme,
                     onValueChange = { viewModel.onThemeChanged(it) },
@@ -330,36 +327,14 @@ fun AssistantPanel(
                         color = colorScheme.primary,
                         fontWeight = FontWeight.Medium
                     )
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (rhymeOptionsExpanded) 180f else 0f,
-                        animationSpec = if (animationsEnabled) {
-                            tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
-                        } else {
-                            snap()
-                        },
-                        label = "rhymeOptionsChevron"
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (rhymeOptionsExpanded) "Collapse rhyme options" else "Expand rhyme options",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                    DisclosureChevron(
+                        rhymeOptionsExpanded,
+                        description = if (rhymeOptionsExpanded) "Collapse rhyme options" else "Expand rhyme options",
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = rhymeOptionsExpanded,
-                    enter = if (animationsEnabled) {
-                        expandVertically(animationSpec = DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top)
-                    } else {
-                        EnterTransition.None
-                    },
-                    exit = if (animationsEnabled) {
-                        shrinkVertically(animationSpec = tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top)
-                    } else {
-                        ExitTransition.None
-                    }
-                ) {
+                DisclosureContent(rhymeOptionsExpanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.standard)) {
                     // Rhyme Scheme
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Rhythm.related)) {
@@ -385,7 +360,7 @@ fun AssistantPanel(
                                     onValueChange = {},
                                     readOnly = true,
                                     modifier = Modifier
-                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                                         .widthIn(min = 130.dp),
                                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = DesignTokens.Typography.caption, color = colorScheme.onSurface),
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
@@ -474,7 +449,7 @@ fun AssistantPanel(
                             colors = SliderDefaults.colors(
                                 thumbColor = colorScheme.primary,
                                 activeTrackColor = colorScheme.primary,
-                                inactiveTrackColor = colorScheme.outlineVariant
+                                inactiveTrackColor = colorScheme.outline
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -684,7 +659,7 @@ fun AssistantPanel(
                     colors = SliderDefaults.colors(
                         thumbColor = colorScheme.primary,
                         activeTrackColor = colorScheme.primary,
-                        inactiveTrackColor = colorScheme.outlineVariant
+                        inactiveTrackColor = colorScheme.outline
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -700,133 +675,145 @@ fun AssistantPanel(
                 }
             }
         }
-        }
-
-        // The ink burst: the spinner bursts once when a request ends by itself
-        // with at least one line. Stop, cancels and errors never move the count.
-        val burstElapsed = remember { Animatable(InkBurstMotion.DURATION_MILLIS.toFloat()) }
-        // The spinner's centre in the button's own space, so a sheet drag mid-burst carries the dots with it.
-        val burstOrigin = remember { mutableStateOf(Offset.Unspecified) }
-        val buttonCoordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
-        // Runs that finished before the panel opened do not burst.
-        var runsSeen by remember { mutableIntStateOf(viewModel.suggestionRunsCompleted) }
-        LaunchedEffect(viewModel.isLoading) {
-            // A new request clears a burst still in flight.
-            if (viewModel.isLoading) burstElapsed.snapTo(InkBurstMotion.DURATION_MILLIS.toFloat())
-        }
-        LaunchedEffect(viewModel.suggestionRunsCompleted) {
-            if (viewModel.suggestionRunsCompleted == runsSeen) return@LaunchedEffect
-            runsSeen = viewModel.suggestionRunsCompleted
-            if (!animationsEnabled) return@LaunchedEffect
-            burstElapsed.snapTo(0f)
-            burstElapsed.animateTo(
-                InkBurstMotion.DURATION_MILLIS.toFloat(),
-                tween(InkBurstMotion.DURATION_MILLIS, easing = LinearEasing)
-            )
-        }
-        val burstInk = colorScheme.onSurface
-
-        val setupModel = !viewModel.isLoading &&
-            viewModel.selectedProvider == com.rhymeai.app.service.AIProvider.LOCAL &&
-            !viewModel.localSuggestionsReady
-        Button(
-            onClick = {
-                when {
-                    setupModel -> onModelSetup()
-                    viewModel.isLoading -> viewModel.cancelSuggestions()
-                    else -> viewModel.getSuggestions()
-                }
-            },
-            enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
-                .height(DesignTokens.Touch.minTarget)
-                .onGloballyPositioned { buttonCoordinates.value = it }
-                // Above the button and unclipped, so the dots fly past it onto the panel.
-                .drawWithContent {
-                    drawContent()
-                    val centre = burstOrigin.value
-                    if (!centre.isSpecified) return@drawWithContent
-                    val reach = InkBurstMotion.REACH_DP.dp.toPx()
-                    InkBurstMotion.dots(burstElapsed.value).forEach { dot ->
-                        drawCircle(
-                            color = burstInk,
-                            radius = dot.radiusDp.dp.toPx(),
-                            center = centre + Offset(dot.x * reach, dot.y * reach),
-                            alpha = dot.alpha
-                        )
-                    }
-                }
-                .testTag("assistantPrimaryAction"),
-            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colorScheme.primary,
-                contentColor = colorScheme.onPrimary,
-                disabledContainerColor = colorScheme.surfaceVariant,
-                disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
-        ) {
-            // The label cross-fades in place on the state tier whenever the
-            // button's action changes; with animations off the swap is instant.
-            AnimatedContent(
-                targetState = when {
-                    setupModel -> PrimaryAction.SET_UP_MODEL
-                    viewModel.isLoading -> PrimaryAction.STOP
-                    else -> PrimaryAction.SUGGEST
-                },
-                transitionSpec = {
-                    if (animationsEnabled) {
-                        (fadeIn(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)) togetherWith
-                            fadeOut(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)))
-                            .using(SizeTransform(clip = false) { _, _ -> DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold) })
-                    } else {
-                        (EnterTransition.None togetherWith ExitTransition.None)
-                            .using(SizeTransform(clip = false) { _, _ -> snap() })
-                    }
-                },
-                contentAlignment = Alignment.Center,
-                label = "assistantPrimaryAction"
-            ) { action ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when (action) {
-                        PrimaryAction.STOP -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .size(DesignTokens.Indicator.spinnerMd)
-                                    .onGloballyPositioned { spinner ->
-                                        buttonCoordinates.value?.takeIf { it.isAttached }?.let { button ->
-                                            burstOrigin.value = button.localPositionOf(
-                                                spinner,
-                                                Offset(spinner.size.width / 2f, spinner.size.height / 2f)
-                                            )
-                                        }
-                                    },
-                                color = colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(DesignTokens.Rhythm.tight))
-                        }
-                        PrimaryAction.SUGGEST -> {
-                            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(DesignTokens.Rhythm.tight))
-                        }
-                        PrimaryAction.SET_UP_MODEL -> Unit
-                    }
-                    Text(
-                        stringResource(
-                            when (action) {
-                                PrimaryAction.SET_UP_MODEL -> R.string.assistant_set_up_model
-                                PrimaryAction.STOP -> R.string.assistant_stop
-                                PrimaryAction.SUGGEST -> R.string.assistant_suggest_next_line
-                            }
-                        ),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
             }
         }
     }
+
+    // The ink burst: the spinner bursts once when a request ends by itself
+    // with at least one line. Stop, cancels and errors never move the count.
+    val burstElapsed = remember { Animatable(InkBurstMotion.DURATION_MILLIS.toFloat()) }
+    // The spinner's centre in the button's own space, so a sheet drag mid-burst carries the dots with it.
+    val burstOrigin = remember { mutableStateOf(Offset.Unspecified) }
+    val buttonCoordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Runs that finished before the panel opened do not burst.
+    var runsSeen by remember { mutableIntStateOf(viewModel.suggestionRunsCompleted) }
+    LaunchedEffect(viewModel.isLoading) {
+        // A new request clears a burst still in flight.
+        if (viewModel.isLoading) burstElapsed.snapTo(InkBurstMotion.DURATION_MILLIS.toFloat())
+    }
+    LaunchedEffect(viewModel.suggestionRunsCompleted) {
+        if (viewModel.suggestionRunsCompleted == runsSeen) return@LaunchedEffect
+        runsSeen = viewModel.suggestionRunsCompleted
+        if (!animationsEnabled) return@LaunchedEffect
+        burstElapsed.snapTo(0f)
+        burstElapsed.animateTo(
+            InkBurstMotion.DURATION_MILLIS.toFloat(),
+            tween(InkBurstMotion.DURATION_MILLIS, easing = LinearEasing)
+        )
+    }
+    val burstInk = colorScheme.onSurface
+
+    val setupModel = !viewModel.isLoading &&
+        viewModel.selectedProvider == com.rhymeai.app.service.AIProvider.LOCAL &&
+        !viewModel.localSuggestionsReady
+    FrostedEdgeContainer(
+        modifier = modifier.fillMaxWidth(),
+        topBar = topBar,
+        bottomBar = {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = {
+                        when {
+                            setupModel -> onModelSetup()
+                            viewModel.isLoading -> viewModel.cancelSuggestions()
+                            else -> viewModel.getSuggestions()
+                        }
+                    },
+                    enabled = setupModel || viewModel.isLoading || viewModel.lyrics.isNotEmpty(),
+                    modifier = Modifier
+                        .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                        .fillMaxWidth()
+                        .bottomSafeActionPadding(extra = DesignTokens.Spacing.lg)
+                        .padding(horizontal = DesignTokens.Rhythm.section, vertical = DesignTokens.Rhythm.tight)
+                        .height(DesignTokens.Touch.minTarget)
+                        .onGloballyPositioned { buttonCoordinates.value = it }
+                        // Above the button and unclipped, so the dots fly past it onto the panel.
+                        .drawWithContent {
+                            drawContent()
+                            val centre = burstOrigin.value
+                            if (!centre.isSpecified) return@drawWithContent
+                            val reach = InkBurstMotion.REACH_DP.dp.toPx()
+                            InkBurstMotion.dots(burstElapsed.value).forEach { dot ->
+                                drawCircle(
+                                    color = burstInk,
+                                    radius = dot.radiusDp.dp.toPx(),
+                                    center = centre + Offset(dot.x * reach, dot.y * reach),
+                                    alpha = dot.alpha
+                                )
+                            }
+                        }
+                        .testTag("assistantPrimaryAction"),
+                    shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                        disabledContainerColor = colorScheme.surfaceVariant,
+                        disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    // The label cross-fades in place on the state tier whenever the
+                    // button's action changes; with animations off the swap is instant.
+                    AnimatedContent(
+                        targetState = when {
+                            setupModel -> PrimaryAction.SET_UP_MODEL
+                            viewModel.isLoading -> PrimaryAction.STOP
+                            else -> PrimaryAction.SUGGEST
+                        },
+                        transitionSpec = {
+                            if (animationsEnabled) {
+                                (fadeIn(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)) togetherWith
+                                    fadeOut(tween(DesignTokens.Motion.standardMillis, easing = DesignTokens.Motion.standardEasing)))
+                                    .using(SizeTransform(clip = false) { _, _ -> DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold) })
+                            } else {
+                                (EnterTransition.None togetherWith ExitTransition.None)
+                                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "assistantPrimaryAction"
+                    ) { action ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (action) {
+                                PrimaryAction.STOP -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .size(DesignTokens.Indicator.spinnerMd)
+                                            .onGloballyPositioned { spinner ->
+                                                buttonCoordinates.value?.takeIf { it.isAttached }?.let { button ->
+                                                    burstOrigin.value = button.localPositionOf(
+                                                        spinner,
+                                                        Offset(spinner.size.width / 2f, spinner.size.height / 2f)
+                                                    )
+                                                }
+                                            },
+                                        color = colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+                                }
+                                PrimaryAction.SUGGEST -> {
+                                    Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(DesignTokens.Rhythm.tight))
+                                }
+                                PrimaryAction.SET_UP_MODEL -> Unit
+                            }
+                            Text(
+                                stringResource(
+                                    when (action) {
+                                        PrimaryAction.SET_UP_MODEL -> R.string.assistant_set_up_model
+                                        PrimaryAction.STOP -> R.string.assistant_stop
+                                        PrimaryAction.SUGGEST -> R.string.assistant_suggest_next_line
+                                    }
+                                ),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        content = scrollBody
+    )
 }
 
 /** What the Assistant's primary button does right now; its label cross-fades between them. */

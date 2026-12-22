@@ -16,9 +16,9 @@
     "android": {
       "evidenceKind": "contractExport",
       "seed": {
-        "policy": "engineDefault",
-        "value": -1,
-        "recordActualValueInExport": true
+        "policy": "randomPerRequest",
+        "value": null,
+        "recordActualValueInExport": false
       }
     }
   },

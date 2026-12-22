@@ -8,7 +8,7 @@ import Testing
 struct WelcomeContinueTests {
 
     @MainActor
-    @Test func continueOpensExactlyTheMostRecentSong() throws {
+    @Test func libraryOpensTheSelectedSong() throws {
         let (viewModel, context, container) = try Self.makeHarness()
         _ = container
         let older = SongProject(id: "older", title: "Older", lyrics: "old words", theme: "", updatedAt: Date(timeIntervalSince1970: 1_000))
@@ -17,13 +17,12 @@ struct WelcomeContinueTests {
         context.insert(newest)
         try context.save()
 
-        let song = try #require(viewModel.continueSong(in: try Self.fetchProjects(context), context: context))
-        viewModel.continueSong(song)
+        viewModel.loadProject(newest)
 
         #expect(viewModel.currentProjectId == "newest")
         #expect(viewModel.loadedProjectRow == newest.persistentModelID)
         #expect(viewModel.lyrics == "new words")
-        #expect(!viewModel.showWelcome && !viewModel.showProjectsSheet)
+        #expect(!viewModel.showWelcome)
     }
 
     @MainActor
@@ -100,55 +99,6 @@ struct WelcomeContinueTests {
         try context.save()
 
         #expect(viewModel.continueSong(in: try Self.fetchProjects(context), context: context) == nil)
-        viewModel.continueSong(doomed)
-        #expect(viewModel.currentProjectId == nil && viewModel.showWelcome)
-    }
-
-    @MainActor
-    @Test func aRowRemovedAfterTheCardWasDrawnIsNotOpened() throws {
-        let (viewModel, context, container) = try Self.makeHarness()
-        _ = container
-        context.insert(SongProject(id: "kept", title: "Kept", lyrics: "kept words", theme: "", updatedAt: Date(timeIntervalSince1970: 1_000)))
-        context.insert(SongProject(id: "drawn", title: "Drawn", lyrics: "drawn words", theme: "", updatedAt: Date(timeIntervalSince1970: 2_000)))
-        try context.save()
-        let drawn = try #require(viewModel.continueSong(in: try Self.fetchProjects(context), context: context))
-        #expect(drawn.id == "drawn")
-
-        // Sync removes the drawn row before the tap arrives.
-        context.delete(drawn)
-        try context.save()
-        viewModel.continueSong(drawn)
-
-        #expect(viewModel.currentProjectId == nil && viewModel.showWelcome)
-    }
-
-    @MainActor
-    @Test func aSecondContinueTapDoesNotOpenAgain() throws {
-        let (viewModel, context, container) = try Self.makeHarness()
-        _ = container
-        context.insert(SongProject(id: "song", title: "Song", lyrics: "words", theme: ""))
-        try context.save()
-        let song = try #require(viewModel.continueSong(in: try Self.fetchProjects(context), context: context))
-
-        viewModel.continueSong(song)
-        let firstOpen = viewModel.editorOpen
-        viewModel.continueSong(song)
-
-        #expect(viewModel.currentProjectId == "song")
-        #expect(viewModel.editorOpen == firstOpen)
-    }
-
-    @MainActor
-    @Test func loadSongStillOpensTheProjectsSheet() throws {
-        let (viewModel, context, container) = try Self.makeHarness()
-        _ = container
-        context.insert(SongProject(id: "song", title: "Song", lyrics: "words", theme: ""))
-        try context.save()
-
-        WelcomeView.loadSong(viewModel)
-
-        #expect(viewModel.showProjectsSheet)
-        #expect(viewModel.showWelcome && viewModel.currentProjectId == nil)
     }
 
     @MainActor
@@ -164,7 +114,7 @@ struct WelcomeContinueTests {
 
     @MainActor
     private static func fetchProjects(_ context: ModelContext) throws -> [SongProject] {
-        // The projects sheet's order.
+        // The library's order.
         var descriptor = FetchDescriptor<SongProject>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
         descriptor.includePendingChanges = true
         return try context.fetch(descriptor)

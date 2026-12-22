@@ -121,37 +121,24 @@ nonisolated struct SectionMap {
     }
 
     /// Returns the header label when a trimmed line is a section header,
-    /// otherwise nil. Handles both `[Verse 2]` and bare `Chorus` / `Verse 1`.
+    /// otherwise nil. Handles both `[Verse 2]` and bare `Chorus` / `Verse 1`,
+    /// as Android `SectionMap.headerTitle` does.
     static func headerTitle(_ trimmed: String) -> String? {
-        // Bracketed form: [Verse 2], [Chorus], etc.
+        // Bracketed form: [Verse 2], [Chorus], etc. Blank brackets are not a header.
         if trimmed.hasPrefix("["), trimmed.hasSuffix("]"), trimmed.count > 2 {
-            return String(trimmed.dropFirst().dropLast())
+            let inner = trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+            if !inner.isEmpty, !inner.contains("\n") { return inner }
         }
-        // Bare form: line must be ONLY a known keyword + optional number/ordinal.
-        // Reject lines with extra content so "Verse is king" stays a lyric line.
-        let lowercased = trimmed.lowercased()
-        let labels = [
-            "pre-chorus",
-            "pre chorus",
-            "prechorus",
-            "interlude",
-            "refrain",
-            "chorus",
-            "bridge",
-            "verse",
-            "intro",
-            "outro",
-            "hook",
-        ]
-        for label in labels where lowercased.hasPrefix(label) {
-            let suffix = String(lowercased.dropFirst(label.count))
-                .trimmingCharacters(in: .whitespaces)
-            if suffix.isEmpty || suffix.allSatisfy(\.isNumber) {
-                return trimmed
-            }
-        }
-        return nil
+        // Bare form: the whole line is a known keyword, then optionally ASCII whitespace
+        // and ASCII digits, so "Verse is king" and "Verse2" stay lyric lines.
+        let nsRange = NSRange(location: 0, length: trimmed.utf16.count)
+        return Self.bareHeaderRegex.firstMatch(in: trimmed, range: nsRange) != nil ? trimmed : nil
     }
+
+    private static let bareHeaderRegex = try! NSRegularExpression(
+        pattern: #"^(?:verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro|refrain|interlude)(?:[ \t]+[0-9]+)?$"#,
+        options: [.caseInsensitive]
+    )
 
     static func lyricContent(_ lyrics: String) -> String {
         lyrics.components(separatedBy: "\n")

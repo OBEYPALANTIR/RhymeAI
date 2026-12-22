@@ -31,10 +31,13 @@ nonisolated enum RhymeConstraint {
     /// pool are ranked by English frequency so common words surface first.
     /// `complexity` shapes the list the prompt sends (see `levelEndWords`);
     /// `.moderate` is the plain frequency order.
+    /// Length of the allowed end-word list a prompt carries (Android `CANDIDATE_LIMIT`).
+    static let candidateLimit = 12
+
     static func candidateEndWords(
         targetWord: String,
         rhymeType: RhymeType,
-        limit: Int = 12,
+        limit: Int = candidateLimit,
         dictionary: PronunciationDictionary = .shared,
         complexity: RhymeComplexity = .moderate
     ) -> [String] {

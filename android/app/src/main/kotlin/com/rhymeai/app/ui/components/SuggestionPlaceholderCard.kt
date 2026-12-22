@@ -66,8 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.rhymeai.app.SuggestedLine
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
-import com.rhymeai.app.ui.theme.LocalAppAppearance
-import com.rhymeai.app.ui.theme.placeholderColorFor
+import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -271,7 +270,7 @@ fun SuggestionPlaceholderCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val ink = colorScheme.onSurface
-    val scribbleInk = placeholderColorFor(LocalAppAppearance.current)
+    val scribbleInk = LocalAppearancePlaceholder.current
     val animationsEnabled = LocalAnimationsEnabled.current
     // One clock per ghost, from when it appears; read only while drawing.
     val elapsedMillis = remember { mutableLongStateOf(0L) }

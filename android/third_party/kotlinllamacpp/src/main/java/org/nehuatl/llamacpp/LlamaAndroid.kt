@@ -166,16 +166,15 @@ class LlamaAndroid(val resolver: ContentResolver) {
         }
     }.flowOn(Dispatchers.IO)
 
-    fun launchCompletion(id: Int, params: Map<String, Any>): Map<String, Any>?  {
-        Log.i(NAME, "launchCompletion: completion $id started")
-        return try {
-            val context = contexts[id] ?: throw Exception("Context not found")
-            if (context.isPredicting()) throw Exception("Context is busy")
-            context.completion(params)
-        } catch (e: Exception) {
-            Log.e(NAME, "Error during completion (${e.javaClass.simpleName})")
-            null
-        }
+    fun launchCompletion(id: Int, params: Map<String, Any>): Map<String, Any> {
+        val context = contexts[id] ?: throw IllegalStateException("Context not found")
+        check(!context.isPredicting()) { "Context is busy" }
+        return context.completion(params)
+    }
+
+    fun countPromptTokens(id: Int, text: String): Int {
+        val context = contexts[id] ?: throw IllegalStateException("Context not found")
+        return context.countPromptTokens(text)
     }
 
     fun prepareCompletion(id: Int) {

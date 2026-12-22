@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -38,8 +39,8 @@ class SongAnalysisInteractionUiTest {
     fun setUp() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         composeRule.waitForIdle()
-        if (composeRule.onAllNodesWithText("New Song").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithText("New Song").performClick()
+        if (composeRule.onAllNodesWithText("Song Library").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.openNewSongFromLibrary()
             // New Song saves first and clears the editor when the save lands, then opens the
             // editor; seeding before that lets the late clear wipe the fixture and its preview.
             composeRule.waitUntil(10_000) { composeRule.onAllNodesWithTag("songActionsMenuButton").fetchSemanticsNodes().isNotEmpty() }
@@ -83,7 +84,7 @@ class SongAnalysisInteractionUiTest {
         composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Open songs drawer").performClick()
-        composeRule.onNodeWithText("Create New Song").performClick()
+        composeRule.chooseLibraryAction("New Song")
 
         // New Song saves the current draft first, then clears the editor (and the preview) once
         // that save lands; wait for it rather than checking at an arbitrary instant.
@@ -97,7 +98,7 @@ class SongAnalysisInteractionUiTest {
     fun settingsSeparateLyricToolsFromAssistantToolsAndLabelTapTogglesTheGuide() {
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
         val settingsPage = composeRule.onNodeWithContentDescription("Settings page")
             .assertIsDisplayed()
@@ -111,11 +112,50 @@ class SongAnalysisInteractionUiTest {
             .contains(SemanticsProperties.Heading))
         composeRule.onNodeWithTag("analysisStyleSelector").assertDoesNotExist()
         composeRule.onNodeWithText("Ink Marks").assertDoesNotExist()
-        check(composeRule.onAllNodesWithText("Save Settings").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("applyAISettings").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Syllable Guide").assertIsOn()
-        composeRule.onNodeWithText("Syllable Guide").performClick()
+        composeRule.onNodeWithTag("editorDominantHandExample")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Right", substring = true)
+
+        val syllableExample = composeRule.onNodeWithTag("editorSyllableGuideExample")
+        composeRule.onNodeWithText("Syllable Guide").performScrollTo().assertIsOn()
+        syllableExample.performScrollTo().assertIsDisplayed()
+            .assertContentDescriptionContains("Syllable Guide example: On", substring = true)
+
+        composeRule.onNodeWithText("Syllable Guide").performScrollTo().performClick()
         composeRule.onNodeWithText("Syllable Guide").assertIsOff()
+        syllableExample.performScrollTo()
+            .assertContentDescriptionContains("Syllable Guide example: Off", substring = true)
+
+        val rhymeExample = composeRule.onNodeWithTag("editorRhymeFamiliesExample")
+        composeRule.onNodeWithText("Rhyme Families").performScrollTo().assertIsOff()
+        rhymeExample.performScrollTo().assertIsDisplayed()
+            .assertContentDescriptionContains("Rhyme Families example: Off", substring = true)
+
+        composeRule.onNodeWithText("Rhyme Families").performScrollTo().performClick()
+        composeRule.onNodeWithText("Rhyme Families").assertIsOn()
+        rhymeExample.performScrollTo()
+            .assertContentDescriptionContains("Rhyme Families example: On", substring = true)
+
+        composeRule.onNodeWithTag("editorWholeSongContextExample")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("editorStressIpaExample")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("editorHighlightRhymesExample")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        val beatGridExample = composeRule.onNodeWithTag("editorBeatGridExample")
+        beatGridExample.performScrollTo().assertIsDisplayed()
+            .assertContentDescriptionContains("Beat Grid example: Off", substring = true)
+        composeRule.onNodeWithText("Beat Grid").performScrollTo().performClick()
+        composeRule.onNodeWithText("Beat Grid").assertIsOn()
+        beatGridExample.performScrollTo()
+            .assertContentDescriptionContains("Beat Grid example: On", substring = true)
     }
 
     @Test

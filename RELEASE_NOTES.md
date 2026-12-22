@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unified, animated live examples in Editor & Analysis settings (Android & iOS)
+
+Every control in Settings → Editor & Analysis (`Dominant hand`, `Syllable Guide`, `Rhyme Families`, `Whole Song Context`, `Stress + IPA`, `Highlight Suggestion Rhymes`, and `Beat Grid`) now shows one unified live example box directly underneath instead of a stacked On/Off split. Headings, switch labels, and example previews follow one uniform type scale and section rhythm, and toggling a switch or switching handedness animates its example live while snapping cleanly when reduced motion is enabled.
+
 ## Backup without a passphrase, automatic after every change (Android)
 
 Settings has a new Backup section. Connect Google Drive once and your songs,

@@ -27,7 +27,7 @@ class ModelNavigationUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         composeRule.waitUntil(10_000) { vm.appearanceLoaded }
-        composeRule.onNodeWithText("New Song").performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.runOnIdle {
             vm.selectedProvider = AIProvider.LOCAL
             vm.setAppAppearance(AppAppearance.GRAPHITE)
@@ -47,6 +47,15 @@ class ModelNavigationUiTest {
         composeRule.onNodeWithContentDescription("Collapse context and theme").assertExists()
         composeRule.onNodeWithText("Set up model").performClick()
         composeRule.onNodeWithContentDescription("Settings page").assertIsDisplayed()
+        composeRule.onNodeWithText("AI & Models").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithTag("settingsHubAiRow").performClick()
+        composeRule.onNodeWithText("AI & Models").assertIsDisplayed()
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Paper").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Paper").performClick()
         composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.onNodeWithContentDescription("Assistant panel").assertIsDisplayed()

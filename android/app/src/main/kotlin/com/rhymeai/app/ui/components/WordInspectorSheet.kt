@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.rhymeai.app.service.SynonymRecoveryAction
 import com.rhymeai.app.ui.theme.DesignTokens
+import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.util.RhymeMatches
 import com.rhymeai.app.util.WordProsody
@@ -78,11 +82,15 @@ fun WordInspectorSheet(
     synonymsError: String?,
     onReplace: (String) -> Unit,
     onRetrySynonyms: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Retry, or Settings when the synonyms need an API key or a local model (iOS `synonymsRecovery`). */
+    synonymsRecovery: SynonymRecoveryAction? = synonymsError?.let { SynonymRecoveryAction.RETRY },
+    onOpenSettings: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val animationsEnabled = LocalAnimationsEnabled.current
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
     var isClosing by remember { mutableStateOf(false) }
 
@@ -115,24 +123,24 @@ fun WordInspectorSheet(
                 visibleState = visibility,
                 enter = fadeIn(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.standardMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.standardMillis else 0,
                         easing = DesignTokens.Motion.emphasizedEasing
                     )
                 ) + slideInVertically(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.standardMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.standardMillis else 0,
                         easing = DesignTokens.Motion.emphasizedEasing
                     ),
                     initialOffsetY = { it }
                 ),
                 exit = fadeOut(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.dismissMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.dismissMillis else 0,
                         easing = DesignTokens.Motion.exitEasing
                     )
                 ) + slideOutVertically(
                     animationSpec = tween(
-                        durationMillis = DesignTokens.Motion.dismissMillis,
+                        durationMillis = if (animationsEnabled) DesignTokens.Motion.dismissMillis else 0,
                         easing = DesignTokens.Motion.exitEasing
                     ),
                     targetOffsetY = { it }
@@ -169,7 +177,7 @@ fun WordInspectorSheet(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    "Word inspector",
+                                    "Word Inspector",
                                     fontSize = 14.sp,
                                     color = colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Medium
@@ -306,7 +314,17 @@ fun WordInspectorSheet(
                                         strokeWidth = 1.5.dp,
                                         color = colorScheme.primary
                                     )
-                                } else if (synonymsError != null) {
+                                } else if (synonymsRecovery == SynonymRecoveryAction.OPEN_SETTINGS) {
+                                    TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("wordInspectorOpenSettings")) {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.size(4.dp))
+                                        Text("Settings", fontSize = 12.sp)
+                                    }
+                                } else if (synonymsRecovery == SynonymRecoveryAction.RETRY) {
                                     TextButton(onClick = onRetrySynonyms) {
                                         Icon(
                                             Icons.Default.Refresh,
@@ -424,27 +442,29 @@ private fun ResultChip(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(DesignTokens.Radius.pill)
     // Tap and long-press own the 48 dp slot; the pill and its ripple keep their drawn size, centred in it.
     Box(
         modifier = Modifier
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
+                onClickLabel = "Replace selected word",
                 onClick = onTap,
+                onLongClickLabel = "Copy",
                 onLongClick = onLongPress
             )
             .minimumInteractiveComponentSize()
-            .background(
-                colorScheme.surfaceContainerHigh,
-                RoundedCornerShape(DesignTokens.Radius.pill)
-            )
+            .clip(shape)
+            .background(colorScheme.surfaceContainerHigh)
             .border(
                 1.dp,
-                colorScheme.primary.copy(alpha = 0.24f),
-                RoundedCornerShape(DesignTokens.Radius.pill)
+                colorScheme.outline,
+                shape
             )
             .indication(interactionSource, LocalIndication.current)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = DesignTokens.Rhythm.related, vertical = DesignTokens.Rhythm.tight)
     ) {
         Text(
             label,

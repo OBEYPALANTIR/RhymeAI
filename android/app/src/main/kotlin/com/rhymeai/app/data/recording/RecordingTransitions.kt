@@ -303,6 +303,22 @@ internal object RecordingTransitions {
         if (skipIfPresent && catalog.recordingRecords().any { it.id == id && it.path != null }) {
             return@withLock null
         }
+        publishLocked(catalog, filesDir, source, projectId, displayName, id, uploadedAt, origin, repaired)
+    }
+
+    /** [publish] under the namespace lock, after reconciliation; [replacing] is a record of the source's bytes the new one supersedes. */
+    private suspend fun publishLocked(
+        catalog: RecordingCatalog,
+        filesDir: File,
+        source: File,
+        projectId: String,
+        displayName: String,
+        id: String,
+        uploadedAt: Long,
+        origin: String,
+        repaired: Boolean = false,
+        replacing: String? = null
+    ): File {
         SyncIdentity.validateDisplayName(displayName)
         val dir = RecordingFiles.memoDirectory(filesDir, projectId)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create memo directory for $projectId")
@@ -312,6 +328,9 @@ internal object RecordingTransitions {
         val sha = RecordingFileStore.sha256Hex(source)
         val length = source.length()
         if (length <= 0L) throw IOException("An empty recording is never saved")
+        // Playback stops before the intent is written: a cancellation here leaves no record
+        // behind, while one left after its caller deletes staging would match neither end.
+        beforeBytesMove?.invoke(setOf(id))
         val claim = newToken()
         val record = RecordingRecord(
             id, projectId, displayName, uploadedAt, sha, length, origin,
@@ -322,16 +341,108 @@ internal object RecordingTransitions {
             pendingClaim = claim
         )
         catalog.putRecord(record)
-        beforeBytesMove?.invoke(setOf(id))
         try {
             moveNoReplace(source, target, claim, sha, length)
         } catch (e: Exception) {
             runCatching { catalog.removeRecord(id) }
             throw e
         }
-        catalog.putRecord(record.copy(pendingFrom = null, pendingOp = null, pendingClaim = null))
-        target
+        val settled = record.copy(pendingFrom = null, pendingOp = null, pendingClaim = null)
+        if (replacing == null) catalog.putRecord(settled)
+        else catalog.updateRecordingRecords { records -> records.filterNot { it.id == replacing || it.id == id } + settled }
+        return target
     }
+
+    // ---------------------------------------------------------------------------
+    // Attention and quarantine (Backup settings)
+    // ---------------------------------------------------------------------------
+
+    /** A recording's bytes kept in quarantine (A26/A28/A41), offered in Backup settings. */
+    data class QuarantinedRecording(val file: File, val projectId: String, val movedAt: Long)
+
+    /**
+     * Every kept file in `voice-memos-quarantine/<projectId>/<movedAt>/`, newest first. Read-only:
+     * folders or names outside that layout are not listed (and never touched here).
+     */
+    fun quarantined(filesDir: File): List<QuarantinedRecording> {
+        val root = RecordingFiles.quarantineRoot(filesDir)
+        return root.listFiles().orEmpty().filter { it.isDirectory && runCatching { SyncIdentity.validateProjectId(it.name) }.isSuccess }
+            .flatMap { song ->
+                song.listFiles().orEmpty().mapNotNull { dir -> dir.name.toLongOrNull()?.takeIf { dir.isDirectory }?.let { dir to it } }
+                    .flatMap { (dir, movedAt) ->
+                        dir.listFiles().orEmpty().filter(RecordingFiles::isMemoFile).map { QuarantinedRecording(it, song.name, movedAt) }
+                    }
+            }
+            .sortedWith(compareByDescending<QuarantinedRecording> { it.movedAt }.thenBy { it.file.path })
+    }
+
+    /** True only for a file this device keeps in [projectId]'s quarantine. */
+    private fun isQuarantinedFile(filesDir: File, item: QuarantinedRecording): Boolean {
+        val root = RecordingFiles.quarantineDirectory(filesDir, item.projectId).canonicalFile.toPath()
+        val path = item.file.canonicalFile.toPath()
+        return path.startsWith(root) && path.nameCount == root.nameCount + 2 && isRegularFileStrictly(item.file)
+    }
+
+    /**
+     * Puts a quarantined recording back in its song as a new recording (a new id and time, so
+     * the deletion that set it aside does not remove it again). The bytes move through the
+     * journaled publish; an interrupted move leaves them in quarantine.
+     */
+    suspend fun restoreQuarantined(catalog: RecordingCatalog?, filesDir: File, item: QuarantinedRecording, now: Long): File =
+        namespace.withLock {
+            val catalog = requireCatalog(catalog)
+            reconcileLocked(catalog, filesDir)
+            if (!isQuarantinedFile(filesDir, item)) throw IOException("That recording is no longer kept here")
+            // The kept copy is named by its old id; that recording's name is used when this device still knows it.
+            val known = RecordingFiles.idOf(item.file)?.let { old -> catalog.recordingRecords().firstOrNull { it.id == old } }
+            val displayName = known?.displayName ?: "Recovered recording.${item.file.extension.lowercase()}"
+            val target = publishLocked(
+                catalog, filesDir, item.file, item.projectId, displayName,
+                RecordingManifestEntry.newRecordingId(), now, RecordingRecord.RESTORED
+            )
+            item.file.parentFile?.delete() // Only when empty.
+            target
+        }
+
+    /** Deletes a quarantined recording forever, with its folder when that is left empty. */
+    suspend fun deleteQuarantined(catalog: RecordingCatalog?, filesDir: File, item: QuarantinedRecording): Boolean =
+        namespace.withLock {
+            reconcileLocked(requireCatalog(catalog), filesDir)
+            if (!isQuarantinedFile(filesDir, item)) return@withLock false
+            val deleted = item.file.delete()
+            if (deleted) item.file.parentFile?.delete()
+            deleted
+        }
+
+    /**
+     * "Keep separately" for a file the A36 migration left in place (its id's name holds other
+     * bytes): the file becomes a recording of its own under a new id and name, keeping its
+     * name as the display name. A record of these bytes at the old path is replaced by the new
+     * one. Nothing is deleted; an interrupted move leaves the file where it was.
+     */
+    suspend fun keepSeparately(catalog: RecordingCatalog?, filesDir: File, file: File, projectId: String, now: Long): File =
+        namespace.withLock {
+            val catalog = requireCatalog(catalog)
+            reconcileLocked(catalog, filesDir)
+            val dir = RecordingFiles.memoDirectory(filesDir, projectId).canonicalFile
+            if (file.canonicalFile.parentFile != dir || !RecordingFiles.isMemoFile(file)) {
+                throw IOException("That recording is no longer in its song")
+            }
+            val path = relativePath(filesDir, file)
+            val sha = RecordingFileStore.sha256Hex(file)
+            val previous = catalog.recordingRecords().firstOrNull { it.path == path && it.sha256 == sha && it.pendingOp == null }
+            val displayName = previous?.displayName ?: file.name
+            publishLocked(
+                catalog, filesDir, file, projectId, displayName, RecordingManifestEntry.newRecordingId(),
+                previous?.uploadedAt ?: now, previous?.origin ?: RecordingRecord.ADOPTED,
+                repaired = previous?.precedenceRepaired ?: true, replacing = previous?.id
+            )
+        }
+
+    /** Live recordings over the per-file transfer limit: they stay on this device only. */
+    fun oversizedCount(filesDir: File): Int =
+        RecordingFiles.memosRoot(filesDir).listFiles().orEmpty().filter { it.isDirectory }
+            .sumOf { song -> song.listFiles().orEmpty().count { RecordingFiles.isMemoFile(it) && it.length() > RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES } }
 
     /** Moves a live recording to Trash at [trashedAt]; the file keeps its id name. Null when it is not a known recording. */
     suspend fun moveToTrash(catalog: RecordingCatalog?, filesDir: File, file: File, projectId: String, trashedAt: Long): File? =

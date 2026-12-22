@@ -260,6 +260,21 @@ struct Writers_BlockTests {
         }
     }
 
+    /// Double-tapping a contraction typed with Smart Punctuation offers the Word Inspector,
+    /// as it does on Android (`LyricTokenizer.APOSTROPHES`).
+    @MainActor
+    @Test func singleWordSelectionAcceptsCurlyApostrophes() {
+        let viewModel = EditorViewModel()
+        for spelling in ["don't", "don\u{2019}t", "don\u{02BC}t"] {
+            viewModel.lyrics = "\(spelling) stop"
+            viewModel.selectedRange = NSRange(location: 0, length: (spelling as NSString).length)
+            #expect(viewModel.singleWordSelection?.word == spelling, "\(spelling)")
+        }
+        viewModel.lyrics = "don\u{2019}t stop"
+        viewModel.selectedRange = NSRange(location: 0, length: ("don\u{2019}t stop" as NSString).length)
+        #expect(viewModel.singleWordSelection == nil)
+    }
+
     @Test func prosodyAnalyzerUsesCmuPhonesForRhymeKeys() {
         let roadKeys = ProsodyAnalyzer.rhymeKeys(for: "road", dictionary: Self.fixtureDictionary)
         let glowedKeys = ProsodyAnalyzer.rhymeKeys(for: "glowed", dictionary: Self.fixtureDictionary)
@@ -664,6 +679,19 @@ struct Writers_BlockTests {
                 rejectedCandidates: []
             ).isEmpty
         )
+    }
+
+    @Test func singleWordRewriteContextFindsTheWordOnEmojiAndCRLFLines() throws {
+        let service = AIService()
+        let line = "fire in my soul tonight"
+        // The plain line, an emoji (two UTF-16 units, one Character) before it, and a CRLF song.
+        for lyrics in [line, "🔥 \(line)", "🔥🔥🔥 \(line)", "first line\r\nsecond line\r\n\(line)"] {
+            let start = lyrics.distance(from: lyrics.startIndex, to: try #require(lyrics.range(of: "tonight")).lowerBound)
+            let context = try #require(service.singleWordRewriteContext(lyrics: lyrics, selection: "tonight", selectionStart: start))
+            #expect(context.previousWord == "soul", "\(lyrics.debugDescription)")
+            #expect(context.isLineEnding, "\(lyrics.debugDescription)")
+            #expect(context.nextWord == nil, "\(lyrics.debugDescription)")
+        }
     }
 
     @Test func localHarderRhymeValidatorRejectsPreviousPreviewOnRedo() {
@@ -1261,6 +1289,18 @@ struct Writers_BlockTests {
         #expect(context.sectionOrdinal == 2)
         #expect(context.firstChorusLines != nil)
         #expect(context.firstChorusLines?.contains("Rising up") == true)
+    }
+
+    @Test func verseAndBridgeShareChorusOnlyWithWholeSongContext() {
+        let editor = EditorViewModel()
+        for section in ["Verse", "Bridge"] {
+            editor.lyrics = "[Chorus]\nGolden light\n\n[\(section)]\nOver the hills"
+            editor.cursorPosition = editor.lyrics.utf16.count
+            editor.useWholeSongContext = true
+            #expect(editor.computeRhymeContext().firstChorusLines?.contains("Golden light") == true)
+            editor.useWholeSongContext = false
+            #expect(editor.computeRhymeContext().firstChorusLines == nil)
+        }
     }
 
     @Test func firstChorusLinesNilForFirstChorusInstance() {

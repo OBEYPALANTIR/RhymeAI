@@ -2,21 +2,22 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-// The iPhone and iPad songs drawer; the Mac window has its own sidebar.
+// The iPhone and iPad Song Library; the Mac window has its own sidebar.
 #if !os(macOS)
 private let projectDrawerDismissDuration: TimeInterval = RhymeAITokens.Motion.feedbackDuration
 
 enum ProjectsDrawerPresentation {
+    case startScreen
     case overlay
     case persistentSidebar
     case transientSidebar
 
     var isSidebar: Bool {
-        self != .overlay
+        self == .persistentSidebar || self == .transientSidebar
     }
 
     var dismissesAfterNavigation: Bool {
-        self != .persistentSidebar
+        self == .overlay || self == .transientSidebar
     }
 }
 
@@ -26,16 +27,25 @@ struct ProjectsDrawerView: View {
     let onOpenTrash: (() -> Void)?
     @EnvironmentObject private var viewModel: EditorViewModel
     @Query(sort: \SongProject.updatedAt, order: .reverse) private var projects: [SongProject]
-    @Query(sort: \TrashedSongProject.deletedAt, order: .reverse) private var trashedProjects: [TrashedSongProject]
     @State private var searchText = ""
+    @State private var libraryControlsHeight: CGFloat = 0
     @State private var fileImporterPresented = false
     @State private var drawerError: String?
     @State private var drawerVisible = false
     @State private var isClosing = false
     @State private var undoToast: UndoToast?
     @State private var trashBinPresented = false
-    @State private var oneLinersPresented = false
-    @Query(sort: \OneLiner.createdAt, order: .reverse) private var oneLiners: [OneLiner]
+    @State private var selecting = false
+    @State private var selection: Set<String> = []
+    @State private var filter: String?
+    @State private var sheet: LibrarySheet?
+    @State private var menuOpen = false
+    @State private var drag: LibraryDrag?
+    @State private var tossing: [String: Int] = [:]
+    @State private var visibleCards: Set<String> = []
+    @State private var crumpled = false
+    @State private var gulp = false
+    @FocusState private var searching: Bool
     @State private var activeTab: DrawerTab = .songs
     // Recordings folders refresh when the Recordings tab is shown and after delete/rename.
     @State private var recordingFolders: [RecordingFolder] = []
@@ -112,7 +122,9 @@ struct ProjectsDrawerView: View {
     }
 
     private func undoToastView(_ toast: UndoToast) -> some View {
-        HStack(spacing: RhymeAITokens.Spacing.sm) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return layout {
             if let systemImage = toast.systemImage {
                 Image(systemName: systemImage)
                     .font(.subheadline.weight(.semibold))
@@ -121,9 +133,9 @@ struct ProjectsDrawerView: View {
             }
             Text(toast.message)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
-            Spacer(minLength: RhymeAITokens.Spacing.sm)
+            if !stacked { Spacer(minLength: RhymeAITokens.Spacing.sm) }
             if let action = toast.action {
                 Button {
                     withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
@@ -144,8 +156,8 @@ struct ProjectsDrawerView: View {
         .frame(minHeight: RhymeAITokens.Touch.minimum)
         // A toast, not a banner: on iPad it otherwise spans the whole screen.
         .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, tint: .white.opacity(0.06), fallbackOpacity: 0.14)
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
+        .toastShadow()
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -157,7 +169,7 @@ struct ProjectsDrawerView: View {
     }
 
     private var filteredProjects: [SongProject] {
-        SongProject.matching(projects, searchText: searchText)
+        SongProject.matching(projects, searchText: searchText, tag: selecting ? nil : filter)
     }
 
     private var filteredRecordingFolders: [RecordingFolder] {
@@ -184,7 +196,7 @@ struct ProjectsDrawerView: View {
             if presentation.isSidebar {
                 sidebarSurface
             } else {
-                overlaySurface
+                fullLibrarySurface
             }
         }
         .fileImporter(
@@ -196,59 +208,20 @@ struct ProjectsDrawerView: View {
         }
     }
 
-    private var overlaySurface: some View {
+    private var isStartScreen: Bool { presentation == .startScreen }
+
+    private var fullLibrarySurface: some View {
         ZStack {
-            GeometryReader { proxy in
-                let drawerWidth = overlayPanelWidth(for: proxy.size.width)
-
-                ZStack(alignment: .leading) {
-                    // The palette scrim: ink on Ink and Paper, a deeper black on
-                    // Graphite, where black at 42% barely set the panel apart.
-                    appearance.palette.scrim.opacity(drawerVisible ? 1 : 0)
-                        .ignoresSafeArea()
-                        // The panel is still off-screen until the open
-                        // animation starts on the next run-loop tick; a tap
-                        // in that gap must not dismiss a drawer nobody saw.
-                        .onTapGesture { if drawerVisible { closeDrawer() } }
-                        // VoiceOver reaches the scrim as a close control, as
-                        // UIKit does for a popover's dimming view.
-                        .accessibilityElement()
-                        .accessibilityLabel("Dismiss songs drawer")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { closeDrawer() }
-
-                    drawerContent(topInset: proxy.safeAreaInsets.top, bottomInset: proxy.safeAreaInsets.bottom)
-                        .frame(width: drawerWidth)
-                        .frame(maxHeight: .infinity)
-                        // The background opts out of hit testing, so without a
-                        // shape of its own the panel's padding and gaps let taps
-                        // fall through to the scrim and dismiss the drawer.
-                        .contentShape(Rectangle())
-                        // The shadow belongs to the panel surface. Applied to
-                        // the content it also rendered under every control,
-                        // which read as grey smudges on the light appearances.
-                        // The panel floats on the high surface over the scrim.
-                        .background {
-                            appearance.palette.surfaceHigh
-                                .shadow(color: .black.opacity(0.35), radius: 26, x: 10, y: 0)
-                                // A black shadow vanishes on Graphite's canvas; the
-                                // hairline keeps the panel edge in every appearance.
-                                .overlay(alignment: .trailing) {
-                                    Rectangle()
-                                        .fill(appearance.palette.outline)
-                                        .frame(width: RhymeAITokens.Spacing.hairline)
-                                }
-                        }
-                        // Push-style reveal: while the trash screen slides in from
-                        // the right, the drawer slides toward the left like a
-                        // navigation push instead of sitting still under an overlay.
-                        .offset(x: drawerVisible ? (coveringScreenPresented ? -drawerWidth * 0.3 : 0) : -drawerWidth)
+            Group {
+                if isStartScreen {
+                    drawerContent(topInset: 0, bottomInset: 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(AppWritingBackground())
+                } else {
+                    overlayPanel
                 }
             }
-            .ignoresSafeArea()
-            // The Trash screen covers the drawer; keep VoiceOver from reaching
-            // the drawer's controls beneath it.
-            .accessibilityHidden(coveringScreenPresented)
+            .accessibilityHidden(trashBinPresented)
 
             if trashBinPresented {
                 TrashBinView(onDismiss: {
@@ -258,7 +231,7 @@ struct ProjectsDrawerView: View {
                 }, onRestored: { restored in
                     if restored.count == 1, let song = restored.first {
                         let title = song.title.isEmpty ? "Untitled Song" : song.title
-                        showUndoToast("Restored \u{201c}\(title)\u{201d}", systemImage: "checkmark", actionLabel: "Open") {
+                        showUndoToast("Restored “\(title)”", systemImage: "checkmark", actionLabel: "Open") {
                             viewModel.loadProject(song)
                             dismissAfterNavigation()
                         }
@@ -270,29 +243,79 @@ struct ProjectsDrawerView: View {
                 .zIndex(2)
             }
 
-            if oneLinersPresented {
-                oneLinersScreen
-            }
-
             if let toast = undoToast {
                 undoToastView(toast)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, RhymeAITokens.Spacing.lg)
-                    // Centre the toast on the panel, not the whole window.
                     .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
-                        overlayPanelWidth(for: width)
+                        isStartScreen ? width : overlayPanelWidth(for: width)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // Clear the Import / Trash row (44pt plus the panel's
-                    // bottom padding) instead of sitting on top of it.
                     .padding(
                         .bottom,
-                        RhymeAITokens.Touch.minimum + RhymeAITokens.Spacing.lg + RhymeAITokens.Spacing.sm
+                        activeTab == .songs ? 114 : RhymeAITokens.Touch.minimum + RhymeAITokens.Spacing.lg + RhymeAITokens.Spacing.sm
                     )
                     .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
                     .zIndex(3)
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in
+            viewModel.importDroppedFiles(urls, opened: dismissAfterNavigation)
+        }
+    }
+
+    private var overlayPanel: some View {
+        GeometryReader { proxy in
+            let drawerWidth = overlayPanelWidth(for: proxy.size.width)
+
+            ZStack(alignment: .leading) {
+                // The palette scrim: ink on Ink and Paper, a deeper black on
+                // Graphite, where black at 42% barely set the panel apart.
+                appearance.palette.scrim.opacity(drawerVisible ? 1 : 0)
+                    .ignoresSafeArea()
+                    // The panel is still off-screen until the open
+                    // animation starts on the next run-loop tick; a tap
+                    // in that gap must not dismiss a drawer nobody saw.
+                    .onTapGesture { if drawerVisible { closeDrawer() } }
+                    // VoiceOver reaches the scrim as a close control, as
+                    // UIKit does for a popover's dimming view.
+                    .accessibilityElement()
+                    .accessibilityLabel("Dismiss songs drawer")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { closeDrawer() }
+
+                drawerContent(topInset: proxy.safeAreaInsets.top, bottomInset: 0)
+                    .frame(width: drawerWidth)
+                    .frame(maxHeight: .infinity)
+                    // The background opts out of hit testing, so without a
+                    // shape of its own the panel's padding and gaps let taps
+                    // fall through to the scrim and dismiss the drawer.
+                    .contentShape(Rectangle())
+                    // The shadow belongs to the panel surface. Applied to
+                    // the content it also rendered under every control,
+                    // which read as grey smudges on the light appearances.
+                    // The panel floats on the high surface over the scrim.
+                    .background {
+                        appearance.palette.surfaceHigh
+                            .shadow(color: appearance.palette.shadowInk.opacity(0.35), radius: 26, x: 10, y: 0)
+                            // A dark shadow vanishes on Graphite's canvas; the
+                            // hairline keeps the panel edge in every appearance.
+                            .overlay(alignment: .trailing) {
+                                Rectangle()
+                                    .fill(appearance.palette.outline)
+                                    .frame(width: RhymeAITokens.Spacing.hairline)
+                            }
+                            .ignoresSafeArea()
+                    }
+                    // Push-style reveal: while the trash screen slides in from
+                    // the right, the drawer slides toward the left like a
+                    // navigation push instead of sitting still under an overlay.
+                    .offset(x: drawerVisible ? (trashBinPresented ? -drawerWidth * 0.3 : 0) : -drawerWidth)
+            }
+        }
+        // The keyboard stays up so a writer keeps their place when switching
+        // songs; the bottom edge stops there so the feather clears it.
+        .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .onAppear {
             DispatchQueue.main.async {
                 withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
@@ -300,22 +323,6 @@ struct ProjectsDrawerView: View {
                 }
             }
         }
-    }
-
-    /// The Trash or One Liners screen covers the drawer.
-    private var coveringScreenPresented: Bool {
-        trashBinPresented || oneLinersPresented
-    }
-
-    /// Slides in over the drawer the way the Trash screen does.
-    private var oneLinersScreen: some View {
-        OneLinersView(onDismiss: {
-            withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
-                oneLinersPresented = false
-            }
-        })
-        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-        .zIndex(2)
     }
 
     /// Full width on compact; on regular width a leading side panel on the
@@ -334,11 +341,6 @@ struct ProjectsDrawerView: View {
                     bottomInset: proxy.safeAreaInsets.bottom
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityHidden(oneLinersPresented)
-
-                if oneLinersPresented {
-                    oneLinersScreen
-                }
 
                 if let toast = undoToast {
                     undoToastView(toast)
@@ -346,7 +348,7 @@ struct ProjectsDrawerView: View {
                         .padding(.horizontal, RhymeAITokens.Spacing.md)
                         .padding(
                             .bottom,
-                            RhymeAITokens.Touch.minimum + RhymeAITokens.Spacing.xl
+                            activeTab == .songs ? 114 : RhymeAITokens.Touch.minimum + RhymeAITokens.Spacing.xl
                         )
                         .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
                 }
@@ -358,21 +360,29 @@ struct ProjectsDrawerView: View {
     }
 
     private func drawerContent(topInset: CGFloat, bottomInset: CGFloat) -> some View {
-        let resolvedTopInset = topInset > 0 ? topInset : 45
+        let resolvedTopInset = isStartScreen ? 0 : (topInset > 0 ? topInset : 45)
 
-        return VStack(alignment: .leading, spacing: 0) {
+        return Group {
+            if activeTab == .songs {
+                library(top: resolvedTopInset, bottom: bottomInset)
+            } else {
+                recordingPanel(top: resolvedTopInset, bottom: bottomInset)
+            }
+        }
+        .onChange(of: activeTab) { _, tab in
+            if tab == .recordings { reloadRecordings() }
+        }
+        .onChange(of: viewModel.voiceMemoService.publishedRevision) { _, _ in
+            if activeTab == .recordings { reloadRecordings() }
+        }
+    }
+
+    private func recordingPanel(top resolvedTopInset: CGFloat, bottom bottomInset: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: RhymeAITokens.Spacing.sm) {
-                searchField
+                searchField()
 
-                Button(action: closeDrawer) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.rhymePress)
-                .accessibilityLabel("Close drawer")
+                presentationButton
             }
                 .padding(.top, RhymeAITokens.Spacing.lg)
 
@@ -386,183 +396,382 @@ struct ProjectsDrawerView: View {
             )
             .padding(.top, RhymeAITokens.Spacing.sm)
 
-            if activeTab == .songs {
-                songsTabContent
-            } else {
-                recordingsTabContent
-            }
+            recordingsTabContent
         }
         .padding(.horizontal, RhymeAITokens.Spacing.lg)
         .padding(.top, resolvedTopInset + RhymeAITokens.Spacing.sm)
         .padding(.bottom, bottomInset + RhymeAITokens.Spacing.lg)
-        .onChange(of: activeTab) { _, tab in
-            if tab == .recordings {
-                reloadRecordings()
-            }
-        }
-        // Deletions applied, takes published or a failed check: the list follows (A28/A33).
-        .onChange(of: viewModel.voiceMemoService.publishedRevision) { _, _ in reloadRecordings() }
     }
 
-    // MARK: - Songs Tab
+    // MARK: - Song Library
 
-    /// At accessibility sizes Create, One Liners and the list heading scroll with
-    /// the songs; pinned, they squeezed the list to a sliver above the bottom bar.
-    private var songsHeaderScrolls: Bool { dynamicTypeSize.isAccessibilitySize }
+    private var selectedSongs: [SongProject] { projects.filter { selection.contains($0.id) } }
+    private var trashVisible: Bool { drag != nil || !tossing.isEmpty || gulp }
+    private var heading: String {
+        selecting ? (selection.isEmpty ? "Select songs" : "\(selection.count) selected") : "Song Library"
+    }
 
-    @ViewBuilder
-    private var songsHeader: some View {
-        Button {
-            viewModel.newProject()
-            dismissAfterNavigation()
-        } label: {
-            HStack(spacing: RhymeAITokens.Spacing.sm) {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                Text("Create New Song")
-                    .font(.body.weight(.semibold))
+    private func library(top: CGFloat, bottom: CGFloat) -> some View {
+        let tags = SongProject.sortedTags(projects)
+        let backdrop = Animation.timingCurve(0.4, 0, 0.2, 1, duration: menuOpen || reduceMotion ? 0.26 : 0.16)
+        return GeometryReader { proxy in
+            let target = CGPoint(x: proxy.size.width / 2, y: proxy.size.height - bottom - 50)
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 12) {
+                    if !dynamicTypeSize.isAccessibilitySize { libraryHeader }
+                    songGrid(tags: tags, target: target)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if selecting && !trashVisible {
+                        selectionBar.padding(.vertical, 8).padding(.bottom, bottom)
+                            .background(appearance.palette.surface)
+                    }
+                }
+                .padding(.top, top + 8)
+                .blur(radius: menuOpen && !reduceMotion ? 12 : 0)
+                .animation(backdrop, value: menuOpen)
+                .accessibilityHidden(menuOpen)
+                .disabled(!tossing.isEmpty || gulp)
+
+                if trashVisible {
+                    trashTarget(target)
+                        .position(target)
+                        .allowsHitTesting(false)
+                }
+
+                appearance.palette.scrim.opacity(menuOpen ? 1 : 0)
+                    .ignoresSafeArea()
+                    .animation(backdrop, value: menuOpen)
+                    .onTapGesture { menuOpen = false }
+                    .allowsHitTesting(menuOpen)
+                    .accessibilityHidden(true)
+
+                if !trashVisible && !selecting {
+                    SongLibraryFeatherMenu(open: $menuOpen, perform: perform)
+                        .padding(.bottom, bottom + 20)
+                        .padding(.top, top)
+                        .onChange(of: menuOpen) { _, open in
+                            if open { searching = false; undoToast = nil }
+                        }
+                }
             }
-            .foregroundStyle(appearance.palette.onAction)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, RhymeAITokens.Spacing.xs)
-            .padding(.horizontal, RhymeAITokens.Spacing.sm)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: RhymeAITokens.Spacing.xxl)
-            .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.lg)
+            .coordinateSpace(name: "songBoard")
+            .background(appearance.palette.canvas)
+            // Clipping at the safe area would leave the status bar and home
+            // indicator undimmed.
+            .mask { Rectangle().ignoresSafeArea() }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(appearance.palette.primaryInk)
+        .sheet(item: $sheet) { mode in
+            SongLibrarySheets(mode: mode, songs: selectedSongs, tags: tags, finish: endSelection)
+                .dynamicTypeSize(dynamicTypeSize)
+        }
+        .onChange(of: selection.count) { _, count in
+            AccessibilityNotification.Announcement("\(count) selected").post()
+        }
+        .onChange(of: tags) { _, current in
+            if let filter, !current.contains(filter) { self.filter = nil }
+        }
+        .onChange(of: projects.map(\.id)) { _, ids in
+            selection.formIntersection(ids)
+            if selection.isEmpty { sheet = nil }
+        }
+        .accessibilityAction(.escape) {
+            if menuOpen { menuOpen = false } else if selecting { endSelection() } else { closeDrawer() }
+        }
+    }
+
+    private var libraryHeader: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            Text(heading)
+                .font(.system(.title, design: .serif, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.isHeader)
+            headerActions
+        }
+        .padding(.horizontal, 20)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: heading)
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 4) {
+            Spacer(minLength: 0)
+            Button {
+                searching = false
+                if selecting { endSelection() } else { selecting = true; filter = nil }
+            } label: {
+                Text(selecting ? "Done" : "Select")
+                    .font(.callout.weight(.semibold))
+                    .fixedSize()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            if !selecting {
+                Menu {
+                    Button("Recordings", systemImage: "waveform") { activeTab = .recordings }
+                    if !isStartScreen {
+                        Button("Go to Song Library", systemImage: "rectangle.grid.2x2") {
+                            viewModel.goToStartMenu()
+                        }
+                    }
+                    Button("Trash", systemImage: "trash") {
+                        viewModel.purgeExpiredTrashedProjects()
+                        undoToast = nil
+                        if let onOpenTrash { onOpenTrash() }
+                        else { withAnimation(reduceMotion ? nil : RhymeAITokens.Motion.presentation) { trashBinPresented = true } }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(appearance.palette.secondaryInk)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel(isStartScreen ? "Recordings and Trash" : "Song Library options")
+            }
+            presentationButton
+        }
+    }
+
+    private var presentationButton: some View {
+        Button {
+            if isStartScreen {
+                searching = false
+                viewModel.showSettingsSheet = true
+            } else {
+                closeDrawer()
+            }
+        } label: {
+            Image(systemName: isStartScreen ? "gearshape" : "xmark")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(appearance.palette.secondaryInk)
+                .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.rhymePress)
-        .padding(.top, RhymeAITokens.Spacing.md)
-
-        oneLinersEntry
-            .padding(.top, RhymeAITokens.Spacing.sm)
-
-        Text("Recent Songs")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(appearance.palette.secondaryInk)
-            .padding(.top, RhymeAITokens.Spacing.md)
-            .padding(.bottom, RhymeAITokens.Spacing.xs)
+        .accessibilityLabel(isStartScreen ? "Settings" : "Close drawer")
     }
 
-    private var songsTabContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !songsHeaderScrolls { songsHeader }
-
+    private func songGrid(tags: [String], target: CGPoint) -> some View {
+        let songs = filteredProjects
+        let columns: [GridItem]
+        if dynamicTypeSize.isAccessibilitySize {
+            columns = [GridItem(.flexible())]
+        } else if isStartScreen && horizontalSizeClass == .regular {
+            columns = [GridItem(.adaptive(minimum: 210, maximum: 340), spacing: 12)]
+        } else {
+            columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+        }
+        return GeometryReader { viewport in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if songsHeaderScrolls { songsHeader }
-                    // Rows are slabs separated by tone, 2pt apart, not by strokes.
-                    LazyVStack(spacing: 2) {
-                        if projects.isEmpty {
-                            emptyState(systemImage: "music.note", title: "No saved songs yet.", caption: "Create New Song starts a blank page.")
-                        } else if filteredProjects.isEmpty {
-                            emptyState(systemImage: "magnifyingglass", title: "No songs match your search.")
-                        } else {
-                            ForEach(filteredProjects, id: \.id) { project in
-                                projectRow(project)
+                VStack(spacing: 0) {
+                    libraryControls(tags: tags)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            libraryControlsHeight = $0
+                        }
+
+                    if songs.isEmpty {
+                        Text(projects.isEmpty ? "No saved songs yet." : "No songs match your search.")
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 20)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: max(0, viewport.size.height - libraryControlsHeight),
+                                alignment: Alignment(horizontal: .center, vertical: .upperGolden)
+                            )
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(songs, id: \.persistentModelID) { song in
+                                SongLibraryStickyCard(song: song, isCurrent: !isStartScreen && viewModel.isEditingSong(song),
+                                                      selecting: selecting, selected: selection.contains(song.id),
+                                                      target: target, drag: $drag, tossIndex: tossing[song.id], crumpled: crumpled) {
+                                    if selecting {
+                                        if !selection.insert(song.id).inserted { selection.remove(song.id) }
+                                    } else {
+                                        viewModel.loadProject(song)
+                                        dismissAfterNavigation()
+                                    }
+                                } customize: {
+                                    searching = false
+                                    selection = [song.id]
+                                    selecting = true
+                                    filter = nil
+                                    sheet = .customize
+                                } trash: {
+                                    toss([song])
+                                }
+                                .onScrollVisibilityChange(threshold: 0.01) { [id = song.id] visible in
+                                    if visible { visibleCards.insert(id) } else { visibleCards.remove(id) }
+                                }
+                                .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                             }
                         }
+                        .animation(reduceMotion ? nil : RhymeAITokens.Motion.settle, value: songs.map(\.id))
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 160)
                     }
-                    .padding(.bottom, RhymeAITokens.Spacing.sm)
-                    .rhymeAnimation(RhymeAITokens.Motion.state, value: projects.isEmpty)
                 }
             }
+            .accessibilityIdentifier(isStartScreen ? "songLibraryStartGrid" : "songLibraryDrawerGrid")
+            .scrollDismissesKeyboard(.interactively)
+            .scrollClipDisabled(trashVisible)
+        }
+    }
 
-            HStack(spacing: RhymeAITokens.Spacing.sm) {
-                Button {
-                    drawerError = nil
-                    fileImporterPresented = true
-                } label: {
-                    HStack(spacing: RhymeAITokens.Spacing.xs) {
-                        Image(systemName: "square.and.arrow.down")
-                        Text("Import From File")
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, RhymeAITokens.Spacing.xs)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, interactive: true)
-                }
-                .buttonStyle(.rhymePress)
-
-                Button {
-                    viewModel.purgeExpiredTrashedProjects()
-                    withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
-                        undoToast = nil
-                    }
-                    if let onOpenTrash {
-                        onOpenTrash()
-                    } else {
-                        withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
-                            trashBinPresented = true
-                        }
-                    }
-                } label: {
-                    trashBinButtonLabel
-                }
-                .buttonStyle(.rhymePress)
-                .accessibilityLabel("Open Trash Bin")
-                .accessibilityValue(trashedProjects.isEmpty ? "Empty" : "Deleted songs available")
+    private func libraryControls(tags: [String]) -> some View {
+        VStack(spacing: 0) {
+            if dynamicTypeSize.isAccessibilitySize {
+                libraryHeader.padding(.bottom, 12)
             }
-
-            if let drawerError = drawerError ?? viewModel.projectDeletionNotice {
-                Text(drawerError)
+            searchField(cornerRadius: 14)
+                .focused($searching)
+                .submitLabel(.search)
+                .font(.callout)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+            if !tags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        filterChip(nil)
+                        ForEach(tags, id: \.self) { filterChip($0) }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+                .padding(.bottom, 12)
+            }
+            if let message = drawerError ?? viewModel.projectDeletionNotice {
+                Text(message)
                     .font(.caption)
                     .foregroundStyle(appearance.palette.error)
-                    .padding(.top, RhymeAITokens.Spacing.xs)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
             }
         }
     }
 
-    private var oneLinersEntry: some View {
-        Button {
-            withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
-                undoToast = nil
-            }
-            withRhymeAnimation(RhymeAITokens.Motion.presentation, reduceMotion: reduceMotion) {
-                oneLinersPresented = true
-            }
-        } label: {
-            HStack(spacing: RhymeAITokens.Rhythm.related) {
-                Image(systemName: "text.quote")
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                    .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                    .background(appearance.palette.surface, in: Circle())
-                    .accessibilityHidden(true)
+    private func filterChip(_ tag: String?) -> some View {
+        let ids = selecting ? Set(SongProject.matching(projects, searchText: "", tag: tag).map(\.id)) : []
+        let on = selecting ? !ids.isEmpty && ids.isSubset(of: selection) : filter == tag
+        return LibraryChip(title: tag.map { "#" + $0 } ?? "All", state: on ? .full : .off) {
+            if !selecting { filter = tag }
+            else if on { selection.subtract(ids) }
+            else { selection.formUnion(ids) }
+        }
+    }
 
-                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
-                    Text("One Liners")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(appearance.palette.primaryInk)
-                    Text(oneLinersSubtitle)
-                        .font(.footnote)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        .truncationMode(.tail)
+    private var selectionBar: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            selectionActions
+            deleteButton
+        }
+        .buttonStyle(LibraryBarStyle())
+        .font(.callout.bold())
+        .padding(.horizontal, 20)
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: 10) {
+            Button("# Tag") { sheet = .tag }
+                .disabled(selection.isEmpty)
+            Button("Edit") { sheet = .customize }
+                .disabled(selection.count != 1)
+        }
+    }
+
+    private var deleteButton: some View {
+        Button { toss(selectedSongs) } label: {
+            Label(selection.isEmpty ? "Delete" : "Delete \(selection.count)", systemImage: "trash")
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(appearance.palette.canvas)
+                .background(appearance.palette.error, in: RoundedRectangle(cornerRadius: 26))
+        }
+        .disabled(selection.isEmpty)
+    }
+
+    private struct LibraryBarStyle: ButtonStyle {
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.appAppearanceStyle) private var appearance
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.frame(minWidth: 76, minHeight: 52)
+                .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: 26))
+                .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(appearance.palette.outline) }
+                .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+        }
+    }
+
+    private func trashTarget(_ target: CGPoint) -> some View {
+        let hover = drag?.hovering(target) == true
+        return LibraryTrashTarget(hover: hover, gulp: gulp)
+            .frame(maxWidth: .infinity).padding(.horizontal, 16)
+            .overlay(alignment: .bottom) {
+                if let drag {
+                    Text(hover ? "Let go to delete" : drag.moved ? "Drag to the trash to delete" : "Drag to the trash, or let go to customize")
+                        .font(.footnote.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8).background(appearance.palette.surfaceHigh, in: RoundedRectangle(cornerRadius: 16))
+                        .offset(y: -82)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, RhymeAITokens.Spacing.sm)
-            .padding(.vertical, RhymeAITokens.Spacing.sm)
-            .frame(minHeight: RhymeAITokens.Touch.comfortable)
-            .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.md)
-        }
-        .buttonStyle(.rhymePress)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens your one liners")
     }
 
-    private var oneLinersSubtitle: String {
-        let count = OneLinersView.lineCountText(oneLiners.count)
-        guard let newest = oneLiners.first else { return "\(count) · Catch a line before it slips away." }
-        return "\(count) · \(newest.text.isEmpty ? "Voice line" : newest.text)"
+    private func endSelection() {
+        selecting = false
+        selection.removeAll()
+    }
+
+    private func perform(_ action: LibraryAction) {
+        drawerError = nil
+        switch action {
+        case .newSong:
+            viewModel.newProject()
+            dismissAfterNavigation()
+        case .importSong: fileImporterPresented = true
+        case .template:
+            dismissAfterNavigation()
+            viewModel.showTemplatesSheet = true
+        case .oneLiners: OneLinerRouter.shared.request(.open)
+        }
+    }
+
+    private func toss(_ songs: [SongProject]) {
+        guard !songs.isEmpty, tossing.isEmpty else { return }
+        let message = songs.count == 1 ? "\(songs[0].libraryTitle) deleted" : "\(songs.count) songs deleted"
+        crumpled = drag != nil
+        var index = 0
+        for song in songs {
+            tossing[song.id] = index
+            if visibleCards.contains(song.id) { index += 1 }
+        }
+        let delay = reduceMotion ? 200 : 340 + 60 * max(0, index - 1)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard let batch = viewModel.moveProjectsToTrash(songs) else {
+                tossing = [:]
+                drawerError = viewModel.projectDeletionNotice == nil ? viewModel.errorMessage ?? "Couldn’t delete songs." : nil
+                return
+            }
+            drawerError = nil
+            gulp = true
+            tossing = [:]
+            endSelection()
+            try? await Task.sleep(for: .milliseconds(380))
+            showUndoToast(message) {
+                if !viewModel.undoSongTrash(batch) { drawerError = "Couldn’t undo. Check Trash." }
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+            gulp = false
+        }
     }
 
     // MARK: - Recordings Tab
@@ -577,12 +786,12 @@ struct ProjectsDrawerView: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filteredRecordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "magnifyingglass", title: "No recordings match your search.")
+                    EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else if recordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
+                    EmptyStateView(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else {
@@ -704,7 +913,7 @@ struct ProjectsDrawerView: View {
             }
             Button("Cancel", role: .cancel) { pendingBulkDelete = false }
         } message: {
-            Text("\(selectedRecordingIDs.count) recordings will move to Trash Bin and be fully deleted after 30 days.")
+            Text("\(selectedRecordingIDs.count) recordings will move to Trash and be fully deleted after 30 days.")
         }
     }
 
@@ -721,8 +930,8 @@ struct ProjectsDrawerView: View {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                 Text(folder.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(folder.title == "Deleted song" ? .secondary : .primary)
-                    .lineLimit(1)
+                    .foregroundStyle(folder.title == "Deleted song" ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
                     .foregroundStyle(appearance.palette.secondaryInk)
@@ -764,7 +973,7 @@ struct ProjectsDrawerView: View {
                 } label: {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.action : Color.secondary)
+                        .foregroundStyle(isSelected ? appearance.palette.action : appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                 }
                 .buttonStyle(.rhymePress)
@@ -777,7 +986,7 @@ struct ProjectsDrawerView: View {
                 Text(displayLabel(item))
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 VoiceMemoPlaybackProgress(url: item.url, service: viewModel.voiceMemoService)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -866,15 +1075,7 @@ struct ProjectsDrawerView: View {
         }.sorted { ($0.items.first?.date ?? .distantPast) > ($1.items.first?.date ?? .distantPast) }
     }
 
-    private var trashBinButtonLabel: some View {
-        Image(systemName: "trash")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-            .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, interactive: true)
-    }
-
-    private var searchField: some View {
+    private func searchField(cornerRadius: CGFloat = RhymeAITokens.Radius.lg) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(appearance.palette.secondaryInk)
@@ -903,125 +1104,11 @@ struct ProjectsDrawerView: View {
         }
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .frame(minHeight: RhymeAITokens.Touch.minimum)
-        .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.lg)
-    }
-
-    private func projectRow(_ project: SongProject) -> some View {
-        let isActive = viewModel.currentProjectId == project.id
-        // At accessibility sizes the trash moves under the text, which then
-        // has the row's width; beside it the date broke mid-word.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
-            : AnyLayout(HStackLayout(spacing: RhymeAITokens.Spacing.xs))
-
-        return layout {
-            Button {
-                viewModel.loadProject(project)
-                dismissAfterNavigation()
-            } label: {
-                HStack(spacing: RhymeAITokens.Spacing.sm) {
-                    VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                        Text(project.title.isEmpty ? "Untitled Song" : project.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            // Three lines at accessibility sizes, as in Trash.
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-
-                        // Side by side while both facts fit on one line;
-                        // stacked once larger text would squeeze the date
-                        // into a hyphenated column.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: RhymeAITokens.Spacing.xs) {
-                                Text(project.updatedAt, style: .date)
-                                Text("·")
-                                    .accessibilityHidden(true)
-                                Text("\(SyllableCounter.wordCount(project.lyrics)) words")
-                            }
-                            .lineLimit(1)
-                            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
-                                Text(project.updatedAt, style: .date)
-                                Text("\(SyllableCounter.wordCount(project.lyrics)) words")
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                    }
-                    .multilineTextAlignment(.leading)
-
-                    Spacer(minLength: 8)
-
-                    if isActive {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(appearance.palette.action)
-                    }
-                }
-                .frame(minHeight: RhymeAITokens.Touch.minimum)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.rhymePress)
-
-            Button(role: .destructive) {
-                let title = project.title.isEmpty ? "Untitled Song" : project.title
-                let projectId = project.id
-                let moved = withRhymeAnimation(RhymeAITokens.Motion.dismiss, reduceMotion: reduceMotion) {
-                    viewModel.moveProjectToTrash(project)
-                }
-                guard moved else {
-                    // A refusal during a backup or restore is shown from the view
-                    // model's notice, which clears itself when the operation ends.
-                    drawerError = viewModel.projectDeletionNotice == nil ? viewModel.errorMessage : nil
-                    return
-                }
-                drawerError = nil
-                showUndoToast("\u{201c}\(title)\u{201d} moved to Trash") {
-                    if let trashed = trashedProjects.first(where: { $0.id == projectId }) {
-                        viewModel.restoreTrashedProject(trashed)
-                    }
-                }
-            } label: {
-                Image(systemName: "trash")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                    .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.rhymePress)
-            .accessibilityLabel("Move \(project.title.isEmpty ? "Untitled Song" : project.title) to Trash")
-        }
-        .frame(minHeight: 76)
-        .padding(.vertical, RhymeAITokens.Spacing.sm)
-        .padding(.leading, RhymeAITokens.Spacing.md)
-        .padding(.trailing, RhymeAITokens.Spacing.xs)
-        .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.md)
-    }
-
-    /// Glyph and text in the appearance's secondary ink (not the system grey),
-    /// with a caption naming the next step; it fades in on the state tier when
-    /// a list empties under the writer.
-    private func emptyState(systemImage: String, title: String, caption: String? = nil) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(appearance.palette.secondaryInk)
-            VStack(spacing: RhymeAITokens.Spacing.xxs) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                if let caption {
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .multilineTextAlignment(.center)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .transition(.opacity)
+        .surfaceLevel(.raised, cornerRadius: cornerRadius)
     }
 
     private func closeDrawer() {
+        guard !isStartScreen else { return }
         if presentation.isSidebar {
             isPresented = false
             return
@@ -1050,12 +1137,14 @@ struct ProjectsDrawerView: View {
             do {
                 if try viewModel.importSongFile(at: url) {
                     dismissAfterNavigation()
+                } else {
+                    viewModel.fileImportError = viewModel.errorMessage ?? "Could not import the selected song."
                 }
             } catch {
-                drawerError = "Could not import this file. Pick a RhymeAI project JSON."
+                viewModel.fileImportError = "Could not import this file. Pick a RhymeAI project JSON."
             }
         case .failure:
-            drawerError = "Could not open the selected file."
+            viewModel.fileImportError = "Could not open the selected file."
         }
     }
 }
@@ -1070,7 +1159,8 @@ struct ProjectsDrawerView: View {
 extension SongProject {
     /// The song search of the drawer and the Mac sidebar: title (or
     /// "Untitled Song"), lyrics and theme, ignoring case.
-    static func matching(_ projects: [SongProject], searchText: String) -> [SongProject] {
+    static func matching(_ projects: [SongProject], searchText: String, tag: String? = nil) -> [SongProject] {
+        let projects = tag.map { tag in projects.filter { $0.tags.contains(tag) } } ?? projects
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return projects }
 

@@ -32,9 +32,11 @@ import com.rhymeai.app.data.recording.RecordingFiles
 import com.rhymeai.app.data.recording.RecordingTransitions
 import com.rhymeai.app.data.sync.RecordingManifestEntry
 import com.rhymeai.app.data.sync.RecordingRecord
+import com.rhymeai.app.data.sync.SyncIdentity
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.log10
@@ -46,7 +48,9 @@ data class VoiceMemo(
     val label: String,
     val durationMs: Long,
     /** The name the user sees and renames (A36); the file's name never changes. */
-    val displayName: String = file.name
+    val displayName: String = file.name,
+    /** When it was recorded or imported (epoch ms); orders the library-wide Recordings. */
+    val recordedAt: Long = 0L
 )
 
 /**
@@ -100,6 +104,17 @@ class VoiceMemoService(private val context: Context) {
     var recordingElapsedMs by mutableLongStateOf(0L)
         private set
 
+    /**
+     * The song the take being recorded belongs to; null when nothing records. The take is
+     * written in that song's staging folder, so it is saved to this song whatever the editor
+     * shows when it stops.
+     */
+    var recordingProjectId by mutableStateOf<String?>(null)
+        private set
+
+    /** Wall-clock time the take being recorded started (the notification's chronometer). */
+    val recordingStartedAtMs: Long get() = recordingStartMs
+
     // --- Playback state ---
 
     /** File currently playing (null when idle). */
@@ -120,7 +135,8 @@ class VoiceMemoService(private val context: Context) {
 
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
-    private var recordingStartMs = 0L
+    @Volatile private var recordingStartMs = 0L
+    @Volatile private var seededAmplitude: Float? = null
 
     private var player: MediaPlayer? = null
     /** Ticks [playbackPositionMs] once the player has started; null before that. */
@@ -135,32 +151,42 @@ class VoiceMemoService(private val context: Context) {
     private val durationCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // ---------------------------------------------------------------------------
-    // Amplitude (for spectralizer UI)
+    // Amplitude (for mic pill VoiceBeam)
     // ---------------------------------------------------------------------------
 
     /**
      * Return the peak amplitude since the last call, normalized perceptually to 0..1.
      *
      * MediaRecorder exposes a linear peak in 0..32767; mapping it through decibels
-     * over a -60..0 dB range makes normal speech visibly move the spectralizer.
+     * over a -60..0 dB range makes normal speech visibly drive the VoiceBeam glow.
      * Calling when not recording returns 0f.
      */
     fun currentAmplitude(): Float {
-        val raw = recorder?.maxAmplitude ?: 0
-        if (raw <= 0) return 0f
-
-        val amplitude = raw / 32767f
-        val db = 20.0 * log10(amplitude.toDouble())
-        return (((db + 60.0) / 60.0).toFloat()).coerceIn(0f, 1f)
+        val activeRecorder = recorder
+        if (activeRecorder == null) {
+            return if (isRecording) (seededAmplitude ?: 0f) else 0f
+        }
+        val raw = activeRecorder.maxAmplitude
+        return normalizeAmplitude(raw)
     }
 
-    /** Shows the recording UI without a recorder; [take] stands in for a finished staged take. */
-    internal fun seedRecordingForTesting(take: File? = null) {
+    /**
+     * Shows the recording UI without a recorder; [take] stands in for a finished staged take
+     * and [level] is the 0..1 mic level [currentAmplitude] reports.
+     */
+    internal fun seedRecordingForTesting(
+        take: File? = null,
+        projectId: String? = take?.parentFile?.name,
+        level: Float = 0.55f
+    ) {
         check(BuildConfig.DEBUG || BuildConfig.BENCHMARK) {
             "Recording test seeding requires a debug or benchmark build"
         }
         recordingFile = take
         recordingElapsedMs = 3_000L
+        recordingStartMs = System.currentTimeMillis() - 3_000L
+        recordingProjectId = projectId
+        seededAmplitude = level.coerceIn(0f, 1f)
         isRecording = true
     }
 
@@ -234,7 +260,7 @@ class VoiceMemoService(private val context: Context) {
         try {
             writeMarker(file, id, STATE_RECORDING, 0L)
         } catch (e: Exception) {
-            file.delete()
+            discardUnstartedTake(file)
             throw e
         }
         duringStartForTest?.invoke()
@@ -261,20 +287,21 @@ class VoiceMemoService(private val context: Context) {
                 started
             } catch (e: Exception) {
                 // Release immediately on failure — never leave an orphaned handle.
-                created?.let { runCatching { it.stop() }; it.release() }
-                if (file.exists()) file.delete()
+                created?.let { runCatching { it.stop() }; runCatching { it.release() } }
+                discardUnstartedTake(file)
                 throw e
             }
         }
         if (rec == null) {
-            markerFor(file).delete()
-            file.delete()
+            discardUnstartedTake(file)
             throw IllegalStateException("A one liner is recording")
         }
 
         recorder = rec
         recordingFile = file
+        seededAmplitude = null
         recordingStartMs = System.currentTimeMillis()
+        recordingProjectId = projectId
         isRecording = true
         recordingElapsedMs = 0L
 
@@ -308,34 +335,46 @@ class VoiceMemoService(private val context: Context) {
      * written (the take waits in staging for [retryWaitingTakes]).
      */
     suspend fun stopRecording(): VoiceMemo? = withContext(Dispatchers.IO) {
+        val stopped = synchronized(recorderLock) { stopRecorderLocked() } ?: return@withContext null
+        finishTake(stopped.file, stopped.stopError)
+    }
+
+    /** A take whose recorder has stopped: its file and why the recorder could not finish it, if it could not. */
+    private class StoppedTake(val file: File?, val stopError: Exception?)
+
+    /**
+     * Stops the recorder and clears the recording state, holding [recorderLock]. The recorder's
+     * stop() is what finishes the file; the caller then saves it with [finishTake]. Null when
+     * nothing was recording.
+     */
+    private fun stopRecorderLocked(): StoppedTake? {
+        if (!isRecording) return null
+
+        tickJob?.cancel()
+        tickJob = null
+
+        val rec = recorder
+        val file = recordingFile
+        recorder = null
+        recordingFile = null
+        seededAmplitude = null
+        isRecording = false
+        recordingElapsedMs = 0L
+        recordingProjectId = null
+
         var stopError: Exception? = null
-        val file = synchronized(recorderLock) {
-            if (!isRecording) return@withContext null
-
-            tickJob?.cancel()
-            tickJob = null
-
-            val rec = recorder
-            val file = recordingFile
-            recorder = null
-            recordingFile = null
-            isRecording = false
-            recordingElapsedMs = 0L
-
-            if (rec != null) {
-                try {
-                    rec.stop()
-                } catch (e: Exception) {
-                    // stop() can throw if recording was too short; still must release.
-                    stopError = e
-                } finally {
-                    rec.release()
-                }
+        if (rec != null) {
+            try {
+                rec.stop()
+            } catch (e: Exception) {
+                // stop() can throw if recording was too short; still must release.
+                stopError = e
+            } finally {
+                rec.release()
             }
-            MicrophoneOwner.release(this@VoiceMemoService)
-            file
         }
-        finishTake(file, stopError)
+        MicrophoneOwner.release(this)
+        return StoppedTake(file, stopError)
     }
 
     /** Publishes a stopped take only when the recorder finished it (A22). */
@@ -346,7 +385,7 @@ class VoiceMemoService(private val context: Context) {
             if (stopError != null) throw RecordingNotFinishedException(stopError)
             return null
         }
-        val projectId = file.parentFile?.name ?: return null
+        val projectId = projectIdOfTake(file) ?: return null
         val marker = readMarker(file)
         // Bytes without a finished container are not a recording; keep them out of the library.
         if (stopError != null) {
@@ -553,8 +592,6 @@ class VoiceMemoService(private val context: Context) {
         }
     }
 
-    private fun markerFor(take: File) = File(take.parentFile, take.name + MARKER_SUFFIX)
-
     /**
      * A36 for staging (RecordingTransitions.migrateStaging): pre-A36 takes and markers move
      * to their id names through the journaled no-replace move, interrupted imports are set
@@ -655,8 +692,10 @@ class VoiceMemoService(private val context: Context) {
         val file = recordingFile
         recorder = null
         recordingFile = null
+        seededAmplitude = null
         isRecording = false
         recordingElapsedMs = 0L
+        recordingProjectId = null
 
         if (rec != null) {
             runCatching { rec.stop() }
@@ -805,31 +844,47 @@ class VoiceMemoService(private val context: Context) {
 
     /** Return all memos for [projectId], newest first, with their display names (A36). */
     suspend fun memosForProject(projectId: String): List<VoiceMemo> = withContext(Dispatchers.IO) {
-        val dir = RecordingFiles.memoDirectory(context.filesDir, projectId)
+        val filesDir = context.filesDir
+        val dir = RecordingFiles.memoDirectory(filesDir, projectId)
         // Fails closed: an unfinished move or unreadable tombstones show nothing until they recover.
-        var records = currentRecords()
-        val listed = { RecordingTransitions.listStrictly(dir).filter { RecordingFiles.isMemoFile(it) && it != recordingFile } }
-        // T2.45: a file that appeared after launch gets its record (and first-seen time) before
-        // anything orders it; it is never ordered by its file time.
+        var byPath = currentRecords().associateBy { it.path }
+        var files = memoPaths(filesDir, dir, recordingFile)
+        // T2.45: adopt newly arrived files before ordering them by first-seen time.
         val catalog = catalog
-        if (catalog != null && listed().any { file -> records.none { it.path == RecordingTransitions.relativePath(context.filesDir, file) } }) {
+        if (catalog != null && files.any { (_, path) -> path !in byPath.keys }) {
             try {
-                RecordingTransitions.snapshot(catalog, context.filesDir, emptySet(), setOf(projectId))
-                records = catalog.recordingRecords()
+                RecordingTransitions.snapshot(catalog, filesDir, emptySet(), setOf(projectId))
+                byPath = catalog.recordingRecords().associateBy { it.path }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Its record cannot be written now: still listed (so it can be played, renamed or
-                // trashed, each reporting the failure), ordered by its file time until adopted.
+                // Unadopted files remain playable, ordered by file time until adoption succeeds.
             }
+            // Even a partial adoption can rename files.
+            files = memoPaths(filesDir, dir, recordingFile)
         }
         val hidden = deletedPaths()
-        val byPath = records.filter { it.path != null }.associateBy { it.path }
-        listed()
-            .map { it to byPath[RecordingTransitions.relativePath(context.filesDir, it)] }
-            .filter { (file, _) -> RecordingTransitions.relativePath(context.filesDir, file) !in hidden }
+        files.asSequence()
+            .filter { (_, path) -> path !in hidden }
+            .map { (file, path) -> file to byPath[path] }
             .sortedByDescending { (file, record) -> record?.uploadedAt ?: file.lastModified() }
             .map { (file, record) -> memoFromFile(file, record?.displayName ?: file.name, record?.uploadedAt) }
+            .toList()
+    }
+
+    /**
+     * Every song's memos keyed by song id (the folder they live in), for the library-wide
+     * Recordings; songs with no memos are left out. Fails closed like [memosForProject].
+     */
+    suspend fun memosBySong(): Map<String, List<VoiceMemo>> {
+        val songIds = withContext(Dispatchers.IO) {
+            RecordingTransitions.listStrictly(RecordingFiles.memosRoot(context.filesDir))
+                .filter { it.isDirectory }
+                .map { it.name }
+                // A folder no song id could name is never a song's recordings.
+                .filter { runCatching { SyncIdentity.validateProjectId(it) }.isSuccess }
+        }
+        return songIds.associateWith { memosForProject(it) }.filterValues { it.isNotEmpty() }
     }
 
     /**
@@ -869,6 +924,35 @@ class VoiceMemoService(private val context: Context) {
             onDeletionsChanged()
         }
     }
+
+    // ---------------------------------------------------------------------------
+    // Backup settings: quarantine, attention, oversized
+    // ---------------------------------------------------------------------------
+
+    /** Recordings kept in quarantine, newest first. */
+    internal suspend fun quarantinedRecordings(): List<RecordingTransitions.QuarantinedRecording> =
+        withContext(Dispatchers.IO) { RecordingTransitions.quarantined(context.filesDir) }
+
+    /** Puts a quarantined recording back in its song as a new recording. */
+    internal suspend fun restoreQuarantined(item: RecordingTransitions.QuarantinedRecording): File =
+        withContext(Dispatchers.IO) {
+            RecordingTransitions.restoreQuarantined(catalog, context.filesDir, item, System.currentTimeMillis())
+        }.also { memoChangeEvents.tryEmit(Unit) }
+
+    /** Deletes a quarantined recording forever. */
+    internal suspend fun deleteQuarantined(item: RecordingTransitions.QuarantinedRecording): Boolean =
+        withContext(Dispatchers.IO) { RecordingTransitions.deleteQuarantined(catalog, context.filesDir, item) }
+
+    /** "Keep separately": a file left under its old name becomes a recording of its own. */
+    suspend fun keepRecordingSeparately(file: File): File {
+        val projectId = file.parentFile?.name ?: throw java.io.IOException("That recording is no longer in its song")
+        return withContext(Dispatchers.IO) {
+            RecordingTransitions.keepSeparately(catalog, context.filesDir, file, projectId, System.currentTimeMillis())
+        }.also { memoChangeEvents.tryEmit(Unit) }
+    }
+
+    /** Live recordings over 16 MB, which stay on this device only. */
+    suspend fun oversizedRecordingCount(): Int = withContext(Dispatchers.IO) { RecordingTransitions.oversizedCount(context.filesDir) }
 
     /** Copy a selected document into this song; no microphone permission is needed. */
     suspend fun importRecording(projectId: String, uri: Uri): VoiceMemo {
@@ -935,6 +1019,10 @@ class VoiceMemoService(private val context: Context) {
 
     /** All trashed recordings across every project, newest deletion first. */
     suspend fun trashedMemos(): List<TrashedVoiceMemo> = withContext(Dispatchers.IO) {
+        trashedMemoMetadata().map { it.copy(durationMs = probeAudioDurationMs(it.file)) }
+    }
+
+    private suspend fun trashedMemoMetadata(): List<TrashedVoiceMemo> = withContext(Dispatchers.IO) {
         // Strict: a Trash folder that cannot be read throws, so expiry reports it unfinished.
         val root = RecordingFiles.trashRoot(context.filesDir)
         val records = currentRecords()
@@ -946,10 +1034,12 @@ class VoiceMemoService(private val context: Context) {
                 RecordingTransitions.listStrictly(dir)
                     .filter {
                         RecordingTransitions.isRegularFileStrictly(it) &&
-                            it.extension.lowercase(Locale.ROOT) in RecordingFiles.SUPPORTED_AUDIO_EXTENSIONS &&
-                            RecordingTransitions.relativePath(context.filesDir, it) !in hidden
+                            it.extension.lowercase(Locale.ROOT) in RecordingFiles.SUPPORTED_AUDIO_EXTENSIONS
                     }
-                    .mapNotNull { file -> trashedMemoFromFile(file, dir.name, byPath[RecordingTransitions.relativePath(context.filesDir, file)]) }
+                    .mapNotNull { file ->
+                        val path = RecordingTransitions.relativePath(context.filesDir, file)
+                        if (path in hidden) null else trashedMemoFromFile(file, dir.name, byPath[path])
+                    }
             }
             .sortedByDescending { it.deletedAt }
     }
@@ -1079,7 +1169,7 @@ class VoiceMemoService(private val context: Context) {
      */
     suspend fun purgeExpiredTrashedMemos(now: Long = System.currentTimeMillis()): Boolean {
         var complete = true
-        for (memo in trashedMemos().filter { it.deleteAfter <= now }) {
+        for (memo in trashedMemoMetadata().filter { it.deleteAfter <= now }) {
             if (!deleteFromTrash(memo, expiresBy = now) && memo.file.exists()) complete = false
         }
         return complete
@@ -1087,7 +1177,7 @@ class VoiceMemoService(private val context: Context) {
 
     /** Earliest deleteAfter among trashed recordings, or null when trash is empty. */
     suspend fun nextTrashedMemoExpiry(): Long? =
-        trashedMemos().minOfOrNull { it.deleteAfter }
+        trashedMemoMetadata().minOfOrNull { it.deleteAfter }
 
     /**
      * Rename [memo] to [newBasename] (without extension). The basename is sanitized:
@@ -1144,30 +1234,26 @@ class VoiceMemoService(private val context: Context) {
     /**
      * Release all resources. Call from the component that owns this service when
      * it is permanently torn down (e.g. ViewModel.onCleared).
+     *
+     * A take being recorded is stopped and saved, never discarded: the recorder finishes the
+     * file here, before this returns, and the save runs on after the owner is gone. A save
+     * that fails leaves the take waiting in staging for Retry, as a failed Stop does. Returns
+     * that save, or null when nothing was recording.
      */
-    fun release() {
-        cancelRecording()
+    fun release(): Job? {
+        val stopped = synchronized(recorderLock) { stopRecorderLocked() }
         stopPlayback()
         // Whatever state a failed start left, this service never keeps the microphone past its life.
         MicrophoneOwner.release(this)
+        // This service's own scope is never cancelled, so the save outlives the owner's scope.
+        return stopped?.let { take ->
+            scope.launch(Dispatchers.IO) { runCatching { finishTake(take.file, take.stopError) } }
+        }
     }
 
     // ---------------------------------------------------------------------------
     // Internal helpers
     // ---------------------------------------------------------------------------
-
-    private fun trashedMemoFromFile(file: File, projectId: String, record: com.rhymeai.app.data.sync.RecordingRecord?): TrashedVoiceMemo? {
-        // A pre-A36 Trash file (not yet migrated) still carries its time and name in its file name.
-        val legacy = if (record == null) parseTrashedName(file.name) else null
-        if (record == null && legacy == null && RecordingFiles.idOf(file) == null) return null
-        return TrashedVoiceMemo(
-            file = file,
-            projectId = projectId,
-            originalName = record?.displayName ?: legacy?.second ?: file.name,
-            deletedAt = record?.trashedAt ?: legacy?.first ?: file.lastModified(),
-            durationMs = probeAudioDurationMs(file)
-        )
-    }
 
     /** Remove a project's trash folder once its last recording leaves it. */
     private fun cleanUpEmptyTrashDir(dir: File?) {
@@ -1196,7 +1282,7 @@ class VoiceMemoService(private val context: Context) {
     private fun memoFromFile(file: File, displayName: String, recordedAt: Long? = null): VoiceMemo {
         val durationMs = probeAudioDurationMs(file)
         val ts = displayName.substringBeforeLast('.').toLongOrNull() ?: recordedAt ?: file.lastModified()
-        return VoiceMemo(file = file, label = formatMemoLabel(ts), durationMs = durationMs, displayName = displayName)
+        return VoiceMemo(file = file, label = formatMemoLabel(ts), durationMs = durationMs, displayName = displayName, recordedAt = ts)
     }
 
     private fun probeAudioDurationMs(file: File): Long {
@@ -1222,15 +1308,52 @@ class VoiceMemoService(private val context: Context) {
     }
 
     companion object {
-        private val LABEL_FORMAT = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+        internal fun memoPaths(filesDir: File, dir: File, recordingFile: File?): List<Pair<File, String>> =
+            RecordingTransitions.listStrictly(dir)
+                .filter { RecordingFiles.isMemoFile(it) && it != recordingFile }
+                .map { it to RecordingTransitions.relativePath(filesDir, it) }
+
+        internal fun trashedMemoFromFile(file: File, projectId: String, record: RecordingRecord?): TrashedVoiceMemo? {
+            // A pre-A36 Trash file (not yet migrated) still carries its time and name in its file name.
+            val legacy = if (record == null) parseTrashedName(file.name) else null
+            if (record == null && legacy == null && RecordingFiles.idOf(file) == null) return null
+            return TrashedVoiceMemo(
+                file = file,
+                projectId = projectId,
+                originalName = record?.displayName ?: legacy?.second ?: file.name,
+                deletedAt = record?.trashedAt ?: legacy?.first ?: file.lastModified(),
+                durationMs = 0L
+            )
+        }
+
+        private val LABEL_FORMAT = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ROOT)
+
         /** Separates the deletion timestamp from the original name in trash filenames. */
         const val TRASH_NAME_SEPARATOR = "__"
 
         /** Beside each staged take: its id, state and finish time (A27). */
         private const val MARKER_SUFFIX = ".take"
+        private fun markerFor(take: File) = File(take.parentFile, take.name + MARKER_SUFFIX)
+
+        internal fun discardUnstartedTake(file: File) {
+            markerFor(file).delete()
+            file.delete()
+        }
+
         private const val STATE_RECORDING = "recording"
         private const val STATE_FINISHED = "finished"
         private const val STATE_FAILED = "failed"
+
+        /**
+         * Maps MediaRecorder's linear peak (0..32767) through decibels over -60..0 dB
+         * into a perceptual 0..1 level for the mic pill VoiceBeam.
+         */
+        fun normalizeAmplitude(raw: Int): Float {
+            if (raw <= 0) return 0f
+            val amplitude = raw / 32767f
+            val db = 20.0 * log10(amplitude.toDouble())
+            return (((db + 60.0) / 60.0).toFloat()).coerceIn(0f, 1f)
+        }
 
         /** Splits a trashed file name `<deletedAt>__<original>`; null when it is not one. */
         internal fun parseTrashedName(name: String): Pair<Long, String>? {
@@ -1241,8 +1364,14 @@ class VoiceMemoService(private val context: Context) {
             return if (originalName.isEmpty()) null else deletedAt to originalName
         }
 
+        /**
+         * The song a take is saved to: the staging folder it was started in, never the song
+         * the editor shows when it stops.
+         */
+        internal fun projectIdOfTake(take: File): String? = take.parentFile?.name
+
         fun formatMemoLabel(timestampMs: Long): String =
-            LABEL_FORMAT.format(Date(timestampMs))
+            LABEL_FORMAT.withLocale(Locale.getDefault()).format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))
 
         private const val POSITION_TICK_MS = 200L
 

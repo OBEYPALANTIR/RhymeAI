@@ -53,7 +53,7 @@ struct SongNotebookView: View {
                                 Text("Up to 50 alternates stay with this song on this device. Keeping a line does not change your lyrics.")
                             }
                             if viewModel.companion.alternates.isEmpty {
-                                Text("Ideas for another verse can wait here.").foregroundStyle(appearance.palette.secondaryInk)
+                                EmptyStateView(systemImage: "bookmark", title: "No alternates yet.", caption: "Ideas for another verse can wait here.", compact: true)
                             }
                             ForEach(viewModel.companion.alternates) { alternate in
                                 VStack(alignment: .leading, spacing: 12) {
@@ -88,7 +88,7 @@ struct SongNotebookView: View {
                                 Text("The latest 20 distinct drafts stay on this device. Versions are saved as you write, at least five minutes apart, and when you leave a song. Restoring keeps your current draft first.")
                             }
                             if viewModel.companion.versions.isEmpty {
-                                Text("Your saved versions will appear here.").foregroundStyle(appearance.palette.secondaryInk)
+                                EmptyStateView(systemImage: "clock.arrow.circlepath", title: "No versions yet.", caption: "Your saved versions will appear here.", compact: true)
                             }
                             ForEach(viewModel.companion.versions) { version in
                                 DisclosureGroup(isExpanded: Binding(

@@ -1,3 +1,4 @@
+#if os(iOS)
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -27,3 +28,4 @@ struct OneLinerTypeControl: ControlWidget {
         .description("Opens Writers Block ready to type a line.")
     }
 }
+#endif

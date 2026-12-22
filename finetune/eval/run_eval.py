@@ -47,12 +47,12 @@ else:
 LLAMA_SERVER = "/opt/homebrew/bin/llama-server"
 
 # Sampler contract shared with the mobile apps (iOS LocalModelService /
-# Android LocalModelService: ctx 2048; temp 0.8, top-k 40, top-p 0.95).
+# Android LocalModelService: ctx 2048; temp 0.7, top-k 40, top-p 0.95).
 CTX_SIZE = 2048
-TEMPERATURE = 0.8
+TEMPERATURE = 0.7
 TOP_K = 40
 TOP_P = 0.95
-N_PREDICT = 256
+N_PREDICT = {"suggestions": 384, "rewrite_passage": 256, "rewrite_word": 64, "synonyms": 128}
 
 HEALTH_TIMEOUT_S = 300
 REQUEST_TIMEOUT_S = 600
@@ -67,7 +67,7 @@ def request_text(prepared, envelope):
     return prompts.app_prompt(prepared["user_prompt"], envelope)
 
 
-def prepare_case(case):
+def prepare_case(case, lyric_limit=None, include_excerpt=True, theme_limit=None):
     task = case["task"]
     prepared = {"case": case, "task": task, "id": case["id"]}
 
@@ -84,7 +84,13 @@ def prepare_case(case):
                 raise ValueError(
                     "case %s: section %s not found in lyrics" % (case["id"], case["section"])
                 )
-        chorus_ends = prompts.first_chorus_end_words(case["lyrics"])
+        cursor_line = case.get("cursor_line")
+        if cursor_line is None and section_ref is not None:
+            cursor_line = section_ref.line_range.stop - 1
+        if section_ref is None:
+            line = cursor_line if cursor_line is not None else case["lyrics"].count("\n")
+            section_ref = prompts.section_at(prompts.parse_section_map(case["lyrics"]), line)
+        chorus_ends = prompts.first_chorus_end_words(case["lyrics"], case["use_whole_song_context"], cursor_line)
         constraint = prompts.suggestion_rhyme_constraint(
             case["target_rhyme_line"],
             case["rhyme_type"],
@@ -94,7 +100,7 @@ def prepare_case(case):
         )
         prepared["constraint"] = constraint
         prepared["user_prompt"] = prompts.build_suggestions_prompt(
-            theme=case["theme"],
+            theme=case["theme"] if theme_limit is None else prompts._utf16_slice(case["theme"], 0, theme_limit),
             lyrics=case["lyrics"],
             target_rhyme_line=case["target_rhyme_line"],
             rhyme_type=case["rhyme_type"],
@@ -104,9 +110,12 @@ def prepare_case(case):
             complexity=case["complexity"],
             use_whole_song_context=case["use_whole_song_context"],
             constraint=constraint,
+            section_ref=section_ref,
+            cursor_line=cursor_line,
+            lyric_limit=lyric_limit,
+            include_excerpt=include_excerpt,
         )
     elif task == "rewrite_passage":
-        # MainViewModel passes the selection's start for LOCAL rewrites, which adds the selected line.
         selection_start = case["lyrics"].index(case["selection"])
         prepared["selection_start"] = selection_start
         prepared["user_prompt"] = prompts.build_rewrite_prompt(
@@ -114,7 +123,10 @@ def prepare_case(case):
             lyrics=case["lyrics"],
             selection=case["selection"],
             current_section=case["current_section"],
+            rejected_candidates=case.get("rejected", ()),
             selection_start=selection_start,
+            lyric_limit=lyric_limit,
+            use_whole_song_context=case.get("use_whole_song_context", False),
         )
     elif task == "rewrite_word":
         selection_start = cases_mod.selection_start_for(case)
@@ -125,6 +137,8 @@ def prepare_case(case):
             selection=case["selection"],
             current_section=case["current_section"],
             selection_start=selection_start,
+            lyric_limit=lyric_limit,
+            use_whole_song_context=case.get("use_whole_song_context", False),
             rejected_candidates=case["rejected"],
         )
     elif task == "synonyms":
@@ -178,7 +192,7 @@ def score_case(prepared, output_text):
                 "miss": sum(1 for p in per_line if p["tier"] == "miss"),
             }
     elif task == "rewrite_passage":
-        fmt = scoring.validate_rewrite_passage(output_text, case["selection"])
+        fmt = scoring.validate_rewrite_passage(output_text, case["selection"], case.get("rejected", ()))
         result["format"] = {
             "passed": fmt["passed"],
             "violations": fmt["violations"],
@@ -229,7 +243,7 @@ def start_server(model_path, port, log_path):
     cmd = [
         LLAMA_SERVER,
         "-m", model_path,
-        "--ctx-size", str(CTX_SIZE),
+        "--ctx-size", str(CTX_SIZE), "--parallel", "1",
         "--host", "127.0.0.1",
         "--port", str(port),
         "--n-gpu-layers", "99",
@@ -292,11 +306,35 @@ def envelope_mismatch(base_url, envelope):
                                                envelope.name))
 
 
-def completion(port, prompt, stop):
+def fitted_request(port, prepared, envelope):
+    task = prepared["task"]
+    case = prepared["case"]
+    stages = [(None, True, None)]
+    if task != "synonyms":
+        stages.extend((limit, True, None) for limit in (700, 350, 0))
+    if task == "suggestions":
+        stages.extend((0, False, theme_limit) for theme_limit in (None, 320, 96, 0))
+    for lyric_limit, excerpt, theme_limit in stages:
+        candidate = prepared if lyric_limit is None else prepare_case(case, lyric_limit, excerpt, theme_limit)
+        text = request_text(candidate, envelope)
+        request = urllib.request.Request(
+            "http://127.0.0.1:%d/tokenize" % port,
+            data=json.dumps({"content": text, "add_special": True, "parse_special": True}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
+            tokens = json.load(response)["tokens"]
+        if len(tokens) <= CTX_SIZE - N_PREDICT[task]:
+            return text
+    raise ValueError("case %s exceeds the context budget with optional context removed" % case["id"])
+
+
+def completion(port, prompt, stop, max_tokens):
     """POST the raw request text to /completion (no chat template)."""
     body = json.dumps({
         "prompt": prompt,
-        "n_predict": N_PREDICT,
+        "n_predict": max_tokens,
+        "min_p": 0.05,
         "temperature": TEMPERATURE,
         "top_k": TOP_K,
         "top_p": TOP_P,
@@ -406,8 +444,8 @@ def main():
         print("server healthy; running %d cases with the %s envelope"
               % (len(prepared_cases), envelope.name))
         for index, prepared in enumerate(prepared_cases, 1):
-            prompt = request_text(prepared, envelope)
-            payload, latency = completion(port, prompt, stop)
+            prompt = fitted_request(port, prepared, envelope)
+            payload, latency = completion(port, prompt, stop, N_PREDICT[prepared["task"]])
             output_text = payload.get("content", "")
             tokens = payload.get("tokens_predicted", 0)
             score = score_case(prepared, output_text)
@@ -439,6 +477,7 @@ def main():
             "top_k": TOP_K,
             "top_p": TOP_P,
             "n_predict": N_PREDICT,
+            "min_p": 0.05,
             "stop": stop,
         },
         "case_count": len(results),

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.edit
@@ -14,6 +15,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
+import com.rhymeai.app.data.model.OneLinerInstantAction
+import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.data.model.RewriteAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.data.model.RhymeComplexity
@@ -66,9 +70,14 @@ import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.service.AIService
 import com.rhymeai.app.service.LocalModelService
 import com.rhymeai.app.service.LocalModelOperationGate
+import com.rhymeai.app.service.SynonymRecovery
+import com.rhymeai.app.service.SynonymRecoveryAction
 import com.rhymeai.app.service.SyntheticGenerationCapture
+import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.service.VoiceMemoService
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.util.LyricTokenizer
+import com.rhymeai.app.util.LyricsExporter
 import com.rhymeai.app.util.ProsodyAnalyzer
 import com.rhymeai.app.util.EditHistory
 import com.rhymeai.app.util.RhymeMatches
@@ -83,6 +92,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -337,6 +347,75 @@ internal fun sanitizedTitle(title: String): String = title.filterNot { it == '\n
 
 data class SuggestionInsertion(val id: Long, val range: TextRange, val lyrics: String)
 
+internal inline fun <T> recoverStorageFailure(fallback: () -> T, block: () -> T): T = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    fallback()
+}
+
+internal suspend fun nextTrashExpiry(
+    now: Long, projectExpiry: Long?, memoExpiry: suspend () -> Long?, oneLinerExpiry: suspend () -> Long?
+): Long? {
+    val memo = recoverStorageFailure({ null }) { memoExpiry() }?.takeIf { it > now }
+    val line = recoverStorageFailure({ null }) { oneLinerExpiry() }
+    return listOfNotNull(projectExpiry, memo, line).minOrNull()
+}
+
+internal data class LaunchSettings(
+    val provider: AIProvider = AIProvider.LOCAL,
+    val model: AIModel = AIModel.LOCAL_MODEL,
+    val consents: Set<String> = emptySet(),
+    val keyPresence: Map<String, Boolean> = emptyMap(),
+    val toggles: ProjectRepository.EditorToggles = ProjectRepository.EditorToggles()
+)
+
+internal suspend fun ProjectRepository.loadLaunchSettings(onFailure: () -> Unit): LaunchSettings {
+    var warned = false
+    fun reportFailure() {
+        if (!warned) {
+            warned = true
+            onFailure()
+        }
+    }
+    // Isolate Keystore failures from DataStore preference reads so a locked Keystore never
+    // resets readable editor toggles or causes an unrelated toggle save to overwrite them.
+    val presence = recoverStorageFailure({
+        reportFailure()
+        emptyMap()
+    }) {
+        ensureApiKeysMigrated()
+        withContext(Dispatchers.IO) { apiKeySnapshot().mapValues { it.value.isNotEmpty() } }
+    }
+    return recoverStorageFailure({
+        reportFailure()
+        LaunchSettings(keyPresence = presence)
+    }) {
+        val provider = AIProvider.fromName(selectedProviderFlow.first())
+        val modelId = modelIdFlow.first()
+        val models = AIModel.modelsForProvider(provider)
+        LaunchSettings(
+            provider = provider,
+            model = models.find { it.id == modelId } ?: models.first(),
+            consents = cloudAIConsentsFlow.first(),
+            keyPresence = presence,
+            toggles = editorTogglesFlow.first()
+        )
+    }
+}
+
+internal suspend fun ProjectRepository.saveKeyAndPublishPresence(
+    provider: AIProvider, key: String, publish: (Boolean) -> Unit
+) {
+    saveApiKey(provider.name, key)
+    publish(key.isNotEmpty())
+}
+
+internal fun authorizeRewrite(authorize: (String, () -> Unit) -> Boolean, start: () -> Unit) {
+    if (authorize("rewrite", start)) start()
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         private const val AUTOSAVE_DEBOUNCE_MILLIS = 450L
@@ -360,7 +439,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         secureKeyStore = EncryptedPrefsKeyStore(application),
         driveClient = BackupTestHooks.driveClient ?: RealDriveClient(),
         authorizer = driveAuthorizer,
-        clientId = { backupClientId }
+        clientId = { backupClientId },
+        // A42: One Liners are backed up beside the songs (the store is created further down).
+        oneLiners = { oneLinersStore }
     )
     private val localModelService = LocalModelService().also {
         it.initialize(application)
@@ -499,6 +580,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var persistenceError by mutableStateOf<String?>(null)
     private var queuedNavigation: (() -> Unit)? = null
 
+    // --- A song memo recording in the background ---
+
+    /** What the indicators call a song: the editor's live title for the open song, else its saved one. */
+    private fun memoSongTitle(projectId: String?): String = VoiceMemoSession.songTitle(
+        if (projectId == null || projectId == currentProjectId) title else projects.firstOrNull { it.id == projectId }?.title
+    )
+
+    /** The song a running take belongs to, as the recording bar names it; null when nothing records. */
+    val voiceMemoRecordingSongTitle: String?
+        get() = voiceMemoService.recordingProjectId?.takeIf { voiceMemoService.isRecording }?.let(::memoSongTitle)
+
+    /** TalkBack explains which song owns the disabled mic. */
+    val voiceMemoOtherSongTitle: String?
+        get() = if (voiceMemoService.isRecording) {
+            VoiceMemoSession.otherSong(voiceMemoService.recordingProjectId, currentProjectId)?.let(::memoSongTitle)
+        } else null
+
+    var recordingEditorRequested by mutableStateOf(false)
+        private set
+    var recordingEditorRevision by mutableIntStateOf(0)
+        private set
+
+    fun requestRecordingEditor() {
+        recordingEditorRequested = true
+    }
+
+    fun openRecordingEditor(onReady: () -> Unit) {
+        recordingEditorRequested = false
+        VoiceMemoSession.openEditor(
+            recordingProjectId = voiceMemoService.recordingProjectId,
+            shownProjectId = currentProjectId,
+            needsReload = showStartMenu || openingSong || savingBeforeNavigation,
+            dismissOverlays = {
+                oneLinersOpenedFromDrawer = false
+                pendingOneLinerAction = null
+                showOneLiners = false
+                dismissSettings()
+                showProjectsDialog = false
+                showTemplatesDialog = false
+                showSongNotebook = false
+                showExportSheet = false
+                dismissInspector()
+                dismissRewrite()
+                clearPendingRewriteSelection()
+                cancelCloudAISharing()
+                persistenceError = null
+                deferredRestoreOffer = restoreOffer
+                recordingEditorRevision++
+            },
+            loadProject = ::loadProjectById,
+            onReady = onReady
+        )
+    }
+
+    /** Asked once per launch, at the first memo, so the recording notification can show (Android 13+). */
+    var recordingNotificationAsked = false
+
+    private var memoStopJob: Job? = null
+
+    /**
+     * Stops the memo from outside the editor (One Liner capture or the notification) and
+     * saves the take to the song it was started in. A failure is reported in [persistenceError];
+     * a take that could not be saved waits in that song's recordings for Retry.
+     */
+    fun stopVoiceMemo() {
+        if (memoStopJob?.isActive == true || !voiceMemoService.isRecording) return
+        memoStopJob = viewModelScope.launch {
+            try {
+                voiceMemoService.stopRecording()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val app = getApplication<Application>()
+                persistenceError = app.getString(
+                    if (error is VoiceMemoService.RecordingNotFinishedException) R.string.voice_memo_finish_failed
+                    else R.string.voice_memo_save_failed_waiting
+                )
+            }
+        }
+    }
+
+    init {
+        // The notification's Stop is this ViewModel's Stop; the foreground service follows the take.
+        VoiceMemoRecordingService.stopHandler = ::stopVoiceMemo
+        viewModelScope.launch {
+            VoiceMemoSession.notifications {
+                voiceMemoService.recordingProjectId?.let { id ->
+                    VoiceMemoSession.Notification(id, memoSongTitle(id), voiceMemoService.recordingStartedAtMs)
+                }
+            }.collect { recording ->
+                if (recording == null) {
+                    VoiceMemoRecordingService.hide()
+                    deferredRestoreOffer = null
+                } else if (androidx.core.content.ContextCompat.checkSelfPermission(
+                        getApplication<Application>(), android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    VoiceMemoRecordingService.show(getApplication<Application>(), recording.title, recording.startedAtMs)
+                }
+            }
+        }
+    }
+
     /** A draft is being saved before navigation; a navigation asked for meanwhile waits for it. */
     var savingBeforeNavigation by mutableStateOf(false)
         private set
@@ -506,8 +690,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var restoringDraft by mutableStateOf(false)
         private set
-    /** Welcome's Continue: the song last open in the editor (persisted as the current song). */
-    val recentProject: SongProject? get() = continueSong(projects, currentProjectId)
 
     // One Liners: a pool of stray lines beside the songs. The widget snapshot follows every change.
     val oneLinersStore = com.rhymeai.app.data.repository.OneLinersStore(application) {
@@ -641,7 +823,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Debug builds only: answers Suggest Next Line for UI tests and emulator QA
      * (see [ScriptedSuggestionStream]). Null in normal use.
      */
-    private var scriptedSuggestions by mutableStateOf<ScriptedSuggestionStream?>(null)
+    private var scriptedSuggestions by mutableStateOf<Flow<SuggestedLine>?>(null)
     val localReady: Boolean get() = localModelLoaded && !localModelLoading && localModelError == null
     internal val localModelUnloadCount: Int get() = localModelService.unloadCount
     /** Suggest Next Line can run on the device: the local model is ready, or a scripted stream answers it. */
@@ -714,10 +896,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         editorPositionRevision++
     }
 
-    fun keepAlternate(text: String) {
-        if (text.isBlank() || notebookError != null || restoringDraft || editorHeld) return
+    /** Returns false when the line was not handed to the notebook (blank, or the notebook cannot change now). */
+    fun keepAlternate(text: String): Boolean {
+        if (text.isBlank() || notebookError != null || restoringDraft || editorHeld) return false
         val id = ensureProjectForNotebook()
         updateWorkspace(id) { it.keep(text, System.currentTimeMillis()) }
+        return true
     }
 
     fun keepSelectedLyrics() {
@@ -981,6 +1165,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var _dominantHand by mutableStateOf(DominantHand.RIGHT)
     val dominantHand: DominantHand
         get() = _dominantHand
+
+    var oneLinerInstantAction by mutableStateOf(OneLinerInstantAction.KEYBOARD)
+        private set
+    /** The lyric editor's text size in sp (Settings › Editor & Analysis › Text Size). */
+    var editorFontSizeSp by mutableStateOf(EditorFontSize.DEFAULT_SP)
+        private set
     private var _selectedProvider by mutableStateOf(AIProvider.LOCAL)
     var selectedProvider: AIProvider
         get() = _selectedProvider
@@ -998,7 +1188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _selectedModel = value
         }
     var showSettingsDialog by mutableStateOf(false)
-    /** Settings was opened by "Set up model": it opens with AI setup expanded. */
+    /** "Set up model" opens Settings directly to AI & Models. */
     var settingsOpensAiSetup by mutableStateOf(false)
         private set
 
@@ -1151,6 +1341,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorSynonyms = emptyList()
         inspectorSynonymsLoading = false
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
     }
     /**
      * Surfaces whether each provider has any key stored. The actual key values
@@ -1199,6 +1390,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var backupBusyLabel by mutableStateOf<String?>(null)
         private set
 
+    /** Songs kept aside by a merge or at Delete forever (A41), offered in Backup settings to share, restore or dismiss. */
+    internal var recoveredSongs by mutableStateOf<List<com.rhymeai.app.data.repository.RecoveredSong>>(emptyList())
+        private set
+
+    /** Live recordings over 16 MB; they stay on this device only. */
+    var oversizedRecordingCount by mutableStateOf(0)
+        private set
+
+    /** Files the A36 migration left under their old name because another file holds their new one. */
+    var recordingsNeedingAttention by mutableStateOf<List<java.io.File>>(emptyList())
+        private set
+
+    /** Recordings kept in quarantine (`voice-memos-quarantine/`), offered to restore to their song or delete forever. */
+    internal var quarantinedRecordings by mutableStateOf<List<com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording>>(emptyList())
+        private set
+
+    /** Re-reads the Backup settings' recovery lists; called when Settings opens and after each change. */
+    fun refreshBackupRecovery() {
+        viewModelScope.launch {
+            recoveredSongs = runCatching { repo.recoveredSongs() }.getOrDefault(recoveredSongs)
+            oversizedRecordingCount = runCatching { voiceMemoService.oversizedRecordingCount() }.getOrDefault(oversizedRecordingCount)
+            quarantinedRecordings = runCatching { voiceMemoService.quarantinedRecordings() }.getOrDefault(quarantinedRecordings)
+            // A reported file that has since moved (kept separately, or settled by a later check) leaves the list.
+            recordingsNeedingAttention = recordingsNeedingAttention.filter { withContext(Dispatchers.IO) { it.isFile } }
+        }
+    }
+
+    /** "Song title · file name" for a recording in [projectId]'s folder. */
+    fun recordingAttentionLabel(projectId: String, fileName: String): String {
+        val title = projects.firstOrNull { it.id == projectId }?.title?.takeIf { it.isNotBlank() } ?: "Untitled song"
+        return "$title · $fileName"
+    }
+
+    /** Adds a kept-aside song back to the library as a new song. */
+    internal fun restoreRecoveredSong(kept: com.rhymeai.app.data.repository.RecoveredSong) {
+        viewModelScope.launch {
+            val restored = runCatching { repo.restoreRecoveredSong(kept, System.currentTimeMillis()) }
+            restored.getOrNull()?.let { song ->
+                projects = projects + song
+                backupNotice = "Restored “${song.title.ifBlank { "Untitled song" }}” to your songs."
+                scheduleAutoBackup()
+            } ?: run { if (restored.isFailure) backupNotice = "Couldn't restore that song. It is still kept here." }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun dismissRecoveredSong(kept: com.rhymeai.app.data.repository.RecoveredSong) {
+        viewModelScope.launch {
+            if (runCatching { repo.dismissRecoveredSong(kept) }.isFailure) backupNotice = "Couldn't dismiss that song. Try again."
+            refreshBackupRecovery()
+        }
+    }
+
+    /** Keeps a reported file as a recording of its own; the other file keeps its name. Nothing is deleted. */
+    fun keepRecordingSeparately(file: java.io.File) {
+        viewModelScope.launch {
+            try {
+                voiceMemoService.keepRecordingSeparately(file)
+                recordingsNeedingAttention = recordingsNeedingAttention - file
+                scheduleAutoBackup()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backupNotice = "Couldn't keep that recording separately. Both files are still on this device."
+            }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun restoreQuarantinedRecording(item: com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording) {
+        viewModelScope.launch {
+            try {
+                voiceMemoService.restoreQuarantined(item)
+                val title = projects.firstOrNull { it.id == item.projectId }?.title?.takeIf { it.isNotBlank() }
+                backupNotice = if (title != null) "Recording restored to “$title”." else "Recording restored. Its song is not in your library, so it shows under Recordings."
+                scheduleAutoBackup()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backupNotice = "Couldn't restore that recording. It is still kept here."
+            }
+            refreshBackupRecovery()
+        }
+    }
+
+    internal fun deleteQuarantinedRecordingForever(item: com.rhymeai.app.data.recording.RecordingTransitions.QuarantinedRecording) {
+        viewModelScope.launch {
+            val deleted = runCatching { voiceMemoService.deleteQuarantined(item) }.getOrDefault(false)
+            if (!deleted) backupNotice = "Couldn't delete that recording. It is still kept here."
+            refreshBackupRecovery()
+        }
+    }
+
     /** The older passphrase-encrypted backup is still in Drive. */
     var legacyBackupPresent by mutableStateOf(false)
         private set
@@ -1211,6 +1495,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Drive holds songs: show "Restore your songs?" (never restored automatically). */
     var restoreOffer by mutableStateOf<BackupProbe?>(null)
         private set
+    // Returning to a take postpones the visible offer without deciding whether to restore or back up.
+    private var deferredRestoreOffer by mutableStateOf<BackupProbe?>(null)
+    val visibleRestoreOffer: BackupProbe? get() = restoreOffer?.takeUnless { it === deferredRestoreOffer }
 
     /** Drive's song count while Back up now waits for the user to confirm backing up an empty library. */
     var emptyBackupConfirm by mutableStateOf<Int?>(null)
@@ -1573,7 +1860,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 backupStatus = BackupStatus.Connected(lastBackupAt)
                 false
             }
-            SyncResult.NotConfigured, SyncResult.CorruptRemote, SyncResult.UnsupportedVersion -> {
+            SyncResult.NotConfigured, SyncResult.CorruptRemote, SyncResult.UnsupportedVersion, SyncResult.LocalStorageError -> {
                 backupStatus = BackupStatus.Failed(backupFailureReason(result), lastBackupAt)
                 false
             }
@@ -1622,15 +1909,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val files = snapshot.map { it.copy(entry = byId.getValue(it.entry.id)) }
                     val allowed = recordingsAllowedForUpload(files.map { it.entry }, base.blob.deletions, emptyList())
                         .mapTo(HashSet()) { it.identityKey }
-                    app.contentResolver.openOutputStream(uri)?.use { output ->
-                        BackupArchive.write(
-                            output, established, files.filter { it.entry.identityKey in allowed },
-                            System.currentTimeMillis(), backupClientId
-                        )
-                    } ?: throw java.io.IOException("The export file could not be opened")
+                    // A42: One Liners (active and in Trash) and their takes go into the archive too.
+                    val oneLiners = oneLinersStore.syncSnapshot()
+                    BackupArchive.write(
+                        established.copy(oneLiners = oneLiners.active, trashedOneLiners = oneLiners.trashed),
+                        files.filter { it.entry.identityKey in allowed },
+                        System.currentTimeMillis(), backupClientId, oneLiners.audioFiles
+                    ) {
+                        app.contentResolver.openOutputStream(uri)
+                            ?: throw java.io.IOException("The export file could not be opened")
+                    }
                 }
                 buildString {
                     append("Exported ${plural(summary.songs, "song")} and ${plural(summary.recordings, "recording")}.")
+                    if (summary.oneLiners > 0) append(" ${plural(summary.oneLiners, "One Liner")} included.")
                     if (summary.skippedLargeRecordings > 0) {
                         append(" ${plural(summary.skippedLargeRecordings, "recording")} over 16 MB left out.")
                     }
@@ -1654,22 +1946,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         backupNotice = null
         backupBusyLabel = "Importing…"
         viewModelScope.launch {
+            var temp: java.io.File? = null
             backupNotice = try {
                 // Copied and read before the editor is held: a stalled file provider never locks the editor.
                 val contents = withContext(Dispatchers.IO) {
-                    val temp = java.io.File.createTempFile("import-", ".backup", app.cacheDir)
-                    try {
-                        app.contentResolver.openInputStream(uri)?.use { input ->
-                            temp.outputStream().use { input.copyTo(it) }
-                        } ?: throw java.io.IOException("The file could not be opened")
-                        BackupArchive.read(temp)
-                    } finally {
-                        temp.delete()
-                    }
+                    val file = java.io.File.createTempFile("import-", ".backup", app.cacheDir).also { temp = it }
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        file.outputStream().use { input.copyTo(it) }
+                    } ?: throw java.io.IOException("The file could not be opened")
+                    BackupArchive.read(file)
                 }
                 var imported: BackupArchive.ImportSummary? = null
                 val ran = backupMutex.withLock {
-                    holdEditorFor { imported = withContext(Dispatchers.IO) { BackupArchive.import(contents, repo, app.filesDir) } }
+                    holdEditorFor { imported = withContext(Dispatchers.IO) { BackupArchive.import(contents, repo, app.filesDir, oneLinersStore) } }
                 }
                 if (!ran) throw java.io.IOException("your open draft could not be saved")
                 val summary = checkNotNull(imported)
@@ -1677,9 +1966,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (summary.recordingsAdded > 0) scheduleAutoBackup()
                 buildString {
                     append("Imported ${plural(summary.songs, "song")} and added ${plural(summary.recordingsAdded, "recording")}.")
+                    if (summary.oneLiners > 0) append(" Merged ${plural(summary.oneLiners, "One Liner")}.")
                     if (summary.damagedRecordings > 0) {
-                        val verb = if (summary.damagedRecordings == 1) "was" else "were"
-                        append(" ${plural(summary.damagedRecordings, "recording")} failed the checksum and $verb skipped.")
+                        append(" Skipped ${plural(summary.damagedRecordings, "recording")} with missing or damaged audio.")
                     }
                     if (summary.skippedLargeRecordings > 0) {
                         append(" ${plural(summary.skippedLargeRecordings, "recording")} over 16 MB skipped.")
@@ -1699,6 +1988,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 "Import failed: ${error.message ?: "unexpected error"}"
             } finally {
+                withContext(NonCancellable + Dispatchers.IO) { temp?.delete() }
                 backupBusyLabel = null
             }
         }
@@ -1749,6 +2039,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var inspectorSynonymsLoading by mutableStateOf(false)
         private set
     var inspectorSynonymsError by mutableStateOf<String?>(null)
+        private set
+    /** Retry, or Open Settings when the synonyms need an API key or a local model; null without an error. */
+    var inspectorSynonymsRecovery by mutableStateOf<SynonymRecoveryAction?>(null)
         private set
     private var inspectorSynonymsJob: Job? = null
 
@@ -1806,10 +2099,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            _appAppearance = runCatching { repo.appearanceFlow.first() }
-                .getOrDefault(AppAppearance.INK)
+            var settingsReadFailed = false
+            fun settingsFailed() { settingsReadFailed = true }
+            suspend fun <T> Flow<T>.firstOrDefault(default: T): T = recoverStorageFailure({
+                settingsFailed()
+                default
+            }) { first() }
+
+            _appAppearance = repo.appearanceFlow.firstOrDefault(AppAppearance.INK)
             appearanceLoaded = true
-            _dominantHand = runCatching { repo.dominantHandFlow.first() }.getOrDefault(DominantHand.RIGHT)
+            _dominantHand = repo.dominantHandFlow.firstOrDefault(DominantHand.RIGHT)
+            oneLinerInstantAction = repo.oneLinerInstantActionFlow.firstOrDefault(OneLinerInstantAction.KEYBOARD)
+            editorFontSizeSp = repo.editorFontSizeFlow.firstOrDefault(EditorFontSize.DEFAULT_SP)
             LaunchTestHooks.beforeLoading?.await()
             var established = false
             try {
@@ -1851,24 +2152,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     purgeExpiredTrashedProjects()
                     scheduleTrashPurge()
                 }
-                val savedProjectId = if (established) repo.currentProjectIdFlow.first() else null
+                val settings = repo.loadLaunchSettings(::settingsFailed)
+                apiKeyPresence = settings.keyPresence
+                cloudAIConsents = settings.consents
+                selectedProvider = settings.provider
+                selectedModel = settings.model
+                recoverStorageFailure(::settingsFailed) { restoreSavedLocalModels() }
+                val toggles = settings.toggles
 
-                // Load API keys, provider, and model. The key values themselves are
-                // never copied into Compose state — we only record which providers
-                // have a non-empty key so the UI can show a "configured" badge.
-                repo.ensureApiKeysMigrated()
-                apiKeyPresence = repo.apiKeySnapshot().mapValues { it.value.isNotEmpty() }
-                cloudAIConsents = repo.cloudAIConsentsFlow.first()
-                val savedProvider = repo.selectedProviderFlow.first()
-                selectedProvider = AIProvider.fromName(savedProvider)
-                val savedModelId = repo.modelIdFlow.first()
-                selectedModel = AIModel.entries.find { it.id == savedModelId && it.provider == selectedProvider }
-                    ?: AIModel.modelsForProvider(selectedProvider).first()
-                restoreSavedLocalModels()
-
-                val (savedTitle, savedLyrics, savedTheme) = repo.editorStateFlow().first()
-                // Load persisted editor toggles — must happen before the editor is shown.
-                val toggles = repo.editorTogglesFlow.first()
+                // Keep the draft independent of credential failures, and never pair a blank fallback
+                // with a real song id if either half of the editor state is unreadable.
+                val (savedProjectId, draft) = recoverStorageFailure({
+                    settingsFailed()
+                    null to Triple("", "", "")
+                }) {
+                    val id = if (established) repo.currentProjectIdFlow.first() else null
+                    id to repo.editorStateFlow().first()
+                }
+                val (savedTitle, savedLyrics, savedTheme) = draft
+                if (settingsReadFailed) {
+                    persistenceError = listOfNotNull(
+                        persistenceError,
+                        "Some settings or saved keys could not be read. Check Settings and restart the app to try again."
+                    ).joinToString("\n")
+                }
                 // Load editor state, unless the user already started a draft while this loaded: that
                 // newer draft stays in the editor and is saved as its own song (never overwritten).
                 val startedMeanwhile = !showStartMenu || currentProjectId != null ||
@@ -1969,6 +2276,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Reported by the collectors above; nothing to back up from unreadable data.
                 }
             }
+            // A42: One Liners ride in the same manifest, so their changes queue the backup too.
+            launch {
+                try {
+                    combine(oneLinersStore.linesFlow, oneLinersStore.trashFlow) { lines, trash -> lines to trash }
+                        .distinctUntilChanged()
+                        .drop(1)
+                        .collect { scheduleAutoBackup() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: CorruptLibraryException) {
+                    // Reported by the One Liners collectors; nothing to back up from unreadable data.
+                }
+            }
             // A28: when the known tombstones change, recordings lists re-read what is visible
             // and a recording a tombstone now removes stops playing.
             launch {
@@ -2006,6 +2326,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         queueRecoveryStageCleanup(filesDir)
                     }
+                    // Files left under their old names in a song's folder get "Keep separately" in Backup settings.
+                    val memosRoot = com.rhymeai.app.data.recording.RecordingFiles.memosRoot(filesDir).canonicalFile
+                    val attention = left.filter { it.canonicalFile.parentFile?.parentFile == memosRoot }
+                    withContext(Dispatchers.Main) { recordingsNeedingAttention = attention }
                     val setAside = com.rhymeai.app.data.sync.quarantineDeletedRecordings(repo, filesDir)
                     val unresolved = com.rhymeai.app.data.recording.RecordingTransitions.unresolved
                     val unreadableTrash = com.rhymeai.app.data.recording.RecordingTransitions.unrecognizedTrashFiles
@@ -2051,8 +2375,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * loading, arrival and cancellation states are what get exercised.
      */
     internal fun enableScriptedSuggestionsForTesting(script: ScriptedSuggestionStream = ScriptedSuggestionStream()) {
+        enableScriptedSuggestionsForTesting(script.lines())
+    }
+
+    internal fun enableScriptedSuggestionsForTesting(lines: Flow<SuggestedLine>) {
         check(BuildConfig.DEBUG) { "Scripted suggestions are only available in debug builds." }
-        scriptedSuggestions = script
+        scriptedSuggestions = lines
     }
 
     fun getSuggestions() {
@@ -2092,10 +2420,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val key = resolveApiKey(provider)
                 if (revision != suggestionsRevision || !isCurrentAIContext(requestContext)) return@launch
                 var emittedSuggestion = false
-                val stream = script?.lines() ?: aiService.streamSuggestions(
+                val stream = script ?: aiService.streamSuggestions(
                     provider, key, modelId, requestTheme, requestLyrics, context.targetLine,
                     requestRhymeType, requestScheme, context.currentLetter, context.currentSection,
-                    requestComplexity, wholeSong, sectionRef, requestLyrics, cursorLine
+                    requestComplexity, useWholeSongContext = wholeSong, sectionRef = sectionRef,
+                    fullLyrics = requestLyrics, cursorLine = cursorLine
                 )
                 stream.collect { line ->
                     if (revision != suggestionsRevision || !isCurrentAIContext(requestContext)) return@collect
@@ -2128,8 +2457,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // stays in sync. Runs on a background coroutine to avoid blocking the UI.
     // ---------------------------------------------------------------------------
 
-    fun persistEditorToggles() {
+    private fun saveSetting(message: String, save: suspend () -> Unit) {
         viewModelScope.launch {
+            recoverStorageFailure({
+                persistenceError = listOfNotNull(persistenceError, message).distinct().joinToString("\n")
+            }) { save() }
+        }
+    }
+
+    fun persistEditorToggles() {
+        saveSetting("Could not save editor settings. Try again.") {
             repo.saveEditorToggles(
                 ProjectRepository.EditorToggles(
                     useWholeSongContext = useWholeSongContext,
@@ -2172,18 +2509,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setEditorFontSize(sizeSp: Float) {
+        val size = EditorFontSize.clamped(sizeSp)
+        if (editorFontSizeSp == size) return
+        editorFontSizeSp = size
+        saveSetting("Could not save the text size. Try again.") { repo.saveEditorFontSize(size) }
+    }
+
+    fun saveOneLinerInstantAction(action: OneLinerInstantAction) {
+        if (oneLinerInstantAction == action) return
+        oneLinerInstantAction = action
+        viewModelScope.launch {
+            try {
+                repo.saveOneLinerInstantAction(action)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Failed to save One Liners instant action"
+            }
+        }
+    }
+
     fun requestRewrite(action: RewriteAction) {
         val selection = pendingRewriteRange ?: lyricsFieldValue.selection
-        val start = selection.min.coerceIn(0, lyrics.length)
-        val end = selection.max.coerceIn(0, lyrics.length)
+        var start = selection.min.coerceIn(0, lyrics.length)
+        var end = selection.max.coerceIn(0, lyrics.length)
         if (start >= end) return
+        // Leave boundary line breaks (and any whitespace-only boundary lines) in the lyrics
+        // so applying a trimmed rewrite never joins the passage to its neighbouring lines.
+        while (start < end) {
+            if (lyrics[start] == '\r' || lyrics[start] == '\n') {
+                start++
+                continue
+            }
+            var scan = start
+            while (scan < end && (lyrics[scan] == ' ' || lyrics[scan] == '\t')) scan++
+            if (scan < end && (lyrics[scan] == '\r' || lyrics[scan] == '\n')) {
+                start = scan + 1
+            } else {
+                break
+            }
+        }
+        while (end > start) {
+            if (lyrics[end - 1] == '\r' || lyrics[end - 1] == '\n') {
+                end--
+                continue
+            }
+            var scan = end
+            while (scan > start && (lyrics[scan - 1] == ' ' || lyrics[scan - 1] == '\t')) scan--
+            if (scan > start && (lyrics[scan - 1] == '\r' || lyrics[scan - 1] == '\n')) {
+                end = scan - 1
+            } else {
+                break
+            }
+        }
         val original = lyrics.substring(start, end)
         if (original.isBlank()) {
             clearPendingRewriteSelection()
             return
         }
 
-        rewriteRejectedCandidates = emptySet()
         beginRewrite(action, TextRange(start, end), original)
     }
 
@@ -2192,7 +2577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val range = rewriteRange ?: return
         val original = rewriteOriginal ?: return
         val rejectedPreview = rewritePreview?.let { setOf(it) }.orEmpty()
-        beginRewrite(action, range, original, rejectedPreview)
+        beginRewrite(action, range, original, rewriteRejectedCandidates + rejectedPreview)
     }
 
     private fun beginRewrite(
@@ -2200,22 +2585,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         range: TextRange,
         original: String,
         rejectedCandidates: Set<String> = emptySet()
-    ) {
+    ) = authorizeRewrite(::authorizeCloudAI) {
         rewriteRevision++
         rewriteJob?.cancel()
         pendingRewriteRange = null
         rewriteAction = action
         rewriteOriginal = original
         rewriteRange = range
-        rewriteRejectedCandidates = rewriteRejectedCandidates + rejectedCandidates + original
+        rewriteRejectedCandidates = rejectedCandidates + original
         rewritePreview = null
         rewriteError = null
         rewriteLoading = false
         if (selectedProvider == AIProvider.LOCAL && !localReady) {
             rewriteError = if (localModelLoading) "Wait for your local model to finish loading." else REWRITE_NEEDS_MODEL
-            return
+            return@authorizeRewrite
         }
-        if (!authorizeCloudAI("rewrite") { beginRewrite(action, range, original, rejectedCandidates) }) return
         rewriteLoading = true
         val revision = rewriteRevision
         val requestContext = editorAIContext()
@@ -2391,6 +2775,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorRange = range
         inspectorSynonyms = emptyList()
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
 
         inspectorProsody = null
         inspectorMatches = null
@@ -2419,6 +2804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         synonymsRevision++
         inspectorSynonymsJob?.cancel()
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
         inspectorSynonymsLoading = false
         if (!authorizeCloudAI("synonyms") { fetchInspectorSynonyms(word, range) }) return
         inspectorSynonymsLoading = true
@@ -2442,7 +2828,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (revision == synonymsRevision && isCurrentAIContext(requestContext)) inspectorSynonymsError = e.message ?: "Failed to load synonyms"
+                if (revision == synonymsRevision && isCurrentAIContext(requestContext)) {
+                    inspectorSynonymsError = e.message ?: "Failed to load synonyms"
+                    inspectorSynonymsRecovery = SynonymRecovery.actionFor(e)
+                }
             } finally {
                 if (revision == synonymsRevision) inspectorSynonymsLoading = false
             }
@@ -2474,6 +2863,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         triggerAutoSave()
     }
 
+    /** "Open Settings" from the Word Inspector: closes it and opens Settings on AI & Models (iOS `openSettingsFromInspector`). */
+    fun openSettingsFromInspector() {
+        dismissInspector()
+        openModelSetup()
+    }
+
     fun dismissInspector() {
         synonymsRevision++
         if (cloudAISharingRequest?.purpose == "synonyms") cancelCloudAISharing()
@@ -2486,6 +2881,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectorSynonyms = emptyList()
         inspectorSynonymsLoading = false
         inspectorSynonymsError = null
+        inspectorSynonymsRecovery = null
         pendingRewriteRange = null
     }
 
@@ -2559,6 +2955,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     openingSong = false
                     openRevision++
                     newSongOpenRevision = openRevision
+                    onReady()
                     NewSongTestHooks.beforeSelectionSave?.await()
                     // Typing (or another song opened) since the editor cleared owns the stored
                     // selection now; the empty new song's selection is stored only if untouched.
@@ -2566,7 +2963,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val committed = if (untouched) repo.saveActiveState(null, false, "", "", "") else repo.projectsFlow.first()
                     // A song started (or opened) meanwhile keeps its place in the list.
                     projects = projects.filter { it.id in pendingProjectCreationIds && committed.none { saved -> saved.id == it.id } } + committed
-                    onReady()
                 } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                     persistenceError = trashFailureMessage("open a new song", error)
                 } finally {
@@ -2598,7 +2994,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
     )
 
-    fun loadProject(requestedProject: SongProject, onReady: () -> Unit = {}) {
+    fun loadProject(requestedProject: SongProject, onReady: () -> Unit = {}) =
+        loadProjectById(requestedProject.id, onReady)
+
+    private fun loadProjectById(projectId: String, onReady: () -> Unit) {
         // The newest request owns the transition: an older one gives up its beat and must not leave the column faded.
         val request = ++openRequest
         openingSong = false
@@ -2610,7 +3009,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     showProjectsDialog = false
                     if (!settleBeforeOpen(request)) return@launch
-                    val project = repo.selectProject(requestedProject.id)
+                    val project = repo.selectProject(projectId)
                     // Overtaken while the song was read (Back, or another open): leave the editor alone.
                     if (request != openRequest) return@launch
                     dismissRewrite()
@@ -2648,6 +3047,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun moveSavedProjectToTrash(id: String, onCommitted: (Boolean) -> Unit) {
+        if (voiceMemoService.recordingProjectId == id) {
+            persistenceError = "Stop the recording before moving this song to Trash."
+            onCommitted(false)
+            return
+        }
         if (projects.none { it.id == id }) return
         if (currentProjectId == id) autoSaveJob?.cancel()
         viewModelScope.launch {
@@ -2694,6 +3098,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 onCommitted(restored)
             }
+        }
+    }
+
+    /**
+     * Song Library multi-select Delete: every song in [ids] moves to Trash in one write. [onCommitted]
+     * gets the ids that moved (empty when nothing did), so the library can offer Undo for exactly those.
+     */
+    fun moveProjectsToTrash(ids: List<String>, onCommitted: (List<String>) -> Unit = {}) {
+        if (ids.isEmpty() || restoringDraft || savingBeforeNavigation) return onCommitted(emptyList())
+        if (currentProjectId in ids) {
+            // The open song's draft is saved first. A flush that fails (or is overtaken) never runs the move,
+            // so once it settles without starting it, the library hears that nothing moved and shows the notes again.
+            var moveStarted = false
+            flushCurrentDraft {
+                moveStarted = true
+                moveSavedProjectsToTrash(ids, onCommitted)
+            }
+            viewModelScope.launch {
+                delay(50)
+                while (savingBeforeNavigation || editorHeld || restoringDraft) delay(50)
+                if (!moveStarted) onCommitted(emptyList())
+            }
+        } else {
+            moveSavedProjectsToTrash(ids, onCommitted)
+        }
+    }
+
+    private fun moveSavedProjectsToTrash(ids: List<String>, onCommitted: (List<String>) -> Unit) {
+        if (voiceMemoService.recordingProjectId?.let { it in ids } == true) {
+            persistenceError = "Stop the recording before moving this song to Trash."
+            return onCommitted(emptyList())
+        }
+        val present = ids.filter { id -> projects.any { it.id == id } }
+        if (present.isEmpty()) return onCommitted(emptyList())
+        if (currentProjectId in present) autoSaveJob?.cancel()
+        viewModelScope.launch {
+            try {
+                val committed = repo.moveProjectsToTrash(present, System.currentTimeMillis())
+                if (committed == null) {
+                    reportMissingTrashProject()
+                    onCommitted(emptyList())
+                    return@launch
+                }
+                val moved = present.filter { id -> committed.projects.none { it.id == id } }
+                pendingProjectCreationIds.removeAll(moved.toSet())
+                projects = committed.projects
+                trashedProjects = committed.trashedProjects
+                if (currentProjectId in moved) clearEditorAfterProjectDelete()
+                scheduleTrashPurge()
+                onCommitted(moved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                persistenceError = trashFailureMessage("move the song to Trash", error)
+                onCommitted(emptyList())
+            }
+        }
+    }
+
+    /** Undo for [moveProjectsToTrash]: restores each song in turn, as [restoreTrashedProject] does one. */
+    fun restoreTrashedProjects(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val remaining = ids.drop(1)
+        restoreTrashedProject(ids.first()) { restoreTrashedProjects(remaining) }
+    }
+
+    /**
+     * Song Library metadata (title, note colour, tags) for songs that need not be open. The open song's
+     * new title also goes through the editor, so its autosave never writes the old title back.
+     */
+    fun updateSongMetadata(ids: Set<String>, change: (SongProject) -> SongProject) {
+        if (ids.isEmpty() || restoringDraft) return
+        // Only a rename touches the editor: a colour or tag change leaves an unsaved typed title alone.
+        currentProjectId?.takeIf { it in ids }?.let { id ->
+            val stored = projects.firstOrNull { it.id == id } ?: return@let
+            val renamed = change(stored).title
+            if (renamed != stored.title && sanitizedTitle(renamed) != title) onTitleChanged(renamed)
+        }
+        viewModelScope.launch {
+            try {
+                val committed = repo.updateProjects(ids, System.currentTimeMillis(), change)
+                // A song started meanwhile and not yet stored keeps its place in the list.
+                projects = projects.filter { it.id in pendingProjectCreationIds && committed.none { saved -> saved.id == it.id } } + committed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                persistenceError = if (error is SameIdActiveCopiesException) "More than one song shares this identity, so nothing was changed."
+                    else trashFailureMessage("update the song", error)
+            }
+        }
+    }
+
+    fun renameSong(id: String, newTitle: String) =
+        updateSongMetadata(setOf(id)) { it.copy(title = sanitizedTitle(newTitle).trim()) }
+
+    /** Null returns the song to its own default swatch. */
+    fun setSongNoteColor(id: String, swatch: com.rhymeai.app.data.model.NoteSwatch?) =
+        updateSongMetadata(setOf(id)) { it.copy(noteColor = swatch?.hex) }
+
+    /** Adds ([add]) or removes [rawTag] on every song in [ids]; a tag that normalizes to nothing is ignored. */
+    fun setTagOnSongs(ids: Set<String>, rawTag: String, add: Boolean) {
+        val tag = com.rhymeai.app.data.model.SongTags.normalize(rawTag)
+        if (tag.isEmpty()) return
+        updateSongMetadata(ids) { song ->
+            if (add) song.copy(tags = if (tag in song.tags) song.tags else song.tags + tag)
+            else song.copy(tags = song.tags.filterNot { it == tag })
         }
     }
 
@@ -2834,6 +3344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleTrashPurge() {
         trashSchedulerJob?.cancel()
+        scheduledTrashPurgeAt = null
         trashSchedulerJob = viewModelScope.launch {
             val now = System.currentTimeMillis()
             val nextProjectExpiry = trashedProjects
@@ -2842,10 +3353,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Trashed recordings expire on their own clock; wake for whichever
             // comes first. Already-expired recordings are being purged by the
             // launch in purgeExpiredTrashedProjects, so only future expiries count.
-            val nextMemoExpiry = voiceMemoService.nextTrashedMemoExpiry()?.takeIf { it > now }
-            val nextOneLinerExpiry = runCatching { oneLinersStore.nextExpiry(now) }.getOrNull()
-            val nextDeleteAfter = listOfNotNull(nextProjectExpiry, nextMemoExpiry, nextOneLinerExpiry).minOrNull()
-                ?: return@launch
+            val nextDeleteAfter = nextTrashExpiry(
+                now, nextProjectExpiry, voiceMemoService::nextTrashedMemoExpiry, { oneLinersStore.nextExpiry(now) }
+            ) ?: return@launch
             scheduledTrashPurgeAt = nextDeleteAfter
             delay((nextDeleteAfter - now).coerceAtLeast(0L))
             trashSchedulerJob = null
@@ -2901,11 +3411,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 openRevision++
                 val attempt = ++saveAttempts
                 val savedAt = editRevision
+                onReady()
                 viewModelScope.launch {
                     try {
                         persistActiveProjectSnapshot(project, project.title, project.lyrics, project.theme, attempt)
                         markEditorSaved(savedAt)
-                        onReady()
                     } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                         reconcileFailedProjectSave(project, error, attempt)
                     }
@@ -2914,7 +3424,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun snapshotCurrentForExport(): SongProject {
+    private var pendingSongExport: Pair<ExportFormat, SongProject>? = null
+
+    fun prepareSongExport(format: ExportFormat): SongProject =
+        snapshotCurrentForExport().also { pendingSongExport = format to it }
+
+    fun finishSongExport(uri: android.net.Uri?) {
+        val pending = pendingSongExport
+        pendingSongExport = null
+        if (uri == null) return
+        if (pending == null) {
+            persistenceError = "The song export could not be resumed. Start the export again."
+            return
+        }
+        val (format, project) = pending
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    // Built before the destination is opened, so a failed PDF never leaves an empty file.
+                    val bytes = LyricsExporter.exportBytes(project, format)
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                        ?: throw java.io.IOException("Cannot open destination for writing")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                persistenceError = "Export failed. Try a different location."
+            }
+        }
+    }
+
+    private fun snapshotCurrentForExport(): SongProject {
         return SongProject(
             id = currentProjectId ?: java.util.UUID.randomUUID().toString(),
             title = title.ifBlank { "Untitled Song" },
@@ -3332,9 +3872,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveApiKey(provider: AIProvider, key: String) {
         cancelEditorAIWork()
-        apiKeyPresence = apiKeyPresence + (provider.name to key.isNotEmpty())
-        viewModelScope.launch {
-            repo.saveApiKey(provider.name, key)
+        saveSetting("Could not save the API key securely. Try again.") {
+            repo.saveKeyAndPublishPresence(provider, key) { present ->
+                apiKeyPresence = apiKeyPresence + (provider.name to present)
+            }
             cancelEditorAIWork()
         }
     }
@@ -3375,7 +3916,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedModel = models.first()
         }
         val modelId = selectedModel.id
-        viewModelScope.launch {
+        saveSetting("Could not save the provider and model. Try again.") {
             repo.saveSelectedProvider(provider.name)
             repo.saveModelId(modelId)
         }
@@ -3386,7 +3927,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             localModelService.close()
         } finally {
             com.rhymeai.app.data.recording.RecordingTransitions.beforeBytesMove = null
-            voiceMemoService.release()
+            if (VoiceMemoRecordingService.stopHandler == this::stopVoiceMemo) VoiceMemoRecordingService.stopHandler = null
+            // Teardown stops and saves a memo, never discards it; the notification stays up (and
+            // the process with it) until the save has finished.
+            val saving = voiceMemoService.release()
+            if (saving == null) {
+                VoiceMemoRecordingService.hide()
+            } else {
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                saving.invokeOnCompletion { main.post { VoiceMemoRecordingService.hide() } }
+            }
             // Stopping finishes the take's file; with the capture gone it is cleared with the other abandoned pending takes.
             oneLinerCaptures.current?.recorder?.stop()
             super.onCleared()
@@ -3396,7 +3946,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveModel(model: AIModel) {
         modelChoiceRevision++
         selectedModel = model
-        viewModelScope.launch {
+        saveSetting("Could not save the model. Try again.") {
             repo.saveModelId(model.id)
         }
     }
@@ -3458,7 +4008,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // An explicit "none" (the selected model was deleted) never falls back to another model.
         val cleared = storedSelection == NO_LOCAL_MODEL_SELECTION
         selectedLocalModelId = storedSelection?.takeIf { selectedId -> persisted.any { it.id == selectedId } }
-            ?: persisted.firstOrNull()?.id?.takeUnless { cleared }
+            ?: com.rhymeai.app.ui.components.fallbackLocalModelId(persisted, deviceTotalRamBytes)?.takeUnless { cleared }
         repo.saveSelectedLocalModelId(selectedLocalModelId ?: NO_LOCAL_MODEL_SELECTION.takeIf { cleared })
         if (selectedProvider == AIProvider.LOCAL) {
             selectedSavedLocalModel()?.let { model ->
@@ -3497,7 +4047,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         savedLocalModels = (savedLocalModels.filterNot { it.id == model.id } + model)
             .sortedBy { it.displayName.lowercase() }
-        viewModelScope.launch {
+        saveSetting("Could not save the local model settings. Try again.") {
             persistSavedLocalModels()
             LocalModelTestHooks.beforeRegistrationSelectionWrite?.await()
             // A delete may have cleared the selection meanwhile; its explicit none must stay.
@@ -3514,7 +4064,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSavedLocalModel(modelId: String) {
         val model = savedLocalModels.firstOrNull { it.id == modelId } ?: return
-        if (gemmaDeletingModel?.fileName == model.fileName) return
+        if (gemmaDeletingModel?.fileName == model.fileName || customModelDeletingId == model.id) return
         modelChoiceRevision++
         val ticket = beginLocalModelChange()
         val generation = localModelValidationGeneration
@@ -3567,7 +4117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ticket: LocalModelOperationGate.Ticket
     ) {
         selectedLocalModelId = model.id
-        viewModelScope.launch { repo.saveSelectedLocalModelId(model.id) }
+        saveSetting("Could not save the local model selection. Try again.") { repo.saveSelectedLocalModelId(model.id) }
         saveProvider(AIProvider.LOCAL)
         saveModel(AIModel.LOCAL_MODEL)
         startLocalModelLoad(file.absolutePath, ticket)
@@ -3618,8 +4168,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         if (gemmaDeletingModel?.fileName == model.fileName) return false
         val deletesAtStart = gemmaDeleteCounts[model.fileName]
+        // "Use now" is itself a choice; a provider or model applied during the check still wins.
+        val selectIfRevision = choiceRevisionAtStart ?: ++modelChoiceRevision
         if (choiceRevisionAtStart == null) {
-            modelChoiceRevision++
             LocalModelTestHooks.beforeUseValidation?.await()
         }
         val destFile = java.io.File(getApplication<android.app.Application>().filesDir, model.fileName)
@@ -3642,10 +4193,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = model.label,
             isCustom = false,
             verifiedCatalogSha256 = model.sha256,
-            select = choiceRevisionAtStart == null || choiceRevisionAtStart == modelChoiceRevision
+            select = com.rhymeai.app.ui.components.installedGemmaTakesSelection(
+                model = model,
+                totalRamBytes = deviceTotalRamBytes,
+                explicitUse = choiceRevisionAtStart == null,
+                choiceUnchanged = selectIfRevision == modelChoiceRevision
+            )
         )
         return true
     }
+
+    /** Total device RAM, read once; decides whether a finished E4B download may select itself. */
+    private val deviceTotalRamBytes: Long by lazy {
+        val manager = getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo).totalMem
+    }
+
+    // ── Settings' custom import and "Use" — run here, like the download, so closing
+    // Settings neither drops a multi-gigabyte copy nor cancels a "Use" mid-verification. ──
+    private val localModelInstall = LocalModelInstallRunner(viewModelScope)
+
+    /** True while an import copies its file or a "Use" verifies its model; no other can start. */
+    val localModelInstalling: Boolean get() = localModelInstall.busy
+
+    /** Why the last custom model import failed, until cleared or another import starts. */
+    val localModelImportError: String? get() = localModelInstall.error
+
+    /** Bumped when an import or "Use" selects its model, so an open Settings page shows it. */
+    val localModelInstallCompletions: Int get() = localModelInstall.completions
+
+    fun clearLocalModelImportError() = localModelInstall.clearError()
+
+    /** Imports a picked GGUF and selects it with the on-device provider. */
+    fun importLocalModel(uri: android.net.Uri) {
+        val app = getApplication<Application>()
+        importLocalModel(com.rhymeai.app.ui.components.contentUriModelSource(app.contentResolver, uri))
+    }
+
+    internal fun importLocalModel(source: com.rhymeai.app.ui.components.LocalModelImportSource): Boolean {
+        if (gemmaDeletingModel != null || customModelDeletingId != null) return false
+        val filesDir = getApplication<Application>().filesDir
+        return localModelInstall.start(
+            clearsError = true,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Local model file copy failed", error)
+                "Failed to load file: ${error.message}"
+            }
+        ) {
+            // An import is an explicit choice: a download finishing during the copy must not take over.
+            val choiceRevisionAtStart = ++modelChoiceRevision
+            val imported = withContext(Dispatchers.IO) {
+                com.rhymeai.app.ui.components.importLocalModelFile(source, filesDir)
+            }
+            // Settings stays usable while the copy runs: a provider or model the user applied
+            // since then wins, and the import is only added to the saved list.
+            val select = choiceRevisionAtStart == modelChoiceRevision
+            // With [select] this saves provider LOCAL and model LOCAL_MODEL along with the selection.
+            registerAndSelectLocalModel(imported.file.absolutePath, imported.displayName, isCustom = true, select = select)
+            select
+        }
+    }
+
+    /** Settings' "Use" on an installed catalog model; failures report on the download error row. */
+    internal fun useDownloadedGemmaFromSettings(model: com.rhymeai.app.ui.components.GemmaDownload): Boolean =
+        localModelInstall.start(
+            clearsError = false,
+            onFailure = { error ->
+                android.util.Log.w("RhymeAI", "Using ${model.label} failed", error)
+                gemmaDownloadError = "Failed to use ${model.label}: ${error.message}"
+                null
+            }
+        ) {
+            // Counts as a completion only when the model became the selection: Settings stays
+            // usable during the check, and a provider applied meanwhile keeps its choice.
+            useDownloadedGemma(model) &&
+                selectedProvider == AIProvider.LOCAL && selectedLocalModelId == model.fileName
+        }
 
     internal fun startGemmaDownload(model: com.rhymeai.app.ui.components.GemmaDownload) {
         if (gemmaDownloadingModel != null || gemmaDeletingModel?.fileName == model.fileName) return
@@ -3835,11 +4458,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The imported custom model being deleted; model rows, imports and downloads wait meanwhile. */
+    internal var customModelDeletingId by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Deletes an imported custom GGUF (Apple `GGUFDownloadManager.deleteCustom`): its file and its
+     * saved entry. Like a catalog delete it runs on the loader's serial path; when it was the
+     * selection the model is unloaded first and the selection is cleared to an explicit none, so
+     * no other model takes its place on its own. Failures report on the local model error row.
+     */
+    internal fun deleteCustomLocalModel(modelId: String) {
+        if (customModelDeletingId != null || gemmaDeletingModel != null || localModelInstalling) return
+        val model = savedLocalModels.firstOrNull { it.id == modelId } ?: return
+        val filesDir = getApplication<Application>().filesDir
+        val file = com.rhymeai.app.ui.components.customLocalModelFile(model, filesDir) ?: return
+        customModelDeletingId = model.id
+        localModelError = null
+        val wasSelected = selectedSavedLocalModel()?.id == model.id
+        val attempt: suspend () -> Unit = {
+            try {
+                if (wasSelected) {
+                    localModelService.unload()
+                    savedLocalModelsWriteLock.withLock {
+                        repo.saveSelectedLocalModelId(NO_LOCAL_MODEL_SELECTION)
+                        localModelPath = null
+                        selectedLocalModelId = null
+                    }
+                }
+                try {
+                    withContext(Dispatchers.IO) { com.rhymeai.app.ui.components.deleteCustomLocalModelFile(file) }
+                } finally {
+                    // The saved list follows the disk whatever happened.
+                    if (!file.exists()) {
+                        savedLocalModels = savedLocalModels.filterNot { it.id == model.id }
+                        persistSavedLocalModels()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                localModelError = "Could not delete ${model.displayName}: ${error.message}"
+            } finally {
+                customModelDeletingId = null
+            }
+        }
+        val ticket = if (wasSelected) {
+            modelChoiceRevision++
+            beginLocalModelChange()
+        } else {
+            null
+        }
+        viewModelScope.launch {
+            withContext(NonCancellable) { localModelOperations.serialized(attempt) }
+            if (ticket != null && localModelOperations.isCurrent(ticket)) localModelLoading = false
+        }
+    }
+
     fun onBackground() {
         cancelEditorAIWork(keepRewriteTarget = true)
     }
 }
-
-/** The song last open in the editor, else the most recently updated one. */
-internal fun continueSong(projects: List<SongProject>, lastOpenedId: String?): SongProject? =
-    projects.firstOrNull { it.id == lastOpenedId } ?: projects.maxByOrNull { it.updatedAt }

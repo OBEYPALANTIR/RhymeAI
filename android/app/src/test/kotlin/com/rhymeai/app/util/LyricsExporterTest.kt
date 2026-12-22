@@ -11,6 +11,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class LyricsExporterTest {
+    @Test
+    fun anEmptyPdfIsRefusedAndOtherFormatsPassThrough() {
+        val project = com.rhymeai.app.data.model.SongProject(id = "s", title = "T", lyrics = "line")
+        kotlin.test.assertFailsWith<java.io.IOException> {
+            LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.PDF) { ByteArray(0) }
+        }
+        val drawn = byteArrayOf(1, 2, 3)
+        kotlin.test.assertContentEquals(drawn, LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.PDF) { drawn })
+        kotlin.test.assertContentEquals(LyricsExporter.buildTxt(project), LyricsExporter.exportBytes(project, com.rhymeai.app.data.model.ExportFormat.TXT))
+    }
+
+    @Test
+    fun insertionHighlightMatchesApplesOpacities() {
+        kotlin.test.assertEquals(0.12f, com.rhymeai.app.ui.screens.INSERTION_FILL_ALPHA)
+        kotlin.test.assertEquals(0.45f, com.rhymeai.app.ui.screens.INSERTION_STROKE_ALPHA)
+    }
+
 
     @Test
     fun txtExportUsesUntitledFallbackAndPreservesLyrics() {
@@ -198,6 +215,47 @@ class LyricsExporterTest {
         assertEquals(
             listOf("abc", "def", "ghi", "j"),
             LyricsExporter.wrapLine("abcdefghij", 3f, charWidth)
+        )
+    }
+
+    @Test
+    fun txtExportNormalizesCrLfAndCrAndWhitespaceOnlyTitle() {
+        val project = SongProject(
+            title = "   ",
+            lyrics = "line one\r\n\r\nline two\rline three",
+            theme = ""
+        )
+
+        val txt = LyricsExporter.buildTxt(project).decodeToString()
+
+        assertEquals(
+            "Untitled\n\nline one\n\nline two\nline three",
+            txt
+        )
+    }
+
+    @Test
+    fun lrcExportNormalizesCrLfAndCrWithoutTimestampingBlankLines() {
+        val project = SongProject(
+            title = "   ",
+            lyrics = "  line one  \r\n\r\nline two\r   \r\nline three",
+            theme = ""
+        )
+
+        val lrc = LyricsExporter.buildLrc(project).decodeToString()
+
+        assertEquals(
+            "[ti:Untitled]\n" +
+                "[ar:Unknown]\n" +
+                "[al:RhymeAI]\n" +
+                "[length:00:00.00]\n" +
+                "\n" +
+                "[00:00.00]  line one\n" +
+                "\n" +
+                "[00:00.00]line two\n" +
+                "\n" +
+                "[00:00.00]line three\n",
+            lrc
         )
     }
 

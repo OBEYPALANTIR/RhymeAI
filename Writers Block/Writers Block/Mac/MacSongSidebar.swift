@@ -3,7 +3,7 @@ import SwiftUI
 import SwiftData
 
 /// The window's sidebar: New Song, the songs most recent first with the
-/// drawer's search, and the One Liners, Templates and Trash entries.
+/// drawer's search, and the One Liners, Recordings, Song Templates and Trash entries.
 struct MacSongSidebar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @EnvironmentObject private var workspace: MacWorkspaceModel
@@ -19,21 +19,31 @@ struct MacSongSidebar: View {
             Section {
                 Label("One Liners", systemImage: "text.quote")
                     .tag(SidebarItem.oneLiners)
+                    .accessibilityIdentifier("macSidebarOneLiners")
+                Label("Recordings", systemImage: "waveform")
+                    .tag(SidebarItem.recordings)
+                    .accessibilityIdentifier("macSidebarRecordings")
                 Button {
                     viewModel.showTemplatesSheet = true
                 } label: {
                     Label("Templates", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("macSidebarTemplates")
                 Label("Trash", systemImage: "trash")
                     .tag(SidebarItem.trash)
+                    .accessibilityIdentifier("macSidebarTrash")
             }
 
             Section("Songs") {
                 let songs = visibleSongs
                 if songs.isEmpty {
-                    Text(searchText.isEmpty ? "No songs yet" : "No matching songs")
-                        .foregroundStyle(appearance.palette.secondaryInk)
+                    // The songs drawer's wording; compact, as a sidebar row.
+                    if searchText.isEmpty {
+                        EmptyStateView(systemImage: "music.note", title: "No saved songs yet.", caption: "New Song starts a blank page.", compact: true)
+                    } else {
+                        EmptyStateView(systemImage: "magnifyingglass", title: "No songs match your search.", compact: true)
+                    }
                 }
                 // Keyed by the stored row: two rows can share a song id.
                 ForEach(songs, id: \.persistentModelID) { project in
@@ -45,6 +55,11 @@ struct MacSongSidebar: View {
         }
         .listStyle(.sidebar)
         .focused($listFocused)
+        .onChange(of: workspace.sidebarFocusToken) { _, _ in
+            if workspace.sidebarSelectedOpen != nil {
+                listFocused = true
+            }
+        }
         // Delete on the selected row: the right-click Move to Trash. A song the
         // search hides is never selected, so never deleted, even when it is the open one.
         .onDeleteCommand {
@@ -63,9 +78,6 @@ struct MacSongSidebar: View {
                         .padding(RhymeAITokens.Spacing.sm)
                 }
                 // The sidebar's bottom bar, as Mac source lists put their add button.
-                Rectangle()
-                    .fill(appearance.palette.outline)
-                    .frame(height: RhymeAITokens.Spacing.hairline)
                 Button {
                     newSong()
                 } label: {
@@ -81,13 +93,15 @@ struct MacSongSidebar: View {
                 .accessibilityIdentifier("macNewSong")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(appearance.palette.surfaceHigh)
+            // Frosted, so songs scrolled to the bottom blur under New Song.
+            .frostedBarSurface(edge: .bottom, tint: appearance.palette.surfaceHigh, showsDivider: true)
         }
     }
 
     private enum SidebarItem: Hashable {
         case song(PersistentIdentifier)
         case oneLiners
+        case recordings
         case trash
     }
 
@@ -98,6 +112,7 @@ struct MacSongSidebar: View {
             get: {
                 switch workspace.detail {
                 case .oneLiners: .oneLiners
+                case .recordings: .recordings
                 case .trash: .trash
                 case .editor: openRow.map { SidebarItem.song($0.persistentModelID) }
                 }
@@ -109,10 +124,13 @@ struct MacSongSidebar: View {
                     guard let project = visibleSongs.first(where: { $0.persistentModelID == row }) else { return }
                     // A refused open keeps the old song, which Delete would then trash.
                     if workspace.openSong(project, in: viewModel, bySidebarSelection: true) {
-                        listFocused = true
+                        workspace.sidebarFocusToken = UUID()
                     }
                 case .oneLiners:
-                    workspace.detail = .oneLiners
+                    guard workspace.detail != .oneLiners else { break }
+                    OneLinerRouter.shared.request(.open)
+                case .recordings:
+                    workspace.detail = .recordings
                 case .trash:
                     workspace.detail = .trash
                 case nil:

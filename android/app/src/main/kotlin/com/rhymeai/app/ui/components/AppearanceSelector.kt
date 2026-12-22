@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +37,7 @@ internal fun AppearanceSelector(
             onSelect = { onAppearanceChange(AppAppearance.entries[it]) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(49.dp)
+                .heightIn(min = 49.dp)
                 .testTag("appearanceSelector")
                 .semantics { stateDescription = currentAppearance.displayName }
         )

@@ -11,6 +11,8 @@ final class MacWorkspaceModel: ObservableObject {
         /// The open song, or the empty state when none is open.
         case editor
         case oneLiners
+        /// Every song's recordings, by song.
+        case recordings
         case trash
     }
 
@@ -64,6 +66,9 @@ final class MacWorkspaceModel: ObservableObject {
     /// open issues a new token, so it never matches and the lyrics take the focus.
     /// The editor pane clears it as it leaves, so only its first build keeps the list.
     var sidebarSelectedOpen: EditorViewModel.EditorOpen?
+    /// Bumped when a sidebar row selection opens a song so the sidebar takes
+    /// keyboard focus after any detail-pane swap finishes.
+    @Published var sidebarFocusToken = UUID()
 
     /// Shows the song in the editor pane, opening that stored row unless the editor
     /// was loaded from it. False when the open song could not be kept, so the view model stayed on it.
@@ -76,6 +81,19 @@ final class MacWorkspaceModel: ObservableObject {
         let opened = viewModel.loadedProjectRow == project.persistentModelID && !viewModel.showWelcome
         sidebarSelectedOpen = bySidebarSelection && opened ? viewModel.editorOpen : nil
         return opened
+    }
+
+    /// Opens the song with this id (the recording bar's Open Song): the row the
+    /// editor holds when it is that song, else the most recently updated copy.
+    /// False when no stored song has the id, or the open song could not be kept.
+    @discardableResult
+    func openSong(id: String, in viewModel: EditorViewModel) -> Bool {
+        guard let context = viewModel.modelContext,
+              let rows = try? context.fetch(FetchDescriptor<SongProject>()) else { return false }
+        let matching = rows.filter { $0.id == id }
+        guard let project = matching.first(where: { $0.persistentModelID == viewModel.loadedProjectRow })
+            ?? matching.max(by: { $0.updatedAt < $1.updatedAt }) else { return false }
+        return openSong(project, in: viewModel)
     }
 
     /// File › Save: writes the open song now. When it cannot, says why.
@@ -111,7 +129,7 @@ final class MacWorkspaceModel: ObservableObject {
     }
 
     func importDroppedFiles(_ urls: [URL], into viewModel: EditorViewModel) -> Bool {
-        switch MacDropRoute.route(urls, songOpen: songOpen(in: viewModel)) {
+        switch EditorDropRoute.route(urls, songOpen: songOpen(in: viewModel)) {
         case .songs(let songs):
             let routed = Set(songs)
             importSongs(uniqueDropFiles(songs), into: viewModel, skippedDropFiles: urls.filter { !routed.contains($0) })
@@ -251,6 +269,8 @@ struct MacCommandState: Equatable {
     var canCancelGeneration = false
     var canRewrite = false
     var canInspectWord = false
+    /// Song › Keep Selection: the iOS song menu's, while the selection holds words.
+    var canKeepSelection = false
 
     var canInsertSection = false
 
@@ -276,25 +296,7 @@ struct MacCommandState: Equatable {
         canRewrite = LyricsContextMenuItem.hasText(viewModel.lyrics, in: viewModel.selectedRange) && !rewriting
         canInsertSection = !rewriting
         canInspectWord = viewModel.singleWordSelection != nil && !rewriting
-    }
-}
-
-/// Where files dropped on the window go.
-enum MacDropRoute: Equatable {
-    /// RhymeAI song exports, each opened as a song.
-    case songs([URL])
-    /// Audio for the open song's recordings.
-    case recordings([URL])
-    case none
-
-    static let audioExtensions: Set<String> = ["m4a", "mp3", "wav", "aac"]
-
-    static func route(_ urls: [URL], songOpen: Bool) -> MacDropRoute {
-        let songs = urls.filter { $0.pathExtension.lowercased() == "json" }
-        if !songs.isEmpty { return .songs(songs) }
-        let audio = urls.filter { audioExtensions.contains($0.pathExtension.lowercased()) }
-        guard songOpen, !audio.isEmpty else { return .none }
-        return .recordings(audio)
+        canKeepSelection = LyricsContextMenuItem.hasText(viewModel.lyrics, in: viewModel.selectedRange) && !rewriting
     }
 }
 
@@ -339,19 +341,29 @@ enum LyricsContextMenuItem: Equatable {
         return !ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// The word around a UTF-16 index, by the Word Inspector's word rule.
+    /// The apostrophes `EditorViewModel.singleWord` keeps inside a word: straight,
+    /// Smart Punctuation's U+2019, and the modifier letter U+02BC.
+    static let wordApostrophes: Set<Character> = ["'", "\u{2019}", "\u{02BC}"]
+
+    /// The word around a UTF-16 index, by the Word Inspector's word rule: whole
+    /// characters (an accent typed as a combining mark, a letter outside the
+    /// Basic Multilingual Plane) that are letters or one of its apostrophes.
     static func word(in lyrics: String, at index: Int) -> (word: String, range: NSRange)? {
         let ns = lyrics as NSString
         guard index >= 0, index < ns.length else { return nil }
-        func isWordUnit(_ i: Int) -> Bool {
-            guard let scalar = Unicode.Scalar(ns.character(at: i)) else { return false }
-            return scalar == "'" || CharacterSet.letters.contains(scalar)
+        /// The UTF-16 range of the character at `i`, when it belongs in a word.
+        func wordCharacter(at i: Int) -> NSRange? {
+            let range = ns.rangeOfComposedCharacterSequence(at: i)
+            let text = ns.substring(with: range)
+            guard text.count == 1, let character = text.first,
+                  character.isLetter || wordApostrophes.contains(character) else { return nil }
+            return range
         }
-        guard isWordUnit(index) else { return nil }
-        var start = index
-        while start > 0, isWordUnit(start - 1) { start -= 1 }
-        var end = index + 1
-        while end < ns.length, isWordUnit(end) { end += 1 }
+        guard let clicked = wordCharacter(at: index) else { return nil }
+        var start = clicked.location
+        while start > 0, let previous = wordCharacter(at: start - 1) { start = previous.location }
+        var end = NSMaxRange(clicked)
+        while end < ns.length, let next = wordCharacter(at: end) { end = NSMaxRange(next) }
         return EditorViewModel.singleWord(in: lyrics, range: NSRange(location: start, length: end - start))
     }
 }

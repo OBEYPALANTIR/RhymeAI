@@ -1,26 +1,34 @@
 package com.rhymeai.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -49,6 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rhymeai.app.data.model.ExportFormat
 import com.rhymeai.app.ui.theme.DesignTokens
+import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.raisedSurface
 import com.rhymeai.app.ui.theme.appWritingSurface
@@ -59,6 +68,7 @@ fun ExportSheet(
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val animationsEnabled = LocalAnimationsEnabled.current
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
     var isClosing by remember { mutableStateOf(false) }
     var pendingPick by remember { mutableStateOf<ExportFormat?>(null) }
@@ -87,11 +97,12 @@ fun ExportSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
                 .padding(horizontal = DesignTokens.Spacing.lg)
         ) {
             AnimatedVisibility(
                 visibleState = visibility,
-                enter = fadeIn(
+                enter = if (animationsEnabled) fadeIn(
                     animationSpec = tween(
                         durationMillis = DesignTokens.Motion.standardMillis,
                         easing = DesignTokens.Motion.emphasizedEasing
@@ -102,8 +113,8 @@ fun ExportSheet(
                         easing = DesignTokens.Motion.emphasizedEasing
                     ),
                     initialOffsetY = { it }
-                ),
-                exit = fadeOut(
+                ) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(
                     animationSpec = tween(
                         durationMillis = DesignTokens.Motion.dismissMillis,
                         easing = DesignTokens.Motion.exitEasing
@@ -114,7 +125,7 @@ fun ExportSheet(
                         easing = DesignTokens.Motion.exitEasing
                     ),
                     targetOffsetY = { it }
-                ),
+                ) else ExitTransition.None,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
             ) {
@@ -125,6 +136,7 @@ fun ExportSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 560.dp)
                             .clip(RoundedCornerShape(DesignTokens.Radius.xxl))
                             .appWritingSurface()
                             .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.xxl))
@@ -136,6 +148,7 @@ fun ExportSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                             ) {
@@ -157,23 +170,21 @@ fun ExportSheet(
                             }
                         }
 
-                        Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                        Text(
-                            "Pick a format. Save anywhere — Drive, Files, local — via the system picker.",
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            lineHeight = 16.sp
-                        )
-
-                        Spacer(Modifier.height(DesignTokens.Spacing.lg))
-
-                        ExportFormat.entries.forEach { format ->
-                            FormatRow(
-                                format = format,
-                                icon = iconFor(format),
-                                onClick = { requestDismiss(format) }
+                        Column(
+                            modifier = Modifier.weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = DesignTokens.Spacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
+                        ) {
+                            Text(
+                                "Pick a format. Save anywhere — Drive, Files, local — via the system picker.",
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 16.sp
                             )
-                            Spacer(Modifier.height(DesignTokens.Spacing.sm))
+                            ExportFormat.entries.forEach { format ->
+                                FormatRow(format, iconFor(format), onClick = { requestDismiss(format) })
+                            }
                         }
                     }
                 }
@@ -190,7 +201,6 @@ private fun FormatRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(DesignTokens.Radius.lg)
-    // An option card on the raised step: tone, no resting border.
     OutlinedButton(
         onClick = onClick,
         modifier = Modifier
@@ -198,7 +208,7 @@ private fun FormatRow(
             .heightIn(min = 64.dp)
             .raisedSurface(SurfaceLevel.Raised, shape),
         shape = shape,
-        border = null
+        border = BorderStroke(1.dp, colorScheme.outline)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

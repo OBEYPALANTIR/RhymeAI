@@ -5,10 +5,22 @@
     so a restored copy is undecryptable noise — and on Android 9 and below the
     backup transport is less protected. Project data (DataStore) stays included
     so lyrics survive device migration.
+
+    The downloadable Gemma models (several GB each, in filesDir) are excluded
+    from cloud backup: Auto Backup stops backing up the whole app once its data
+    passes the 25 MB cloud quota, so a downloaded model would silently end the
+    cloud backup of every song. A restored device just downloads the model
+    again (restoreSavedLocalModels drops entries whose file is missing). iOS
+    excludes the same files from backup (GGUFDownloadManager isExcludedFromBackup).
+    Keep this list in step with GEMMA_DOWNLOADS; BackupRulesTest checks it.
+    Device-to-device transfer has no quota, so models still move to a new phone.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="rhymeai_secure_keys.xml" />
+        <exclude domain="file" path="gemma-4-E2B-it-rhymeai-Q4_K_M.gguf" />
+        <exclude domain="file" path="gemma-4-E4B-it-rhymeai-Q4_K_M.gguf" />
+        <exclude domain="file" path="local_model.gguf" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="rhymeai_secure_keys.xml" />

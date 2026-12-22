@@ -344,6 +344,29 @@ struct OneLinersStoreTests {
     }
 
     @Test
+    func sendingToTheLastOpenSongFromTheLibraryAppendsALine() throws {
+        let container = try Self.makeContainer()
+        let store = OneLinersStore(context: container.mainContext, snapshotURL: Self.snapshotURL)
+        let song = SongProject(title: "Night Train", lyrics: "first line\nlast line")
+        container.mainContext.insert(song)
+        try container.mainContext.save()
+        let editor = EditorViewModel()
+        editor.modelContext = container.mainContext
+        editor.loadProject(song)
+        editor.cursorPosition = ("first line" as NSString).length
+        editor.goToStartMenu()
+        try #require(editor.showWelcome && editor.currentProjectId == song.id)
+
+        let line = try store.add(text: "new last line")
+        try store.sendToSong(line, project: song, editor: editor)
+
+        #expect(try Self.savedSong(song.id, in: container)?.lyrics == "first line\nlast line\nnew last line")
+        #expect(line.usedInProjectId == song.id)
+        editor.loadProject(song)
+        #expect(editor.lyrics == "first line\nlast line\nnew last line")
+    }
+
+    @Test
     func aFailedSaveOfTheOpenSongPutsTheSongAndTheMarkerBack() throws {
         // Given
         let container = try Self.makeContainer()

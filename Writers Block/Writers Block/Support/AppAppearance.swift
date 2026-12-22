@@ -33,8 +33,14 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         self == .graphite
     }
 
-    var analysisRhymeHexValues: [UInt32] {
-        if usesDarkAnalysisPalette {
+    // The one source of the editor's rhyme-family and syllable colours: the lyric
+    // highlighter, the help legend and the suggestion highlight all read these.
+    var analysisRhymeHexValues: [UInt32] { Self.analysisRhymeHexValues(dark: usesDarkAnalysisPalette) }
+
+    var analysisSyllableHexValues: [UInt32] { Self.analysisSyllableHexValues(dark: usesDarkAnalysisPalette) }
+
+    nonisolated static func analysisRhymeHexValues(dark: Bool) -> [UInt32] {
+        if dark {
             return [
                 0xFCA5A5, 0xFCD34D, 0x86EFAC, 0x7DD3FC,
                 0xC4B5FD, 0xF9A8D4, 0xFDBA74, 0x67E8F9,
@@ -44,21 +50,37 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         return [
             0xB91C1C, 0x92400E, 0x166534, 0x0369A1,
             0x6D28D9, 0xBE185D, 0x9A3412, 0x155E75,
-            0x047857, 0x7E22CE, 0x854D0E, 0x3F6212,
+            0x056D4E, 0x7E22CE, 0x854D0E, 0x3F6212,
         ]
     }
 
-    var analysisSyllableHexValues: [UInt32] {
-        if usesDarkAnalysisPalette {
+    /// 1, 2, 3 and 4+ syllables.
+    nonisolated static func analysisSyllableHexValues(dark: Bool) -> [UInt32] {
+        if dark {
             return [0x6EE7B7, 0x93C5FD, 0xD8B4FE, 0xFDA4AF]
         }
-        return [0x047857, 0x0369A1, 0x7E22CE, 0xB91C1C]
+        return [0x056D4E, 0x0369A1, 0x7E22CE, 0xB91C1C]
     }
 
-    var editorWordCountHexValue: UInt32 { analysisSyllableHexValues[0] }
-    var editorSyllableCountHexValue: UInt32 { analysisSyllableHexValues[3] }
+    nonisolated static func analysisSyllableHexValue(for count: Int, dark: Bool) -> UInt32 {
+        let values = analysisSyllableHexValues(dark: dark)
+        return values[min(max(count, 1), values.count) - 1]
+    }
+
+    /// A rhyme family's colour, stable across launches: Swift's `hashValue` is
+    /// per-process seeded, so FNV-1a over the key's UTF-8 bytes picks the slot.
+    nonisolated static func analysisRhymeHexValue(forFamilyKey key: String, dark: Bool) -> UInt32 {
+        let values = analysisRhymeHexValues(dark: dark)
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return values[Int(hash % UInt64(values.count))]
+    }
 
     var statusSuccessHexValue: UInt32 { usesDarkAnalysisPalette ? 0x6EE7B7 : 0x047857 }
+    var statusOnSuccessHexValue: UInt32 { usesDarkAnalysisPalette ? 0x003824 : 0xFFFFFF }
     var statusWarningHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFFB95B : 0x92400E }
     var statusErrorHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFFB4AB : 0xB3261E }
     var statusRecordingHexValue: UInt32 { usesDarkAnalysisPalette ? 0xFF8A80 : 0xB3261E }
@@ -101,6 +123,19 @@ enum AppAppearanceStyle: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
+    /// Calibrated lyric selection fill so primary ink and all rhyme/syllable
+    /// colors retain >= 4.5:1 contrast on selected text (matches Android).
+    var lyricSelectionHexValue: UInt32 {
+        switch self {
+        case .ink:
+            0xEDEDE7
+        case .paper:
+            0xE9E1CF
+        case .graphite:
+            0x41413D
+        }
+    }
+
     var palette: AppAppearancePalette {
         switch self {
         case .ink:
@@ -137,13 +172,16 @@ struct AppAppearancePalette {
     let caret: Color
     let placeholder: Color
     let selectionTint: Color
+    let lyricSelectionTint: Color
     let scrim: Color
     let success: Color
+    let onSuccess: Color
     let warning: Color
     let error: Color
     let recording: Color
     /// Shadow tint: the ink on the light appearances; black on Graphite, where a cream shadow would read as a glow.
     let shadowInk: Color
+    let isDark: Bool
 
     /// Toggle tint: the switch track on iOS; the Mac's checkboxes keep the action colour.
     var toggleTint: Color {
@@ -171,12 +209,15 @@ struct AppAppearancePalette {
         caret: Color(hex: 0x050505),
         placeholder: Color(hex: AppAppearanceStyle.ink.placeholderHexValue),
         selectionTint: Color(hex: 0xDADAD2),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.ink.lyricSelectionHexValue),
         scrim: Color(hex: 0x050505).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.ink.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.ink.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.ink.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.ink.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.ink.statusRecordingHexValue),
-        shadowInk: Color(hex: 0x050505)
+        shadowInk: Color(hex: 0x050505),
+        isDark: false
     )
 
     fileprivate static let paper = AppAppearancePalette(
@@ -196,12 +237,15 @@ struct AppAppearancePalette {
         caret: Color(hex: 0x302E2A),
         placeholder: Color(hex: AppAppearanceStyle.paper.placeholderHexValue),
         selectionTint: Color(hex: 0xD8CDB4),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.paper.lyricSelectionHexValue),
         scrim: Color(hex: 0x302E2A).opacity(0.42),
         success: Color(hex: AppAppearanceStyle.paper.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.paper.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.paper.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.paper.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.paper.statusRecordingHexValue),
-        shadowInk: Color(hex: 0x302E2A)
+        shadowInk: Color(hex: 0x302E2A),
+        isDark: false
     )
 
     fileprivate static let graphite = AppAppearancePalette(
@@ -221,12 +265,15 @@ struct AppAppearancePalette {
         caret: Color(hex: 0xF6F2E8),
         placeholder: Color(hex: AppAppearanceStyle.graphite.placeholderHexValue),
         selectionTint: Color(hex: 0x41413D),
+        lyricSelectionTint: Color(hex: AppAppearanceStyle.graphite.lyricSelectionHexValue),
         scrim: Color.black.opacity(0.55),
         success: Color(hex: AppAppearanceStyle.graphite.statusSuccessHexValue),
+        onSuccess: Color(hex: AppAppearanceStyle.graphite.statusOnSuccessHexValue),
         warning: Color(hex: AppAppearanceStyle.graphite.statusWarningHexValue),
         error: Color(hex: AppAppearanceStyle.graphite.statusErrorHexValue),
         recording: Color(hex: AppAppearanceStyle.graphite.statusRecordingHexValue),
-        shadowInk: Color.black
+        shadowInk: Color.black,
+        isDark: true
     )
 }
 
@@ -283,8 +330,6 @@ private struct AppearanceTexture: View, Equatable {
 
         ZStack {
             if appearance == .paper {
-                CachedAppearanceTextureShape(appearance: appearance, layer: .paperRules)
-                    .stroke(palette.primaryInk.opacity(0.055), lineWidth: 1)
                 // A faint edge vignette, like light falling off a sheet.
                 EllipticalGradient(
                     colors: [.clear, palette.primaryInk.opacity(0.02)],
@@ -318,7 +363,6 @@ private struct AppearanceTexture: View, Equatable {
 }
 
 enum AppearanceTextureLayer: Hashable {
-    case paperRules
     case grain
 }
 
@@ -337,23 +381,26 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
     private struct Key: Hashable {
         let appearance: AppAppearanceStyle
         let layer: AppearanceTextureLayer
-        let xBits: UInt64
-        let yBits: UInt64
-        let widthBits: UInt64
-        let heightBits: UInt64
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
 
         init(appearance: AppAppearanceStyle, layer: AppearanceTextureLayer, rect: CGRect) {
             self.appearance = appearance
             self.layer = layer
-            xBits = Double(rect.origin.x).bitPattern
-            yBits = Double(rect.origin.y).bitPattern
-            widthBits = Double(rect.width).bitPattern
-            heightBits = Double(rect.height).bitPattern
+            x = rect.origin.x.rounded()
+            y = rect.origin.y.rounded()
+            width = rect.width.rounded()
+            height = rect.height.rounded()
         }
+
+        var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
     }
 
     private let lock = NSLock()
     private var paths: [Key: CGPath] = [:]
+    private var order: [Key] = []
     private var generationCount = 0
     private static let capacity = 24
 
@@ -363,16 +410,19 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        if let cached = paths[key] {
+        if let index = order.firstIndex(of: key), let cached = paths[key] {
+            order.remove(at: index)
+            order.append(key)
             return cached
         }
 
         if paths.count >= Self.capacity {
-            paths.removeAll(keepingCapacity: true)
+            paths.removeValue(forKey: order.removeFirst())
         }
 
-        let path = Self.makePath(appearance: appearance, layer: layer, in: rect)
+        let path = Self.makePath(appearance: appearance, layer: layer, in: key.rect)
         paths[key] = path
+        order.append(key)
         generationCount += 1
         return path
     }
@@ -387,29 +437,15 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         paths.removeAll(keepingCapacity: true)
+        order.removeAll(keepingCapacity: true)
         generationCount = 0
     }
 
     private static func makePath(appearance: AppAppearanceStyle, layer: AppearanceTextureLayer, in rect: CGRect) -> CGPath {
         switch layer {
-        case .paperRules:
-            paperRulesPath(in: rect)
         case .grain:
             grainPath(appearance: appearance, in: rect)
         }
-    }
-
-    private static func paperRulesPath(in rect: CGRect) -> CGPath {
-        let path = CGMutablePath()
-        var y: CGFloat = 28
-
-        while y < rect.height {
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY + y))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + y))
-            y += 28
-        }
-
-        return path
     }
 
     /// Short diagonal marks, one per cell of a 16pt-row grid (22pt columns,
@@ -459,7 +495,7 @@ final class AppearanceTexturePathCache: @unchecked Sendable {
 }
 
 extension Color {
-    init(hex: UInt32) {
+    nonisolated init(hex: UInt32) {
         self.init(
             .sRGB,
             red: Double((hex >> 16) & 0xFF) / 255,

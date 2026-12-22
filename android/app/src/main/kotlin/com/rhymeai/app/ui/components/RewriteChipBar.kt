@@ -4,14 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -23,8 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.data.model.RewriteAction
@@ -37,13 +39,15 @@ fun RewriteChipBar(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(DesignTokens.Radius.sheet)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .testTag("rewriteChipBar")
-            .background(colorScheme.surfaceContainerHigh, RoundedCornerShape(DesignTokens.Radius.sheet))
-            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(DesignTokens.Radius.sheet))
+            .background(colorScheme.surfaceContainerHigh, shape)
+            .border(1.dp, colorScheme.outlineVariant, shape)
             .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.sm)
+            .horizontalScroll(rememberScrollState())
             .heightIn(min = DesignTokens.Touch.minTarget + DesignTokens.Spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
@@ -56,11 +60,11 @@ fun RewriteChipBar(
                 modifier = Modifier
                     .size(DesignTokens.Touch.minTarget)
                     .testTag("inspectAction")
-                    .clickable(onClick = onInspect),
+                    .clickable(role = Role.Button, onClick = onInspect),
                 shape = RoundedCornerShape(DesignTokens.Radius.pill),
-                color = colorScheme.primary.copy(alpha = 0.12f),
+                color = colorScheme.surfaceContainerLow,
                 contentColor = colorScheme.primary,
-                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.3f))
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -75,8 +79,7 @@ fun RewriteChipBar(
         RewriteAction.entries.forEach { action ->
             RewriteActionButton(
                 action = action,
-                onClick = { onAction(action) },
-                modifier = Modifier.weight(1f)
+                onClick = { onAction(action) }
             )
         }
     }
@@ -85,31 +88,27 @@ fun RewriteChipBar(
 @Composable
 private fun RewriteActionButton(
     action: RewriteAction,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier
-            .height(DesignTokens.Touch.minTarget)
-            .clickable(onClick = onClick),
+        modifier = Modifier
+            .sizeIn(minWidth = DesignTokens.Touch.minTarget, minHeight = DesignTokens.Touch.minTarget)
+            .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(DesignTokens.Radius.pill),
-        color = colorScheme.primary.copy(alpha = 0.12f),
+        color = colorScheme.surfaceContainerLow,
         contentColor = colorScheme.primary,
-        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.3f))
+        border = BorderStroke(1.dp, colorScheme.outline)
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DesignTokens.Spacing.xs),
+            modifier = Modifier.padding(horizontal = DesignTokens.Spacing.md),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = action.label,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
         }
     }

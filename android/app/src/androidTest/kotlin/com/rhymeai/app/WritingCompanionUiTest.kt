@@ -53,7 +53,7 @@ class WritingCompanionUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario!!.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         waitUntil { vm.appearanceLoaded }
-        composeRule.onNodeWithText("New Song", useUnmergedTree = true).performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.waitForIdle()
     }
 
@@ -226,6 +226,10 @@ class WritingCompanionUiTest {
         composeRule.onNode(hasText("Set up model") and bar).assertIsDisplayed().performClick()
         composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         onMain { assertTrue(vm.showSettingsDialog && vm.settingsOpensAiSetup) }
+        composeRule.onNodeWithText("AI & Models").assertIsDisplayed()
+        composeRule.onNodeWithTag("appearanceSelector").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithTag("appearanceSelector").assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -276,13 +280,13 @@ class WritingCompanionUiTest {
         onMain { vm.requestRewrite(RewriteAction.REPHRASE) }
         composeRule.onNode(hasText("Set up model") and hasAnyAncestor(hasTestTag("inlineRewriteReviewBar"))).performClick()
         composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
-        // Apply stops in-flight AI work; it must not drop the selection the writer came to rewrite.
+        // A provider choice applies at once and stops in-flight AI work; it must not drop the selection
+        // the writer came to rewrite.
         val choicesBefore = vm.modelChoiceRevision
-        composeRule.onNodeWithTag("applyAISettings").performScrollTo().performClick()
-        waitUntil { vm.modelChoiceRevision > choicesBefore }
-        composeRule.waitUntil(8_000) {
-            composeRule.onAllNodes(hasTestTag("applyAISettings") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.onNode(hasText(AIProvider.GEMINI.displayName) and hasClickAction()).performScrollTo().performClick()
+        waitUntil { vm.modelChoiceRevision > choicesBefore && vm.selectedProvider == AIProvider.GEMINI }
+        composeRule.onNode(hasText(AIProvider.LOCAL.displayName) and hasClickAction()).performScrollTo().performClick()
+        waitUntil { vm.selectedProvider == AIProvider.LOCAL }
         androidx.test.espresso.Espresso.pressBack()
         waitUntil { !vm.showSettingsDialog }
         composeRule.onNodeWithTag("rewriteChipBar").assertIsDisplayed()

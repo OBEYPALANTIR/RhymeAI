@@ -92,16 +92,22 @@ class LlamaHelper(
         llama.prepareCompletion(context)
         completionJob = scope.launch {
             sharedFlow.tryEmit(LLMEvent.Started(prompt))
-            if (imagePath == null) {
-                llama.launchCompletion(id = context, params = params)
-            } else {
-                contentResolver.openFileDescriptor(Uri.parse(imagePath), "r")?.use { image ->
-                    params["image_fds"] = listOf(image.fd)
+            try {
+                if (imagePath == null) {
                     llama.launchCompletion(id = context, params = params)
-                } ?: throw IllegalArgumentException("Cannot open image URI")
+                } else {
+                    contentResolver.openFileDescriptor(Uri.parse(imagePath), "r")?.use { image ->
+                        params["image_fds"] = listOf(image.fd)
+                        llama.launchCompletion(id = context, params = params)
+                    } ?: throw IllegalArgumentException("Cannot open image URI")
+                }
+                val duration = System.currentTimeMillis() - startTime
+                sharedFlow.tryEmit(LLMEvent.Done(allText, tokenCount, duration))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                sharedFlow.tryEmit(LLMEvent.Error(error.message ?: "Local model completion failed"))
             }
-            val duration = System.currentTimeMillis() - startTime
-            sharedFlow.tryEmit(LLMEvent.Done(allText, tokenCount, duration))
         }
     }
 

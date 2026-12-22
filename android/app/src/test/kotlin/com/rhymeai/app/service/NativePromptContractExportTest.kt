@@ -4,6 +4,7 @@ import com.rhymeai.app.data.model.RewriteAction
 import com.rhymeai.app.data.model.RhymeComplexity
 import com.rhymeai.app.data.model.RhymeType
 import com.rhymeai.app.data.model.SongSection
+import com.rhymeai.app.util.SectionMap
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -62,7 +63,8 @@ class NativePromptContractExportTest {
                     currentLetter = "A",
                     currentSection = SongSection.VERSE,
                     complexity = RhymeComplexity.MODERATE,
-                    useWholeSongContext = false
+                    useWholeSongContext = false,
+                    sectionRef = SectionMap.parse(lyrics).sectionAt(lyrics.count { it == '\n' })
                 ),
                 renderedText = service.buildLocalPrompt(
                     theme = "late-night resolve",
@@ -73,7 +75,8 @@ class NativePromptContractExportTest {
                     currentLetter = "A",
                     currentSection = SongSection.VERSE,
                     complexity = RhymeComplexity.MODERATE,
-                    useWholeSongContext = false
+                    useWholeSongContext = false,
+                    sectionRef = SectionMap.parse(lyrics).sectionAt(lyrics.count { it == '\n' })
                 )
             ),
             contract(
@@ -178,10 +181,14 @@ class NativePromptContractExportTest {
                     val section = SongSection.valueOf(controls.getValue("currentSection").jsonPrimitive.content)
                     val complexity = RhymeComplexity.valueOf(controls.getValue("complexity").jsonPrimitive.content)
                     val wholeSong = controls.getValue("useWholeSongContext").jsonPrimitive.boolean
+                    val cursor = localContext["cursorLine"]?.jsonPrimitive?.int ?: lyrics.count { it == '\n' }
+                    val ref = SectionMap.parse(lyrics).sectionAt(cursor)
                     service.buildLocalSuggestionUserPrompt(
-                        theme, lyrics, target, rhymeType, rhymeScheme, currentLetter, section, complexity, wholeSong
+                        theme, lyrics, target, rhymeType, rhymeScheme, currentLetter, section, complexity, wholeSong,
+                        cursorLine = cursor, sectionRef = ref
                     ) to service.buildLocalPrompt(
-                        theme, lyrics, target, rhymeType, rhymeScheme, currentLetter, section, complexity, wholeSong
+                        theme, lyrics, target, rhymeType, rhymeScheme, currentLetter, section, complexity, wholeSong,
+                        cursorLine = cursor, sectionRef = ref
                     )
                 }
                 "rewrite_passage", "rewrite_word" -> {
@@ -193,10 +200,11 @@ class NativePromptContractExportTest {
                     val selectionStart = lyrics.indexOf(selection).takeIf { it >= 0 }
                     val rejected = controls["rejectedCandidates"]?.jsonArray
                         ?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
+                    val wholeSong = controls["useWholeSongContext"]?.jsonPrimitive?.boolean ?: false
                     service.buildLocalRewriteUserPrompt(
-                        action, lyrics, selection, section, selectionStart, rejected
+                        action, lyrics, selection, section, selectionStart, rejected, wholeSong
                     ) to service.buildLocalRewritePrompt(
-                        action, lyrics, selection, section, selectionStart, rejected
+                        action, lyrics, selection, section, selectionStart, rejected, wholeSong
                     )
                 }
                 "synonyms" -> {
@@ -274,7 +282,7 @@ class NativePromptContractExportTest {
                     put("parseSpecial", true)
                 })
             })
-            put("generation", generation())
+            put("generation", generation(requestKind))
             put("runtime", buildJsonObject {
                 put("target", System.getenv("RHYME_NATIVE_TARGET") ?: "Android contract export")
                 put("osVersion", System.getenv("RHYME_NATIVE_OS_VERSION") ?: "not-run")
@@ -285,7 +293,7 @@ class NativePromptContractExportTest {
         }
     }
 
-    private fun generation(): JsonObject = buildJsonObject {
+    private fun generation(requestKind: String): JsonObject = buildJsonObject {
         put("engine", buildJsonObject {
             put("name", "llama.cpp via vendored kotlinllamacpp")
             put("version", LOCAL_MODEL_ENGINE_VERSION)
@@ -298,18 +306,28 @@ class NativePromptContractExportTest {
                     put("p", LocalModelService.TOP_P)
                     put("minimumKeep", 1)
                 }))
+                add(algorithm("minP", buildJsonObject {
+                    put("p", LocalModelService.MIN_P)
+                    put("minimumKeep", 1)
+                }))
                 add(algorithm("temperature", buildJsonObject { put("value", LocalModelService.TEMPERATURE) }))
                 add(algorithm("distribution", buildJsonObject {}))
             })
             put("seed", buildJsonObject {
-                put("policy", "engineDefault")
-                put("value", LocalModelService.SEED)
+                put("policy", "randomPerRequest")
+                put("value", JsonNull)
             })
         })
         put("termination", buildJsonObject {
             put("stopOnEog", !LocalModelService.IGNORE_EOS)
             put("stopSequences", JsonArray(emptyList()))
-            put("maximumOutputTokens", JsonNull)
+            put("maximumOutputTokens", when (requestKind) {
+                "suggestions" -> LocalModelService.SUGGESTION_TOKENS
+                "rewrite_passage" -> LocalModelService.PASSAGE_TOKENS
+                "rewrite_word" -> LocalModelService.WORD_TOKENS
+                "synonyms" -> LocalModelService.SYNONYM_TOKENS
+                else -> error("Unknown request kind: $requestKind")
+            })
             put("maximumResponseLength", LocalModelService.MAX_RESPONSE_CHARS)
             put("responseLengthUnit", "utf16CodeUnits")
             put("deadlineMs", LocalModelService.GENERATION_TIMEOUT_MS)

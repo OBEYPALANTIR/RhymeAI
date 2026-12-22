@@ -582,11 +582,12 @@ def find_rhymes(word, perfect_limit=60, near_limit=30, multi_limit=30,
 
 
 def line_end_word(line):
-    """RhymeConstraint.lineEndWord."""
-    matches = WORD_PATTERN.findall(line)
-    if not matches:
-        return ""
-    return normalize_word(matches[-1])
+    """RhymeConstraint.lineEndWord: a match that is only apostrophes (a closing quote) is skipped."""
+    for match in reversed(WORD_PATTERN.findall(line)):
+        word = normalize_word(match)
+        if word:
+            return word
+    return ""
 
 
 # RhymeConstraint.CANDIDATE_LIMIT: words the prompt lists as allowed endings.
@@ -871,15 +872,18 @@ def validate_suggestions(raw_output, expected_count, lyrics):
     return {"lines": lines, "violations": violations, "passed": not violations}
 
 
-def validate_rewrite_passage(raw_output, selection):
+def validate_rewrite_passage(raw_output, selection, rejected=()):
     """Format validation for a passage rewrite response."""
     text = strip_model_output(raw_output)
     violations = []
     if not text.strip():
         violations.append("empty")
         return {"text": text, "violations": violations, "passed": False}
-    if normalize_suggestion_key(text) == normalize_suggestion_key(selection):
+    key = normalize_suggestion_key(text)
+    if key == normalize_suggestion_key(selection):
         violations.append("unchanged")
+    elif any(normalize_suggestion_key(candidate) == key for candidate in rejected):
+        violations.append("in_rejected_list")
     if _MARKDOWN_RE.search(text):
         violations.append("markdown")
     if CONTROL_MARKER_RE.search(text):

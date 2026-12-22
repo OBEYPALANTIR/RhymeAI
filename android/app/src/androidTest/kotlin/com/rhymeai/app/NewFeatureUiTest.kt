@@ -5,7 +5,6 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
@@ -153,8 +152,10 @@ class NewFeatureUiTest {
     fun trashNavigationObservesRemoveAnimationsWithoutRelaunch() {
         createSavedSong(title = "Reduced Motion Trash")
         composeRule.onNodeWithContentDescription("Open songs drawer").performClick()
-        composeRule.onNodeWithContentDescription("Delete Reduced Motion Trash").performClick()
-        composeRule.onNodeWithContentDescription("Open Trash Bin").performClick()
+        composeRule.onNodeWithText("Select").performClick()
+        composeRule.onNodeWithContentDescription("Reduced Motion Trash", substring = true).performClick()
+        composeRule.onNodeWithText("Delete 1").performClick()
+        composeRule.openLibraryTrash()
         composeRule.onNodeWithText("Trash").assertIsDisplayed()
 
         setAnimatorDurationScale(0f)
@@ -204,7 +205,7 @@ class NewFeatureUiTest {
         composeRule.waitForIdle()
         composeRule.mainClock.autoAdvance = false
         try {
-            composeRule.onNodeWithText("Library Selection Test").performClick()
+            composeRule.onNodeWithContentDescription("Library Selection Test", substring = true).performClick()
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
             // The song loads from storage (after New Song's own save): wait for it in real time,
@@ -224,7 +225,7 @@ class NewFeatureUiTest {
 
     @Test
     fun editorTopBarProvidesSectionMenu() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithTag("sectionMenuButton")
@@ -248,7 +249,7 @@ class NewFeatureUiTest {
         val nonEmptyLyrics = "A line that keeps Share enabled"
 
         // When
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         scenario?.onActivity { activity ->
             ViewModelProvider(activity)[MainViewModel::class.java]
                 .seedEditorForTesting(title, nonEmptyLyrics)
@@ -290,10 +291,10 @@ class NewFeatureUiTest {
             .assertIsDisplayed()
             .assertHasClickAction()
             .performClick()
-        composeRule.onNodeWithText("Editor").performClick()
-        composeRule.onNodeWithText("Syllable Guide").assertIsOn()
-        composeRule.onNodeWithText("Rhyme Families").assertIsOn()
-        composeRule.onNodeWithContentDescription("Rhyme Families help").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
+        composeRule.onNodeWithText("Syllable Guide").performScrollTo().assertIsOn()
+        composeRule.onNodeWithText("Rhyme Families").performScrollTo().assertIsOn()
+        composeRule.onNodeWithContentDescription("Rhyme Families help").performScrollTo().performClick()
         composeRule.onNodeWithText(
             "Colors matching rhyme sounds throughout the current lyric. " +
                 "Each color represents one rhyme family; this does not change generated suggestions."
@@ -302,7 +303,7 @@ class NewFeatureUiTest {
 
     @Test
     fun sectionMenuRemainsReachableAfterEditorScroll() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         val longLyrics = (1..60).joinToString("\n") { line -> "Lyric line $line" }
         scenario?.onActivity { activity ->
             ViewModelProvider(activity)[MainViewModel::class.java]
@@ -321,73 +322,81 @@ class NewFeatureUiTest {
     }
 
     @Test
-    fun welcomeCardsRemainHittableAtLargeFontScale() {
-        // Given
-        setFontScale(2.0f)
+    fun songLibraryOpensSavedSongAndBothEditorBackActionsReturn() {
+        val title = "Library round trip ${System.nanoTime()}"
+        createSavedSong(title)
 
-        // When
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithContentDescription("New").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(title).assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("songTitleEditor").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("songTitleEditor").assertTextEquals(title)
+
+        composeRule.onNodeWithTag("songActionsMenuButton").performClick()
+        composeRule.onNodeWithText("Back to Song Library").performClick()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(title).assertIsDisplayed()
+        composeRule.onNodeWithTag("songTitleEditor").assertDoesNotExist()
+    }
+
+    @Test
+    fun startScreenBackClosesLibraryControlsBeforeLeaving() {
+        fun back() = scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Settings").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").assertIsDisplayed()
+        back()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("New").performClick()
+        composeRule.onNodeWithContentDescription("Template").assertIsDisplayed()
+        back()
+        composeRule.onNodeWithContentDescription("Template").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("New").assertIsDisplayed()
+
+        composeRule.openLibraryTrash()
+        composeRule.onNodeWithText("Trash").assertIsDisplayed()
+        back()
+        composeRule.onNodeWithText("Trash").assertDoesNotExist()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Select").performClick()
+        composeRule.onNodeWithText("Select songs").assertIsDisplayed()
+        back()
+        composeRule.onNodeWithText("Select songs").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Search songs").performTextInput("test query")
+        composeRule.onNodeWithContentDescription("Clear search").assertIsDisplayed()
+        back()
+        composeRule.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+    }
+
+    @Test
+    fun songLibraryActionsRemainHittableAtLargeFontScale() {
+        setFontScale(2.0f)
         relaunchActivity()
 
-        // Then: the page scrolls at this size, so each target is brought into view before it is checked.
-        listOf("New Song", "Load Song", "Song Templates", "One Liners").forEach { title ->
-            composeRule.onNodeWithText(title)
-                .performScrollTo()
-                .assertIsDisplayed()
-                .assertHasClickAction()
-        }
-        listOf(
-            "Start with a blank canvas",
-            "Continue where you left off",
-            "Start with a structured layout",
-            "Catch a line before it goes"
-        ).forEach { subtitle ->
-            composeRule.onNodeWithText(subtitle).performScrollTo().assertIsDisplayed()
-        }
-        listOf("Record a one liner", "Type a one liner").forEach { action ->
-            composeRule.onNodeWithContentDescription(action)
-                .performScrollTo()
-                .assertIsDisplayed()
-                .assertHasClickAction()
-        }
-
-        val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
-        val textContainers = composeRule.onAllNodesWithTag(
-            "welcomeCardText",
-            useUnmergedTree = true
-        )
-        val expectedCardCount = if (
-            composeRule.onAllNodesWithText("Return to your writing").fetchSemanticsNodes().isEmpty()
-        ) 4 else 5
-        textContainers.assertCountEquals(expectedCardCount)
-        val textContainerBounds = List(expectedCardCount) { index ->
-            textContainers[index].performScrollTo().getUnclippedBoundsInRoot()
-        }
-        textContainerBounds.forEachIndexed { index, bounds ->
-            assertTrue(
-                "Welcome card text container $index must have positive geometry",
-                bounds.right.value > bounds.left.value && bounds.bottom.value > bounds.top.value
-            )
-            assertTrue(
-                "Welcome card text container $index must stay inside the root",
-                bounds.left.value >= rootBounds.left.value &&
-                    bounds.top.value >= rootBounds.top.value &&
-                    bounds.right.value <= rootBounds.right.value &&
-                    bounds.bottom.value <= rootBounds.bottom.value
-            )
-        }
-        val trailingEdge = textContainerBounds.first().right.value
-        textContainerBounds.drop(1).forEachIndexed { index, bounds ->
-            assertTrue(
-                "Welcome card text container ${index + 1} must fill the available card width",
-                kotlin.math.abs(bounds.right.value - trailingEdge) <= 1f
-            )
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close drawer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Settings").assertIsDisplayed().assertHasClickAction()
+        composeRule.onNodeWithContentDescription("New").assertIsDisplayed().performClick()
+        listOf("New Song", "Import Song", "Template", "One Liners").forEach { action ->
+            composeRule.onNodeWithContentDescription(action).assertIsDisplayed().assertHasClickAction()
         }
     }
 
     @Test
     fun undoRedoButtonsRestoreLyrics() {
         // Given
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         val editor = composeRule.onNodeWithTag("lyricsEditor")
         val undoButton = composeRule.onNodeWithTag("undoLyricsButton")
         val redoButton = composeRule.onNodeWithTag("redoLyricsButton")
@@ -415,7 +424,7 @@ class NewFeatureUiTest {
 
     @Test
     fun editorActionsStayGroupedAtTheRightEdge() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
         val unBlockBounds = composeRule.onNodeWithTag("unBlockAction")
@@ -436,8 +445,20 @@ class NewFeatureUiTest {
     }
 
     @Test
-    fun lyricViewportStopsAboveWritingActions() {
+    fun lyricViewportExtendsBehindFloatingChromeAndLastLineScrollsClear() {
         openNewSong()
+
+        val lyrics = (1..40).joinToString("\n") { line ->
+            if (line == 40) "Final lyric line stays clear" else "Floating viewport test line $line"
+        }
+        val editor = composeRule.onNodeWithTag("lyricsEditor")
+        editor.performClick().performTextInput(lyrics)
+        composeRule.runOnIdle {
+            scenario?.onActivity { activity ->
+                activity.window?.decorView?.clearFocus()
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000) { imeBottomPx() == 0 }
 
         val viewportBounds = composeRule.onNodeWithTag("editorScrollContainer")
             .assertIsDisplayed()
@@ -447,8 +468,17 @@ class NewFeatureUiTest {
             .getUnclippedBoundsInRoot()
 
         assertTrue(
-            "The readable lyric viewport must end above UnBlock",
-            viewportBounds.bottom.value <= unBlockBounds.top.value
+            "The lyric scroll viewport must extend behind the floating UnBlock button with no opaque band",
+            viewportBounds.bottom.value > unBlockBounds.top.value
+        )
+
+        repeat(4) {
+            composeRule.onNodeWithTag("editorScrollContainer").performTouchInput { swipeUp() }
+        }
+        val editorBottomAfterScroll = editor.getUnclippedBoundsInRoot().bottom.value
+        assertTrue(
+            "Scrolling to the bottom must bring the last lyric line clear above UnBlock",
+            editorBottomAfterScroll <= unBlockBounds.top.value
         )
     }
 
@@ -498,8 +528,12 @@ class NewFeatureUiTest {
             .getUnclippedBoundsInRoot()
         val keyboardTop = decorHeightPx() - imeBottomPx()
         assertTrue(
-            "Long lyrics must stop above UnBlock",
-            viewportBounds.bottom.value <= unBlockBounds.top.value
+            "The lyric viewport must extend behind UnBlock above the keyboard",
+            viewportBounds.bottom.value > unBlockBounds.top.value
+        )
+        assertTrue(
+            "The lyric viewport must stop above the keyboard",
+            viewportBounds.bottom.value <= keyboardTop
         )
         assertTrue(
             "UnBlock must remain above the keyboard",
@@ -510,7 +544,7 @@ class NewFeatureUiTest {
 
     @Test
     fun lyricStatsSitBelowTheEditableTitle() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val topBarSection = composeRule.onNodeWithTag("songActionsMenuButton")
             .assertIsDisplayed()
@@ -537,13 +571,14 @@ class NewFeatureUiTest {
         createSavedSong(title = "UI Trash Song")
 
         composeRule.onNodeWithContentDescription("Open songs drawer").performClick()
-        composeRule.onNodeWithContentDescription("Delete UI Trash Song").performClick()
+        composeRule.onNodeWithText("Select").performClick()
+        composeRule.onNodeWithContentDescription("UI Trash Song", substring = true).performClick()
+        composeRule.onNodeWithText("Delete 1").performClick()
         // The snackbar follows the stored move, which Compose idling does not wait for.
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("\"UI Trash Song\" moved to Trash").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("UI Trash Song deleted").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("\"UI Trash Song\" moved to Trash").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Open Trash Bin").performClick()
+        composeRule.openLibraryTrash()
 
         composeRule.onNodeWithText("Trash").assertIsDisplayed()
         composeRule.onNodeWithText("UI Trash Song").assertIsDisplayed()
@@ -558,15 +593,15 @@ class NewFeatureUiTest {
         assertEquals(ToggleableState.Off, semantics[SemanticsProperties.ToggleableState])
         trashSelection.assertIsOff().performClick().assertIsOn()
         composeRule.onNodeWithText("Restore").assertIsEnabled()
-        composeRule.onNodeWithText("Delete").assertIsEnabled()
+        composeRule.onNodeWithText("Delete Forever").assertIsEnabled()
     }
 
     @Test
     fun editorSettingsSwitchesExposeAccessibleNames() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
         listOf(
             "Syllable Guide",
@@ -578,7 +613,7 @@ class NewFeatureUiTest {
         ).forEach { label ->
             composeRule.onNodeWithText(label).assertExists()
         }
-        composeRule.onNodeWithContentDescription("Rhyme Families help").performClick()
+        composeRule.onNodeWithContentDescription("Rhyme Families help").performScrollTo().performClick()
         composeRule.onNodeWithText(
             "Colors matching rhyme sounds throughout the current lyric. " +
                 "Each color represents one rhyme family; this does not change generated suggestions."
@@ -594,13 +629,15 @@ class NewFeatureUiTest {
         assertEquals(
             1,
             composeRule.onAllNodesWithContentDescription(
-                "Open Trash Bin",
+                "Recordings and Trash",
                 useUnmergedTree = true
             ).fetchSemanticsNodes().size
         )
-        composeRule.onNodeWithContentDescription("Delete $title").performClick()
-        composeRule.onNodeWithText("\"$title\" moved to Trash").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Open Trash Bin").performClick()
+        composeRule.onNodeWithText("Select").performClick()
+        composeRule.onNodeWithContentDescription("$title", substring = true).performClick()
+        composeRule.onNodeWithText("Delete 1").performClick()
+        composeRule.onNodeWithText("$title deleted").assertIsDisplayed()
+        composeRule.openLibraryTrash()
         composeRule.waitUntil(timeoutMillis = 3_000) {
             composeRule.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
         }
@@ -614,7 +651,7 @@ class NewFeatureUiTest {
 
     @Test
     fun drawerExposesSeparateClearAndCloseActions() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithContentDescription("Open songs drawer").performClick()
 
         composeRule.onNodeWithContentDescription("Close drawer").assertExists()
@@ -623,14 +660,14 @@ class NewFeatureUiTest {
         composeRule.onNodeWithContentDescription("Close drawer").assertExists()
 
         composeRule.onNodeWithContentDescription("Clear search").performClick()
-        composeRule.onNodeWithText("Create New Song").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("New").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close drawer").performClick()
         composeRule.onNodeWithContentDescription("Open songs drawer").assertIsDisplayed()
     }
 
     @Test
     fun assistantExposesExplicitCloseAction() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithText("UnBlock").performClick()
 
         composeRule.onNodeWithContentDescription("Close assistant").assertIsDisplayed().performClick()
@@ -639,7 +676,7 @@ class NewFeatureUiTest {
 
     @Test
     fun assistantSheetFlingDismissesWhileSlowShortDragSettlesBack() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithText("UnBlock").performClick()
         // A quarter of the screen: well short of the half-travel dismiss threshold.
         val travel = composeRule.onRoot().fetchSemanticsNode().size.height * 0.25f
@@ -675,19 +712,19 @@ class NewFeatureUiTest {
 
     @Test
     fun stressAndIpaToggleRendersProsodyPreviewInAssistant() {
-        // Stress + IPA was moved from the assistant panel to Settings → Editor tab.
+        // Stress + IPA lives in Settings → Editor & Analysis.
         // Enable it there first, then open the assistant panel to verify prosody renders.
         openNewSong()
         composeRule.onNodeWithTag("lyricsEditor").performClick()
         // One lyric line: the next line is the second "A" of AABB, so the target line is "yellow music".
         composeRule.onNodeWithTag("lyricsEditor").performTextInput("[Verse]\nyellow music")
 
-        // Open Settings and navigate to the Editor tab.
+        // Open Settings and navigate to Editor & Analysis.
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Editor").performClick()
+        composeRule.onNodeWithTag("settingsHubEditorRow").performScrollTo().performClick()
 
-        // Enable Stress + IPA in the Editor tab.
+        // Enable Stress + IPA.
         composeRule.onNodeWithText("Stress + IPA").performScrollTo().performClick()
 
         // Dismiss Settings.
@@ -749,7 +786,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun selectedRewriteDockPreservesNativeSelectionAndRootSafe() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = (1..20).joinToString("\n") { line ->
             "Testing selected rewrite placement line $line"
@@ -787,7 +824,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun rewriteChipBarReplacesFloatingActionsUntilSelectionClears() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = "The harbor lights are burning low"
         val editor = composeRule.onNodeWithTag("lyricsEditor")
@@ -835,7 +872,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun singleWordSelectionShowsRewriteChipWithLookupIntoInspector() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         composeRule.onNodeWithTag("lyricsEditor").performClick()
         composeRule.onNodeWithTag("lyricsEditor").performTextInput("Yellow mellow fellow")
@@ -866,7 +903,7 @@ class NewFeatureUiTest {
         val modelBefore = runBlocking { repo.modelIdFlow.first() }
         composeRule.runOnIdle { vm.saveProvider(AIProvider.LOCAL) }
         try {
-            composeRule.onNodeWithText("New Song").performClick()
+            composeRule.openNewSongFromLibrary()
 
             val lyrics = "yellow music\nfollow music"
             val selection = TextRange(0, "yellow music".length)
@@ -875,7 +912,7 @@ class NewFeatureUiTest {
             composeRule.onNodeWithTag("lyricsEditor").performTextInputSelection(selection)
 
             listOf("Rephrase", "Harder Rhyme", "Punch Up").forEach { action ->
-                composeRule.onNodeWithText(action).assertIsDisplayed().performClick()
+                composeRule.onNodeWithText(action).performScrollTo().assertIsDisplayed().performClick()
                 composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
                 if (action == "Punch Up") {
                     captureRootScreenshot("rewrite-review-punch-up.png")
@@ -917,7 +954,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun harderRhymeSingleWordPreviewRejectsReality() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = """
             We're lost
@@ -954,7 +991,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun rewriteLoadingShowsMotionOverSelection() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = """
             [Verse]
@@ -996,7 +1033,7 @@ class NewFeatureUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun harderRhymeReportedExamplesRenderSafePreviewAndRefusal() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = """
             In the land of make believe
@@ -1060,7 +1097,7 @@ class NewFeatureUiTest {
             }
         }
 
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
 
         val lyrics = "yellow music\nfollow music"
         val selection = TextRange(0, "yellow music".length)
@@ -1071,7 +1108,7 @@ class NewFeatureUiTest {
         captureRootScreenshot("live-gemini-${model.screenshotSlug()}-rewrite-chip.png")
 
         listOf(RewriteAction.REPHRASE, RewriteAction.HARDER_RHYME, RewriteAction.PUNCH_UP).forEach { action ->
-            composeRule.onNodeWithText(action.label).assertIsDisplayed().performClick()
+            composeRule.onNodeWithText(action.label).performScrollTo().assertIsDisplayed().performClick()
             composeRule.onNodeWithTag("inlineRewriteReviewBar").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 120_000) {
                 composeRule.onAllNodesWithText("Previewing ${action.label}", substring = true)
@@ -1136,7 +1173,7 @@ class NewFeatureUiTest {
     }
 
     private fun openNewSong() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("lyricsEditor").fetchSemanticsNodes().isNotEmpty()
         }

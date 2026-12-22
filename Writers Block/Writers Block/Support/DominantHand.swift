@@ -2,10 +2,11 @@ import SwiftUI
 
 /// Which edge the floating chrome (UnBlock + mic, One Liners Record + Type)
 /// sits on. Left mirrors the cluster: round button outermost at the left edge.
-/// Android mirror: `DominantHand`.
+/// Android mirror: `DominantHand`. Declared Left then Right so the Settings
+/// control reads physically; storage uses the raw values.
 enum DominantHand: String, CaseIterable, Hashable, Identifiable {
-    case right
     case left
+    case right
 
     static let storageKey = "dominantHand"
 
@@ -28,6 +29,11 @@ enum DominantHand: String, CaseIterable, Hashable, Identifiable {
     /// Where the floating cluster sits along the bottom edge.
     func clusterAlignment(in direction: LayoutDirection) -> Alignment {
         usesLeadingEdge(in: direction) ? .bottomLeading : .bottomTrailing
+    }
+
+    /// Text that belongs to the floating chrome hugs the same physical edge.
+    func textEdge(in direction: LayoutDirection) -> HorizontalAlignment {
+        usesLeadingEdge(in: direction) ? .leading : .trailing
     }
 
     func clusterAnchor(in direction: LayoutDirection) -> UnitPoint {

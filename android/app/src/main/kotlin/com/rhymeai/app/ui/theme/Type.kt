@@ -59,3 +59,6 @@ val RhymeTypography = Typography(
         lineHeight = 16.sp
     )
 )
+
+/** Tabular (fixed-width) digits, so a running timer does not shift as its digits change. */
+val TabularDigits = TextStyle(fontFeatureSettings = "tnum")

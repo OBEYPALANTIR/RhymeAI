@@ -6,6 +6,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.rhymeai.app.LaunchSettings
+import com.rhymeai.app.loadLaunchSettings
+import com.rhymeai.app.recoverStorageFailure
+import com.rhymeai.app.saveKeyAndPublishPresence
+import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.model.SongWorkspace
 import com.rhymeai.app.data.model.TrashedSongProject
@@ -1314,6 +1319,15 @@ class ProjectRepositoryTest {
     }
 
     @Test
+    fun dominantHandEntriesReadLeftThenRightForTheSettingsControl() {
+        // The Settings control lists the entries in order; Left must sit on the left.
+        assertEquals(
+            listOf(com.rhymeai.app.data.model.DominantHand.LEFT, com.rhymeai.app.data.model.DominantHand.RIGHT),
+            com.rhymeai.app.data.model.DominantHand.entries.toList()
+        )
+    }
+
+    @Test
     fun dominantHandDefaultsToRightAndRoundTripsThroughAFreshRepository() = runBlocking {
         val directory = kotlin.io.path.createTempDirectory("rhymeai-dominant-hand").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1599,6 +1613,68 @@ class ProjectRepositoryTest {
         val removed = mutableListOf<String>()
         repository.retryPendingRecordingDeletions { removed += it; true }
         assertEquals(listOf("gone"), removed)
+    }
+
+    @Test
+    fun unavailableKeysPreserveReadablePreferencesWithoutRemovingLegacyKeysOrReportingSuccess() = withRepository { store, repo ->
+        repo.saveSelectedProvider("OPENAI")
+        val savedToggles = ProjectRepository.EditorToggles(
+            useWholeSongContext = false,
+            isBeatGridEnabled = true
+        )
+        repo.saveEditorToggles(savedToggles)
+        val legacy = stringPreferencesKey("openai_api_key")
+        store.edit { it[legacy] = "legacy" }
+        val keys = EncryptedPrefsKeyStore { throw java.security.KeyStoreException("locked") }
+        val locked = ProjectRepository(store, keys)
+        var warnings = 0
+        val loaded = locked.loadLaunchSettings { warnings++ }
+        assertEquals(1, warnings)
+        assertEquals(AIProvider.OPENAI, loaded.provider)
+        assertEquals(savedToggles, loaded.toggles)
+        assertEquals(emptyMap<String, Boolean>(), loaded.keyPresence)
+        assertEquals("", keys.getKey("OPENAI"))
+        assertEquals("legacy", store.data.first()[legacy])
+        var published: Boolean? = null
+        assertFailsWith<java.security.KeyStoreException> {
+            locked.saveKeyAndPublishPresence(AIProvider.OPENAI, "new") { published = it }
+        }
+        assertNull(published)
+        repo.saveKeyAndPublishPresence(AIProvider.OPENAI, "new") { published = it }
+        assertEquals(true, published)
+        assertEquals(AIProvider.OPENAI, repo.loadLaunchSettings { error("unexpected read error") }.provider)
+    }
+
+    @Test
+    fun settingsWriteFailuresAreReportedAndCancellationIsPropagated() = withRepository { store, _ ->
+        fun failing(error: Exception) = ProjectRepository(object : DataStore<Preferences> by store {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw error
+        }, testKeyStore())
+        val repo = failing(IOException())
+        var warnings = 0
+        fun report() { warnings++ }
+        recoverStorageFailure(::report) { repo.saveEditorToggles(ProjectRepository.EditorToggles()) }
+        recoverStorageFailure(::report) { repo.saveSelectedProvider("OPENAI") }
+        recoverStorageFailure(::report) { repo.saveModelId("model") }
+        recoverStorageFailure(::report) { repo.saveSelectedLocalModelId("local") }
+        assertEquals(4, warnings)
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            recoverStorageFailure(::report) { failing(kotlinx.coroutines.CancellationException()).saveModelId("model") }
+        }
+        assertEquals(4, warnings)
+    }
+
+    @Test
+    fun unreadablePreferencesFallBackButCancellationEscapesInitialization() = withRepository { store, _ ->
+        fun failing(error: Exception) = ProjectRepository(object : DataStore<Preferences> by store {
+            override val data = kotlinx.coroutines.flow.flow<Preferences> { throw error }
+        }, testKeyStore())
+        var warnings = 0
+        assertEquals(LaunchSettings(), failing(IOException()).loadLaunchSettings { warnings++ })
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            failing(kotlinx.coroutines.CancellationException()).loadLaunchSettings { warnings++ }
+        }
+        assertEquals(1, warnings)
     }
 
     private fun testKeyStore(): SecureKeyStore = object : SecureKeyStore {

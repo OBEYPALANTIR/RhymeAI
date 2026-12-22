@@ -464,7 +464,13 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Editor State
 
     @Published var title: String = "" {
-        didSet { if title != oldValue { versionRestorePending = false } }
+        didSet {
+            guard title != oldValue else { return }
+            versionRestorePending = false
+            // A rename of the song being recorded reaches its Live Activity. Deferred so a
+            // song switch (title first, then id) is read once it is whole.
+            if voiceMemoService.isRecording { Task { [weak self] in self?.syncVoiceMemoActivity() } }
+        }
     }
     @Published var lyrics: String = "" {
         didSet {
@@ -567,7 +573,9 @@ final class EditorViewModel: ObservableObject {
     // These six are persisted to UserDefaults so the user's editor preferences
     // survive app restarts. Keys use an "editor." prefix to namespace them away
     // from provider/model keys. Whole Song Context defaults on (Android parity).
-    @Published var useWholeSongContext: Bool = true
+    @Published var useWholeSongContext: Bool = true {
+        didSet { if oldValue != useWholeSongContext { scheduleDerivedStateRefresh() } }
+    }
     @Published var isHighlightEnabled: Bool = true
     @Published var isSyllableColoringEnabled: Bool = true
     @Published var isStressPreviewEnabled: Bool = false
@@ -578,11 +586,17 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Selection / Rewrite
 
     @Published var selectedRange: NSRange = NSRange(location: 0, length: 0) {
-        didSet { schedulePositionSave() }
+        didSet {
+            if oldValue != selectedRange, isLoading { cancelSuggestions() }
+            schedulePositionSave()
+        }
     }
     @Published var rewriteAction: RewriteAction?
     @Published var rewriteLoading: Bool = false
     @Published var rewritePreview: String?
+    /// Counts rewrites whose replacement arrived, so the Punch Up plasma knows a
+    /// load ended in a word (not an error or a cancel) and emerges over it.
+    @Published private(set) var rewriteRevealCount = 0
     @Published var rewriteOriginal: String?
     @Published var rewriteError: String?
     private var rewriteRange: NSRange?
@@ -596,10 +610,9 @@ final class EditorViewModel: ObservableObject {
     var derivedStateDebounce: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Counts the header's words and syllables, or nil once its task is cancelled; tests substitute a slow or instant one.
     var countLyrics: @Sendable (String) -> (words: Int, syllables: Int)? = { lyrics in
-        guard let syllables = SyllableCounter.cancellableLyricSyllableCount(lyrics) else { return nil }
-        return (SyllableCounter.lyricWordCount(lyrics), syllables)
+        SyllableCounter.cancellableLyricCounts(lyrics)
     }
-    private var rewriteRejectedCandidates: Set<String> = []
+    private var rewriteRejectedCandidates: [String] = []
 
     // MARK: - Word Inspector
 
@@ -632,8 +645,9 @@ final class EditorViewModel: ObservableObject {
         guard range.location >= 0, range.location + range.length <= ns.length else { return nil }
         let word = ns.substring(with: range)
         guard word.count >= 2 else { return nil }
+        // Smart Punctuation types "don't" as U+2019; the lookups fold it (`normalizeWord`).
         for ch in word {
-            if !ch.isLetter, ch != "'" { return nil }
+            if !ch.isLetter, !"'\u{2019}\u{02BC}".contains(ch) { return nil }
         }
         return (word, range)
     }
@@ -644,14 +658,22 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Voice Memos
 
-    let voiceMemoService = VoiceMemoService()
+    let voiceMemoService: VoiceMemoService
+    private let voiceMemoActivity = VoiceMemoLiveActivity()
+    /// Counts opens of the recording song from its Live Activity, so the editor can
+    /// close what covers it (the songs drawer).
+    @Published private(set) var recordingSongOpenCount = 0
 
     // MARK: - Navigation
 
     @Published var showWelcome: Bool = true
-    @Published var showProjectsSheet: Bool = false
+    #if os(iOS)
+    @Published var fileImportError: String?
+    #endif
     @Published var showTemplatesSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
+    @Published var settingsInitialDestination: SettingsDestination? = nil
+    @Published var showOneLinersSheet: Bool = false
     @Published var showAssistantSheet: Bool = false
 
     // MARK: - Project Management
@@ -850,6 +872,7 @@ final class EditorViewModel: ObservableObject {
     private var pendingCloudAIAction: (() -> Void)?
     private var pendingCloudAIRequestID: UUID?
     private let keychainStore: KeychainStore
+    private var lineChanges: AnyCancellable?
     private let backupService: CloudBackupServicing?
     private let lyricsHistory = EditHistory<LyricsEditState>()
     private var autoSaveTask: Task<Void, Never>?
@@ -950,8 +973,9 @@ final class EditorViewModel: ObservableObject {
         if changed { scheduleAutomaticBackup() }
     }
 
-    init(aiService: AIService = AIService(), keychainStore: KeychainStore? = nil, backupService: CloudBackupServicing? = nil, recordingLibrary: RecordingLibrary? = nil, companionStore: WritingCompanionStore? = nil, synonymService: (any SynonymProviding)? = nil, defaults: UserDefaults = .standard, draftRecoveryURL: URL? = nil, libraryIsCloudBacked: ((ModelContainer) -> Bool)? = nil, saveModelContext: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+    init(aiService: AIService = AIService(), voiceMemoService: VoiceMemoService = VoiceMemoService(), keychainStore: KeychainStore? = nil, backupService: CloudBackupServicing? = nil, recordingLibrary: RecordingLibrary? = nil, companionStore: WritingCompanionStore? = nil, synonymService: (any SynonymProviding)? = nil, defaults: UserDefaults = .standard, draftRecoveryURL: URL? = nil, libraryIsCloudBacked: ((ModelContainer) -> Bool)? = nil, saveModelContext: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.aiService = aiService
+        self.voiceMemoService = voiceMemoService
         self.synonymService = synonymService ?? aiService
         self.defaults = defaults
         self.persistModelContext = saveModelContext
@@ -1079,9 +1103,24 @@ final class EditorViewModel: ObservableObject {
         if UITestFlags.isEnabled(UITestFlags.forceSaveFailed) {
             saveStatus = .failed
         }
+        lineChanges = NotificationCenter.default.publisher(for: OneLinersStore.didChange).sink { [weak self] note in
+            guard let self, let container = note.object as? ModelContainer, container === self.modelContext?.container else { return }
+            self.scheduleAutomaticBackup()
+        }
         voiceMemoService.onFilesChanged = { [weak self] in
             Task { [weak self] in await self?.reconcileRecordings() }
             self?.scheduleAutomaticBackup()
+        }
+        voiceMemoService.onTakeChanged = { [weak self] in self?.syncVoiceMemoActivity() }
+        voiceMemoService.onTakeFinished = { [weak self] projectId, saved in
+            self?.voiceMemoActivity.finishPublication(projectId: projectId, saved: saved)
+            if self?.projectDeletionNotice == Self.recordingTrashNotice { self?.projectDeletionNotice = nil }
+        }
+        // The Live Activity's Stop saves the take to its song, even from the Lock Screen.
+        VoiceMemoRouter.shared.stopHandler = { [weak self] in
+            guard let service = self?.voiceMemoService, service.isRecording else { return false }
+            service.stopRecording()
+            return true
         }
         voiceMemoService.publisher = recordingLibrary
         if let recordingLibrary { voiceMemoService.trashRoot = recordingLibrary.trashRoot }
@@ -1145,12 +1184,14 @@ final class EditorViewModel: ObservableObject {
             let lyrics = self.lyrics
             let cursorPosition = self.cursorPosition
             let rhymeScheme = self.activeRhymeScheme
+            let wholeSong = self.useWholeSongContext
             let derived = await Task.detached(priority: .userInitiated) {
                 LyricsDerivedState(
                     rhymeContext: Self.computeRhymeContext(
                         lyrics: lyrics,
                         cursorPosition: cursorPosition,
-                        activeRhymeScheme: rhymeScheme
+                        activeRhymeScheme: rhymeScheme,
+                        useWholeSongContext: wholeSong
                     )
                 )
             }.value
@@ -1185,14 +1226,16 @@ final class EditorViewModel: ObservableObject {
         Self.computeRhymeContext(
             lyrics: lyrics,
             cursorPosition: cursorPosition,
-            activeRhymeScheme: activeRhymeScheme
+            activeRhymeScheme: activeRhymeScheme,
+            useWholeSongContext: useWholeSongContext
         )
     }
 
     nonisolated private static func computeRhymeContext(
         lyrics: String,
         cursorPosition: Int,
-        activeRhymeScheme: String
+        activeRhymeScheme: String,
+        useWholeSongContext: Bool
     ) -> RhymeContext {
         guard !lyrics.isEmpty else {
             return RhymeContext.emptyContext(currentLetter: String(activeRhymeScheme.first ?? Character("A")))
@@ -1218,7 +1261,9 @@ final class EditorViewModel: ObservableObject {
             currentLineIndex: placement.rowIndex,
             currentSection: sectionContext.currentSection,
             sectionOrdinal: sectionContext.sectionOrdinal,
-            firstChorusLines: sectionContext.firstChorusLines
+            firstChorusLines: useWholeSongContext && [.verse, .bridge].contains(sectionContext.currentSection)
+                ? sectionMap.lines(forFirstOf: .chorus, in: rawLines)
+                : sectionContext.firstChorusLines
         )
     }
 
@@ -1418,10 +1463,45 @@ final class EditorViewModel: ObservableObject {
     // MARK: - Rewrite
 
     func requestRewrite(_ action: RewriteAction) {
-        let range = selectedRangeForRewriteRequest()
+        var range = selectedRangeForRewriteRequest()
         guard range.length > 0 else { return }
         let ns = lyrics as NSString
         guard range.location >= 0, range.location + range.length <= ns.length else { return }
+        // Line breaks (and whitespace-only boundary lines) at the selection's edges stay in the
+        // lyrics: the rewrite has none there, so replacing them would join neighbouring lines (Android parity).
+        let isBreak = { (unit: unichar) in unit == 0x0A || unit == 0x0D }
+        let isHorizontalSpace = { (unit: unichar) in unit == 0x20 || unit == 0x09 }
+        while range.length > 0 {
+            if isBreak(ns.character(at: range.location)) {
+                range.location += 1
+                range.length -= 1
+                continue
+            }
+            var scan = range.location
+            let limit = range.location + range.length
+            while scan < limit, isHorizontalSpace(ns.character(at: scan)) { scan += 1 }
+            if scan < limit, isBreak(ns.character(at: scan)) {
+                let advance = (scan - range.location) + 1
+                range.location += advance
+                range.length -= advance
+            } else {
+                break
+            }
+        }
+        while range.length > 0 {
+            let last = range.location + range.length - 1
+            if isBreak(ns.character(at: last)) {
+                range.length -= 1
+                continue
+            }
+            var scan = range.location + range.length
+            while scan > range.location, isHorizontalSpace(ns.character(at: scan - 1)) { scan -= 1 }
+            if scan > range.location, isBreak(ns.character(at: scan - 1)) {
+                range.length = (scan - 1) - range.location
+            } else {
+                break
+            }
+        }
         let original = ns.substring(with: range)
         guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
@@ -1457,7 +1537,7 @@ final class EditorViewModel: ObservableObject {
             return
         }
 
-        let rejectedCandidates = rewritePreview.map { Set([$0]) } ?? []
+        let rejectedCandidates = rewritePreview.map { [$0] } ?? []
         guard authorizeCloudAI(purpose: "rewrite", action: { [weak self] in
             self?.beginRewrite(
                 action: action,
@@ -1473,7 +1553,7 @@ final class EditorViewModel: ObservableObject {
         action: RewriteAction,
         range: NSRange,
         original: String,
-        rejectedCandidates: Set<String> = []
+        rejectedCandidates: [String] = []
     ) {
         rewriteTask?.cancel()
         let requestID = UUID()
@@ -1481,8 +1561,9 @@ final class EditorViewModel: ObservableObject {
         rewriteAction = action
         rewriteOriginal = original
         rewriteRange = range
-        rewriteRejectedCandidates.formUnion(rejectedCandidates)
-        rewriteRejectedCandidates.insert(original)
+        for candidate in rejectedCandidates + [original] where !rewriteRejectedCandidates.contains(candidate) {
+            rewriteRejectedCandidates.append(candidate)
+        }
         rewritePreview = nil
         rewriteError = nil
         rewriteLoading = true
@@ -1514,6 +1595,7 @@ final class EditorViewModel: ObservableObject {
                 )
                 guard !Task.isCancelled, rewriteRequestID == requestID else { return }
                 rewritePreview = result
+                rewriteRevealCount += 1
             } catch {
                 guard !Task.isCancelled, rewriteRequestID == requestID else { return }
                 rewriteError = error.localizedDescription
@@ -1532,9 +1614,13 @@ final class EditorViewModel: ObservableObject {
             dismissRewrite()
             return
         }
-        let newCursor = range.location + (preview as NSString).length
+        // Rewrites come back with LF breaks; a CRLF passage keeps its CRLF.
+        let replacement = rewriteOriginal?.contains("\r\n") == true
+            ? preview.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+            : preview
+        let newCursor = range.location + (replacement as NSString).length
         applyAtomicLyricsEdit(
-            text: ns.replacingCharacters(in: range, with: preview),
+            text: ns.replacingCharacters(in: range, with: replacement),
             cursorPosition: newCursor
         )
         dismissRewrite()
@@ -1666,6 +1752,11 @@ final class EditorViewModel: ObservableObject {
         }
     }
 
+    func openSettings(destination: SettingsDestination? = nil) {
+        settingsInitialDestination = destination
+        showSettingsSheet = true
+    }
+
     func openSettingsFromInspector() {
         shouldOpenSettingsAfterInspectorDismissal = true
         dismissInspector()
@@ -1674,7 +1765,7 @@ final class EditorViewModel: ObservableObject {
     func inspectorDidDismiss() {
         guard shouldOpenSettingsAfterInspectorDismissal else { return }
         shouldOpenSettingsAfterInspectorDismissal = false
-        showSettingsSheet = true
+        openSettings(destination: .aiModels)
     }
 
     private var currentInspectorSynonymIdentity: InspectorSynonymRequestIdentity {
@@ -1869,7 +1960,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .idle
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation()
     }
@@ -1894,19 +1984,19 @@ final class EditorViewModel: ObservableObject {
             return
         }
         cancelEditorAIWork()
-        autoSaveTask?.cancel()
         title = project.title
         lyrics = project.lyrics
         theme = project.theme
         cursorPosition = 0
         bindEditor(to: project)
+        // After the fields: a theme change schedules an autosave for the outgoing song.
+        autoSaveTask?.cancel()
         editorOpen = EditorOpen(isNewSong: false)
         restoreCompanionPosition()
         suggestions = []
         errorMessage = nil
         saveStatus = .idle
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation(recordingSnapshot: nextRecordingSnapshot)
     }
@@ -1924,48 +2014,122 @@ final class EditorViewModel: ObservableObject {
             ?? listed.max { $0.updatedAt < $1.updatedAt }
     }
 
-    /// Continue's tap. Opens `song` through `loadProject` only while Welcome is up and only if,
-    /// read from the store now, it is still the song to continue.
-    func continueSong(_ song: SongProject) {
-        // A refused open leaves Welcome up, so the tap can be tried again.
-        guard showWelcome, let context = modelContext,
-              let current = continueSong(in: (try? context.fetch(FetchDescriptor<SongProject>())) ?? [], context: context),
-              current.persistentModelID == song.persistentModelID else { return }
-        loadProject(current)
-    }
-
     /// Why the last `moveProjectToTrash` was refused, for the song lists. Kept
     /// out of `errorMessage`, which the assistant panel treats as an AI failure,
-    /// and cleared when the backup or restore that caused it ends.
+    /// and cleared when the backup, restore or recording take that caused it ends.
     @Published private(set) var projectDeletionNotice: String?
+    static let recordingTrashNotice = "Stop the recording before moving this song to Trash."
+
+    @discardableResult
+    func updateSong(_ song: SongProject, title newTitle: String? = nil, color: SongSwatch? = nil) -> Bool {
+        let name = newTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rename = name.map { !$0.isEmpty && $0 != song.title } ?? false
+        let editing = loadedProjectRow == song.persistentModelID
+        if rename && editing && !flushCurrentDraft() { return false }
+        let saved = changeLibrary([song], bumpsTimestamp: rename) { row in
+            if rename, let name { row.title = name }
+            if let color { row.noteColor = color.rawValue }
+        }
+        if saved && rename && editing {
+            title = song.title
+            bindEditor(to: song)
+        }
+        return saved
+    }
+
+    @discardableResult
+    func toggleSongTag(_ input: String, on songs: [SongProject], addOnly: Bool = false) -> Bool {
+        let tag = SongProject.normalizedTag(input)
+        guard !tag.isEmpty else { return false }
+        let remove = !addOnly && SongProject.tagState(tag, in: songs) == .full
+        return changeLibrary(songs, bumpsTimestamp: false) { song in
+            if remove { song.tags.removeAll { $0 == tag } }
+            else if !song.tags.contains(tag) { song.tags.append(tag) }
+        }
+    }
+
+    private func changeLibrary(
+        _ songs: [SongProject],
+        bumpsTimestamp: Bool,
+        edit: (SongProject) -> Void
+    ) -> Bool {
+        guard activeCloudEditorOperation == nil, let context = modelContext, !songs.isEmpty,
+              songs.allSatisfy({ $0.modelContext === context && !$0.isDeleted }) else { return false }
+        let now = Date()
+        for song in songs {
+            let before = SyncSongProject(project: song)
+            edit(song)
+            if bumpsTimestamp && before != SyncSongProject(project: song) {
+                song.updatedAt = now
+                song.precedenceRepaired = false
+            }
+        }
+        do {
+            try saveModelContext(context)
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
+    }
 
     @discardableResult
     func moveProjectToTrash(_ project: SongProject) -> Bool {
+        moveProjectsToTrash([project]) != nil
+    }
+
+    /// Validate the entire selection before moving any row. Undo refers to this
+    /// deletion's persisted rows, never to a later deletion of the same song.
+    func moveProjectsToTrash(_ songs: [SongProject]) -> Set<PersistentIdentifier>? {
         if activeCloudEditorOperation != nil {
             projectDeletionNotice = "This song can be moved to Trash once the backup or restore finishes."
-            return false
+            return nil
         }
-        if projectDeletionNotice != nil { projectDeletionNotice = nil }
-        // The flush cancels the open song's pending autosave; trashing another song leaves it running.
-        if currentProjectId == project.id, !flushCurrentDraft(checkpoint: true) { return false }
-        guard let context = modelContext else { return false }
-
-        let trashedProject = TrashedSongProject(project: project)
-        let clearsCurrentEditor = currentProjectId == project.id
+        if voiceMemoService.isRecording, songs.contains(where: { $0.id == voiceMemoService.recordingProjectId }) {
+            projectDeletionNotice = Self.recordingTrashNotice
+            return nil
+        }
+        projectDeletionNotice = nil
+        guard let context = modelContext, !songs.isEmpty,
+              songs.allSatisfy({ $0.modelContext === context && !$0.isDeleted }),
+              Set(songs.map(\.id)).count == songs.count else { return nil }
+        let clearsCurrentEditor = songs.contains { $0.id == currentProjectId }
+        if clearsCurrentEditor && !flushCurrentDraft(checkpoint: true) { return nil }
+        let rows = songs.map { TrashedSongProject(project: $0) }
         do {
-            // A row that cannot be read is not removed, so nothing is saved beside it.
-            try removeExistingTrashEntries(id: project.id, in: context)
-            context.insert(trashedProject)
-            try removeExistingProjects(id: project.id, in: context)
+            for row in rows {
+                try removeExistingTrashEntries(id: row.id, in: context)
+                context.insert(row)
+                try removeExistingProjects(id: row.id, in: context)
+            }
             try saveModelContext(context)
         } catch {
             context.rollback()
             errorMessage = "Couldn't move this song to Trash. Your song was kept."
-            return false
+            return nil
         }
         if clearsCurrentEditor { clearEditorAfterProjectDelete() }
         scheduleTrashPurge()
-        return true
+        return Set(rows.map(\.persistentModelID))
+    }
+
+    func undoSongTrash(_ ids: Set<PersistentIdentifier>) -> Bool {
+        guard let context = modelContext, activeCloudEditorOperation == nil, !ids.isEmpty else { return false }
+        do {
+            let rows = try context.fetch(FetchDescriptor<TrashedSongProject>()).filter { ids.contains($0.persistentModelID) }
+            let active = Set(try context.fetch(FetchDescriptor<SongProject>()).map(\.id))
+            guard rows.count == ids.count, rows.allSatisfy({ !active.contains($0.id) }) else { return false }
+            for row in rows {
+                context.insert(row.restoredProject())
+                context.delete(row)
+            }
+            try saveModelContext(context)
+            scheduleTrashPurge()
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
     }
 
     /// Returns the restored song, which the Trash's toast can open, or nil
@@ -2056,8 +2220,9 @@ final class EditorViewModel: ObservableObject {
         // Trash timer) is left to that check, which expires once it succeeds; it is
         // not reported as a refused deletion the user never asked for.
         guard recordingsLaunchChecksRunning == 0 else { return }
-        // Expiry deletes recordings: only once they are recovered and adopted.
-        guard recordingsChecked() else { return }
+        // Expiry deletes recordings: only once they are recovered and adopted. This is
+        // housekeeping, so a check still pending waits quietly for the next attempt.
+        if let recordingLibrary, (try? recordingLibrary.requireChecked(context)) == nil { return }
         // Deadlines are fixed first, also for rows iCloud delivered since launch (T2.50).
         normalizeTrashDeadlines(in: context)
         let now = Date()
@@ -2156,9 +2321,13 @@ final class EditorViewModel: ObservableObject {
             for projectId in projectIDs {
                 removeSongFiles(projectId, plan: plans[projectId] ?? [], message: "Expired writing was removed, but some local recordings were kept because they changed. Writers Block will retry.")
             }
-            for projectId in projectIDs { try companionStore.remove(projectId) }
+            // Committed: nothing below may throw, so a notebook that cannot be
+            // removed neither skips the memo files nor reports the expiry as undone.
             for (memo, sha, bytes) in memoProofs {
                 _ = deleteTrashedFile(memo, sha256: sha, bytes: bytes)
+            }
+            for projectId in projectIDs {
+                do { try companionStore.remove(projectId) } catch { companionError = "Could not remove this song’s local notebook." }
             }
         } catch {
             context.rollback()
@@ -2379,7 +2548,7 @@ final class EditorViewModel: ObservableObject {
         descriptor.fetchLimit = 1
         let nextProjectExpiry = (try? context.fetch(descriptor).first)?.deleteAfter
         // Already-expired recordings were purged above; only future expiries count.
-        let nextMemoExpiry = trashedRecordings().map(\.deleteAfter).min().flatMap { $0 > now ? $0 : nil }
+        let nextMemoExpiry = trashedRecordings().map(\.deleteAfter).filter { $0 > now }.min()
         let nextOneLinerExpiry = OneLinersStore(context: context).nextExpiry(after: now)
         guard let nextExpiry = [nextProjectExpiry, nextMemoExpiry, nextOneLinerExpiry].compactMap({ $0 }).min() else { return }
 
@@ -2498,7 +2667,6 @@ final class EditorViewModel: ObservableObject {
         errorMessage = nil
         saveStatus = .saved
         showWelcome = false
-        showProjectsSheet = false
     }
 
     private func seedFailedTakeForUITestsIfNeeded() {
@@ -2536,12 +2704,13 @@ final class EditorViewModel: ObservableObject {
         theme = project.theme
         cursorPosition = project.lyrics.utf16.count
         bindEditor(to: project)
+        // After the fields: a theme change schedules an autosave for the outgoing song.
+        autoSaveTask?.cancel()
         resetCompanionPosition()
         suggestions = []
         errorMessage = nil
         saveStatus = .saved
         showWelcome = false
-        showProjectsSheet = false
         resetLyricsHistory()
         trackSelectedDraftDuringCloudOperation()
         // A different song is on screen, as after loadProject.
@@ -2573,6 +2742,10 @@ final class EditorViewModel: ObservableObject {
         triggerAutoSave()
     }
 
+    func isEditingSong(_ project: SongProject) -> Bool {
+        !showWelcome && currentProjectId == project.id
+    }
+
     func goToStartMenu() {
         guard flushCurrentDraft(checkpoint: true) || openRowVanishedUnedited() else { return }
         showWelcome = true
@@ -2600,6 +2773,54 @@ final class EditorViewModel: ObservableObject {
         bindEditor(to: project, editorWords: rawEditorWords)
         showWelcome = false
         return project.id
+    }
+
+    /// The name of the song a voice memo is saved to, for the recording indicator:
+    /// the open song's title as typed, or the stored title of another song.
+    func recordingSongTitle(for projectId: String) -> String {
+        let stored: String?
+        if projectId == currentProjectId {
+            stored = title
+        } else {
+            stored = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first?.title
+        }
+        let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Untitled Song" : trimmed
+    }
+
+    func syncVoiceMemoActivity() {
+        voiceMemoActivity.sync(take: voiceMemoService.currentTake, songTitle: recordingSongTitle(for:))
+    }
+
+    /// The Live Activity was tapped: the song the take records into opens in the editor,
+    /// closing any editor overlays and lyric selection that would hide the recording pill.
+    @discardableResult
+    func openRecordingSong() -> Bool {
+        guard let projectId = voiceMemoService.recordingProjectId else { return false }
+        if showWelcome || currentProjectId != projectId {
+            guard let project = try? modelContext?.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId })).first else {
+                return false
+            }
+            loadProject(project)
+            // Respect loadProject's snapshot/draft guard: only dismiss overlays if the song opened.
+            guard !showWelcome && currentProjectId == projectId else { return false }
+        }
+        showOneLinersSheet = false
+        showTemplatesSheet = false
+        showSettingsSheet = false
+        settingsInitialDestination = nil
+        showAssistantSheet = false
+        showExportSheet = false
+        showNotebook = false
+        dismissInspector()
+        dismissRewrite()
+        clearInsertionFeedback()
+        cancelCloudAISharing()
+        if selectedRange.length > 0 {
+            selectedRange = NSRange(location: selectedRange.location + selectedRange.length, length: 0)
+        }
+        recordingSongOpenCount += 1
+        return true
     }
 
     func triggerAutoSave() {
@@ -2667,6 +2888,13 @@ final class EditorViewModel: ObservableObject {
     /// A backup or restore holds the library; saves wait for it to finish and the
     /// open song's edits go to its recovery copy meanwhile.
     var cloudOperationHoldsEditor: Bool { activeCloudEditorOperation != nil }
+
+    /// Leaving the foreground (app switcher, Lock, Home): the waiting autosave runs now
+    /// instead of after its one-second wait, which a suspended or killed app never reaches.
+    /// Runs whether or not Drive backup is set up. A failed save keeps its usual message.
+    func saveBeforeLeavingForeground() {
+        _ = savePendingEdit()
+    }
 
     /// Closing the Mac window and quitting: the waiting autosave fires now. With none
     /// waiting nothing is written, and a failed last save is reported, not retried.
@@ -2954,6 +3182,27 @@ final class EditorViewModel: ObservableObject {
 
     /// Retry for takes waiting to be saved: the library is brought up to date
     /// first, so a take published before an interruption counts as saved.
+    private var quarantineMemosRoot: URL {
+        recordingLibrary?.memosRoot ?? backupService?.recordingRecoveryRoot ?? RecordingFiles.memosRoot()
+    }
+
+    func quarantinedRecordings() async throws -> [VoiceMemoService.QuarantinedRecording] {
+        let root = quarantineMemosRoot
+        return try await Task.detached(priority: .utility) {
+            try VoiceMemoService.quarantinedRecordings(memosRoot: root)
+        }.value
+    }
+
+    func restoreQuarantined(_ item: VoiceMemoService.QuarantinedRecording, to projectId: String) async throws {
+        guard try await quarantinedRecordings().contains(item) else { throw CocoaError(.fileNoSuchFile) }
+        try await importRecording(at: item.url, projectId: projectId)
+        try deleteQuarantined(item)
+    }
+
+    func deleteQuarantined(_ item: VoiceMemoService.QuarantinedRecording) throws {
+        try VoiceMemoService.removeQuarantined(item, memosRoot: quarantineMemosRoot)
+    }
+
     func retryPendingRecordings() {
         Task { [weak self] in
             guard let self, await self.reconcileRecordings() else { return }
@@ -3457,6 +3706,7 @@ final class EditorViewModel: ObservableObject {
             failure = error
         }
         let copyNote = handoff.outcome?.copies.isEmpty == false ? "Displaced lyrics were kept locally." : nil
+        if changesLibrary { scheduleTrashPurge() }
         let recoveredDraft = changesLibrary ? reconcileOpenDraftAfterCloudOperation(in: context) : false
         finishCloudEditorOperation()
         if changesLibrary, let url = draftRecoveryURL, (try? parkedDrafts(beside: url).isEmpty) == false {

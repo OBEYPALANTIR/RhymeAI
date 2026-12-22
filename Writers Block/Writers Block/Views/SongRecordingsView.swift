@@ -68,7 +68,7 @@ struct SongRecordingsView: View {
         HStack(spacing: RhymeAITokens.Spacing.sm) {
             Text(toast.message)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(appearance.palette.primaryInk)
                 .lineLimit(2)
             Spacer(minLength: RhymeAITokens.Spacing.sm)
             Button("Undo") {
@@ -84,8 +84,10 @@ struct SongRecordingsView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.lg)
         .padding(.vertical, RhymeAITokens.Spacing.sm)
         .frame(minHeight: RhymeAITokens.Touch.minimum)
-        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg, tint: .white.opacity(0.06), fallbackOpacity: 0.14)
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
+        // A toast, not a banner: on iPad it otherwise spans the whole sheet.
+        .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
+        .toastShadow()
         // Auto-dismiss after 4s; a new toast restarts the clock via its id.
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -113,6 +115,12 @@ struct SongRecordingsView: View {
                 ? nil
                 : RecordingFolder(id: folder.id, title: folder.title, items: matchingItems)
         }
+    }
+
+    /// Text-only toolbar buttons keep the full touch target, not just their words.
+    private func recordingsToolbarLabel(_ title: String) -> some View {
+        Text(title)
+            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
     }
 
     var body: some View {
@@ -149,17 +157,14 @@ struct SongRecordingsView: View {
                 if let toast = undoToast { undoToastView(toast).padding() }
             }
         }
-        .fileImporter(isPresented: $fileImporterPresented, allowedContentTypes: EditorViewModel.importableAudioTypes) { result in
+        .fileImporter(isPresented: $fileImporterPresented, allowedContentTypes: EditorViewModel.importableAudioTypes, allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url):
+            case .success(let urls):
                 importTask = Task {
-                    do {
-                        try await viewModel.importRecording(at: url, projectId: projectId)
-                        reloadRecordings()
-                    } catch is CancellationError {
-                        // Cancelling leaves neither a recording nor a partial file.
-                    } catch {
-                        viewModel.voiceMemoService.lastError = "Couldn't import this recording. Choose a playable M4A, MP3, WAV, or AAC file and try again."
+                    let failed = await viewModel.importRecordings(urls, projectId: projectId)
+                    reloadRecordings()
+                    if !failed.isEmpty {
+                        viewModel.voiceMemoService.lastError = "Couldn't import " + failed.map(\.lastPathComponent).joined(separator: ", ")
                     }
                     importTask = nil
                 }
@@ -184,12 +189,12 @@ struct SongRecordingsView: View {
         Group {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filteredRecordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "magnifyingglass", title: "No recordings match your search.")
+                    EmptyStateView(systemImage: "magnifyingglass", title: "No recordings match your search.", compact: true)
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else if recordingFolders.isEmpty {
                 ScrollView {
-                    emptyState(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
+                    EmptyStateView(systemImage: "mic.slash", title: "No recordings yet.", caption: "\(PlatformWording.tap) the mic in the editor to record a voice memo.")
                         .padding(.top, RhymeAITokens.Spacing.md)
                 }
             } else {
@@ -197,20 +202,26 @@ struct SongRecordingsView: View {
                     HStack {
                         Spacer()
                         if isSelectingRecordings {
-                            Button("Cancel") {
+                            Button {
                                 isSelectingRecordings = false
                                 selectedRecordingIDs = []
+                            } label: {
+                                recordingsToolbarLabel("Cancel")
                             }
                             .buttonStyle(.rhymePress)
 
-                            Button("Delete (\(selectedRecordingIDs.count))", role: .destructive) {
+                            Button(role: .destructive) {
                                 pendingBulkDelete = true
+                            } label: {
+                                recordingsToolbarLabel("Delete (\(selectedRecordingIDs.count))")
                             }
                             .buttonStyle(.rhymePress)
                             .disabled(selectedRecordingIDs.isEmpty)
                         } else {
-                            Button("Select") {
+                            Button {
                                 isSelectingRecordings = true
+                            } label: {
+                                recordingsToolbarLabel("Select")
                             }
                             .buttonStyle(.rhymePress)
                         }
@@ -313,7 +324,7 @@ struct SongRecordingsView: View {
             }
             Button("Cancel", role: .cancel) { pendingBulkDelete = false }
         } message: {
-            Text("\(selectedRecordingIDs.count) recordings will move to Trash Bin and be fully deleted after 30 days.")
+            Text("\(selectedRecordingIDs.count) recordings will move to Trash and be fully deleted after 30 days.")
         }
     }
 
@@ -330,16 +341,16 @@ struct SongRecordingsView: View {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                 Text(folder.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(folder.title == "Deleted song" ? .secondary : .primary)
+                    .foregroundStyle(folder.title == "Deleted song" ? appearance.palette.secondaryInk : appearance.palette.primaryInk)
                     .lineLimit(1)
                 Text("\(folder.items.count) \(folder.items.count == 1 ? "recording" : "recordings")")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
                 .rotationEffect(.degrees(isRecordingFolderExpanded(folder) ? 90 : 0))
                 .accessibilityHidden(true)
         }
@@ -373,7 +384,7 @@ struct SongRecordingsView: View {
                 } label: {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.action : Color.secondary)
+                        .foregroundStyle(isSelected ? appearance.palette.action : appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                 }
                 .buttonStyle(.rhymePress)
@@ -398,7 +409,7 @@ struct SongRecordingsView: View {
             } label: {
                 Image(systemName: "pencil")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
                     .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
             }
             .buttonStyle(.rhymePress)
@@ -456,7 +467,7 @@ struct SongRecordingsView: View {
             HStack(spacing: RhymeAITokens.Spacing.sm) {
                 Text("\(failed) \(failed == 1 ? "recording" : "recordings") could not be saved; the audio is kept on this device.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(appearance.palette.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("failedRecordings")
                 // Deleting is the user's explicit choice, confirmed first (T5.12).
@@ -501,7 +512,7 @@ struct SongRecordingsView: View {
     private var searchField: some View {
         HStack(spacing: RhymeAITokens.Spacing.xs) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
 
             TextField(
                 "",
@@ -517,7 +528,7 @@ struct SongRecordingsView: View {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                         .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
                         .contentShape(Rectangle())
                 }
@@ -528,31 +539,6 @@ struct SongRecordingsView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .frame(height: RhymeAITokens.Touch.minimum)
         .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.lg)
-    }
-
-    /// Glyph and text in the appearance's secondary ink (not the system grey),
-    /// with a caption naming the next step; it fades in on the state tier when
-    /// the list empties under the writer.
-    private func emptyState(systemImage: String, title: String, caption: String? = nil) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(appearance.palette.secondaryInk)
-            VStack(spacing: RhymeAITokens.Spacing.xxs) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                if let caption {
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .multilineTextAlignment(.center)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .transition(.opacity)
     }
 
 }

@@ -1,5 +1,6 @@
 package com.rhymeai.app.ui.components
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -73,8 +77,30 @@ data class BackupSectionState(
     /** Drive's earlier backups while "Recover an earlier backup…" is open. */
     val revisions: List<BackupRevision>? = null,
     /** The chosen earlier backup, waiting for "Recover". */
-    val chosenRevision: BackupRevision? = null
+    val chosenRevision: BackupRevision? = null,
+    /** Songs kept aside on this device (interrupted or lost to a deletion), to share, restore or dismiss. */
+    val recoveredDrafts: List<RecoveredDraftRow> = emptyList(),
+    /** Live recordings over 16 MB that stay on this device only. */
+    val oversizedRecordings: Int = 0,
+    /** Recordings left under their old names because another file holds the new one. */
+    val recordingsNeedingAttention: List<RecordingAttentionRow> = emptyList(),
+    /** Recordings kept in quarantine, to restore to their song or delete forever. */
+    val quarantined: List<QuarantineRow> = emptyList()
 )
+
+data class RecoveredDraftRow(val key: String, val title: String, val text: String)
+data class RecordingAttentionRow(val key: String, val label: String)
+data class QuarantineRow(val key: String, val label: String, val detail: String)
+
+/** The oversized-recordings note (Apple `oversizedRecordingsNote`). */
+internal fun oversizedRecordingsNote(count: Int): String? = when {
+    count <= 0 -> null
+    count == 1 -> "1 recording is over 16 MB and stays on this device only."
+    else -> "$count recordings are over 16 MB and stay on this device only."
+}
+
+internal const val RECORDINGS_ATTENTION_NOTE =
+    "These recordings couldn't move to their new file names because another file is in the way. Both are kept on this device."
 
 class BackupSectionActions(
     val onConnect: () -> Unit = {},
@@ -90,7 +116,12 @@ class BackupSectionActions(
     val onListRevisions: () -> Unit = {},
     val onCloseRevisions: () -> Unit = {},
     val onChooseRevision: (BackupRevision) -> Unit = {},
-    val onRecoverRevision: () -> Unit = {}
+    val onRecoverRevision: () -> Unit = {},
+    val onRestoreDraft: (String) -> Unit = {},
+    val onDismissDraft: (String) -> Unit = {},
+    val onKeepSeparately: (String) -> Unit = {},
+    val onRestoreQuarantined: (String) -> Unit = {},
+    val onDeleteQuarantined: (String) -> Unit = {}
 )
 
 /** Rows in the shared order: status, Connect/Disconnect, Back up now, Restore, Export, Import. */
@@ -240,6 +271,7 @@ internal fun BackupSection(
         state.notice?.let {
             Text(it, fontSize = 12.sp, color = subtleColor, lineHeight = 16.sp, modifier = Modifier.testTag("backup_notice"))
         }
+        BackupRecovery(state, actions, subtleColor)
         Text(BACKUP_FOOTER, fontSize = 12.sp, color = subtleColor, lineHeight = 16.sp)
     }
 }
@@ -371,4 +403,100 @@ internal fun restoreOfferBody(offer: BackupProbe, backupPaused: Boolean = false)
     val recordings = if (offer.recordingCount == 1) "1 recording" else "${offer.recordingCount} recordings"
     val found = "We found $songs and $recordings in your Google Drive backup."
     return if (backupPaused) "$found Not now leaves Drive as it is; backup stays paused until you restore." else found
+}
+
+/** Interrupted drafts, the oversized note, "Keep separately" and quarantine (Apple SettingsSections backupControls). */
+@Composable
+private fun BackupRecovery(state: BackupSectionState, actions: BackupSectionActions, subtleColor: Color) {
+    val context = LocalContext.current
+    var confirmDelete by remember { mutableStateOf<QuarantineRow?>(null) }
+    confirmDelete?.let { row ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete this recording forever?") },
+            text = { Text("${row.label} will be removed from this device. This can't be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirmDelete = null; actions.onDeleteQuarantined(row.key) },
+                    modifier = Modifier.testTag("quarantine_delete_confirm")
+                ) { Text("Delete Forever", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+        )
+    }
+
+    state.recoveredDrafts.forEach { draft ->
+        var expanded by remember(draft.key) { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().testTag("recovered_draft")) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier.fillMaxWidth().heightIn(min = DesignTokens.Touch.minTarget)
+            ) {
+                Text("Interrupted draft · ${draft.title}", fontSize = DesignTokens.Typography.caption, modifier = Modifier.weight(1f))
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+            }
+            if (expanded) {
+                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                    TextButton(onClick = {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, draft.title)
+                            .putExtra(Intent.EXTRA_TEXT, draft.text)
+                        context.startActivity(Intent.createChooser(send, "Share draft"))
+                    }, modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("recovered_draft_share")) { Text("Share") }
+                    TextButton(
+                        onClick = { actions.onRestoreDraft(draft.key) },
+                        modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("recovered_draft_restore")
+                    ) { Text("Restore") }
+                    TextButton(
+                        onClick = { actions.onDismissDraft(draft.key) },
+                        modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("recovered_draft_dismiss")
+                    ) { Text("Dismiss") }
+                }
+            }
+        }
+    }
+
+    oversizedRecordingsNote(state.oversizedRecordings)?.let {
+        Text(it, fontSize = 12.sp, color = subtleColor, lineHeight = 16.sp, modifier = Modifier.testTag("oversized_recordings_note"))
+    }
+
+    if (state.recordingsNeedingAttention.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().testTag("recordings_needing_attention"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(RECORDINGS_ATTENTION_NOTE, fontSize = 12.sp, color = subtleColor, lineHeight = 16.sp)
+            state.recordingsNeedingAttention.forEach { row ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(row.label, fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { actions.onKeepSeparately(row.key) },
+                        modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("keep_recording_separately")
+                    ) { Text("Keep separately", fontSize = 12.sp) }
+                }
+            }
+        }
+    }
+
+    if (state.quarantined.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().testTag("quarantined_recordings"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Recordings set aside by a backup merge or a duplicate check. Restore one to its song, or delete it forever.",
+                fontSize = 12.sp, color = subtleColor, lineHeight = 16.sp
+            )
+            state.quarantined.forEach { row ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(row.label, fontSize = 12.sp, maxLines = 2)
+                        Text(row.detail, fontSize = 11.sp, color = subtleColor)
+                    }
+                    TextButton(
+                        onClick = { actions.onRestoreQuarantined(row.key) },
+                        modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("quarantine_restore")
+                    ) { Text("Restore", fontSize = 12.sp) }
+                    TextButton(
+                        onClick = { confirmDelete = row },
+                        modifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget).testTag("quarantine_delete")
+                    ) { Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
 }

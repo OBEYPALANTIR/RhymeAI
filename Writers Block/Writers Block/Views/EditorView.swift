@@ -16,9 +16,6 @@ enum EditorViewConstants {
     enum UnBlockChrome {
         static let expandedButtonWidth: CGFloat = 136
         static let expandedWordmarkWidth: CGFloat = 76
-        static let collapsedWordmarkWidth: CGFloat = 0
-        static let visibleWordmarkOpacity: Double = 1
-        static let hiddenWordmarkOpacity: Double = 0
         static let transitionScale: CGFloat = 0.92
         static let surfaceFallbackOpacity: Double = 0.35
     }
@@ -69,8 +66,6 @@ enum EditorViewConstants {
         static let progressScale: CGFloat = 0.72
         static let statusMinimumScale: CGFloat = 0.82
         static let actionButtonMinWidth: CGFloat = 72
-        static let surfaceTintOpacity: Double = 0.08
-        static let surfaceFallbackOpacity: Double = 0.85
         static let statusLineLimit = 1
         static let noTopInset: CGFloat = 0
     }
@@ -88,7 +83,7 @@ enum EditorViewConstants {
         static let secondPeak = CGPoint(x: 0.68, y: 0.28)
         static let end = CGPoint(x: 1, y: 0.58)
         static let strokeOpacity: Double = 0.9
-        static let strokeWidth: CGFloat = 1.6
+        static let strokeWidth: CGFloat = 1.2
 
         static func point(_ unitPoint: CGPoint, in size: CGSize) -> CGPoint {
             CGPoint(x: size.width * unitPoint.x, y: size.height * unitPoint.y)
@@ -108,6 +103,7 @@ struct EditorMenuAction: Equatable {
 
 extension FocusedValues {
     /// The menu bar's Song › UnBlock for the focused editor window.
+    @Entry var focusModeAction: EditorMenuAction?
     @Entry var unblockAction: EditorMenuAction?
 }
 
@@ -142,6 +138,16 @@ struct EditorView: View {
     @State private var assistantSheetIsDismissing = false
     @State private var assistantSheetLifecycleTask: Task<Void, Never>?
     @State private var recordingSong: SongRecordingTarget?
+    /// The mic was tapped while another song's take records: name it, with Open and Stop.
+    private struct RecordingElsewhereToastTarget: Equatable {
+        let projectId: String
+        let songTitle: String
+    }
+
+    @State private var recordingElsewhereToastTarget: RecordingElsewhereToastTarget?
+    @State private var recordingReviewToast: RecordingReviewToast?
+    /// The review card's name field, kept here so the scrim's save keeps what was typed.
+    @State private var recordingReviewName = ""
     @State private var projectDrawerOpen: Bool = false
     @State private var lyricsEditorIsFocused = false
     /// The song open whose title field holds focus. Keyed by the open token
@@ -153,11 +159,6 @@ struct EditorView: View {
     @State private var focusedNewSongOpen: EditorViewModel.EditorOpen?
     @State private var rewriteAccessoryHeight: CGFloat = EditorViewConstants.EditorLayout.noAccessoryHeight
     @State private var topBarHeight: CGFloat = EditorViewConstants.RewriteReview.noTopInset
-    // UnBlock collapses into a pencil circle while the mic is recording.
-    @State private var unblockWordmarkOpacity: Double = EditorViewConstants.UnBlockChrome.visibleWordmarkOpacity
-    @State private var unblockButtonWidth: CGFloat = EditorViewConstants.UnBlockChrome.expandedButtonWidth
-    @State private var unblockWordmarkWidth: CGFloat = EditorViewConstants.UnBlockChrome.expandedWordmarkWidth
-    @State private var unblockCollapsed: Bool = false
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var inlineAssistantVisible = true
@@ -177,6 +178,10 @@ struct EditorView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
+        .dropDestination(for: URL.self) { urls, _ in
+            viewModel.importDroppedFiles(urls)
+        }
+        .focusedSceneValue(\.focusModeAction, EditorMenuAction(editorID: menuActionID) { isFocusMode.toggle() })
         .focusedSceneValue(\.unblockAction, EditorMenuAction(editorID: menuActionID, perform: showAssistantAndGetSuggestions))
         .onChange(of: usesSideColumns, initial: true) { _, sideColumns in
             guard sideColumns else { return }
@@ -202,42 +207,20 @@ struct EditorView: View {
                 ProjectsDrawerView(isPresented: $projectDrawerOpen)
             }
         }
+        // A stopped take opens its review card over everything, growing out of the cluster.
+        .overlay { recordingReviewLayer }
+        // Only a take held by an interruption (or the notice that one ended it) shows a
+        // bar; otherwise the editor or the Live Activity carries the take.
+        .voiceMemoRecordingBar()
+        .onChange(of: viewModel.recordingSongOpenCount) { _, _ in
+            projectDrawerOpen = false
+            recordingSong = nil
+            isFocusMode = false
+        }
         .onAppear {
             viewModel.modelContext = modelContext
             if viewModel.showAssistantSheet {
                 assistantSheetDragOffset = EditorViewConstants.AssistantSheet.restingOffset
-            }
-        }
-        .onChange(of: viewModel.voiceMemoService.isRecording) { _, isRecording in
-            let chrome = EditorViewConstants.UnBlockChrome.self
-            let wordmarkOpacity = isRecording ? chrome.hiddenWordmarkOpacity : chrome.visibleWordmarkOpacity
-            let resize = {
-                unblockButtonWidth = isRecording ? RhymeAITokens.Touch.comfortable : chrome.expandedButtonWidth
-                unblockWordmarkWidth = isRecording ? chrome.collapsedWordmarkWidth : chrome.expandedWordmarkWidth
-                unblockCollapsed = isRecording
-            }
-            guard !reduceMotion else {
-                unblockWordmarkOpacity = wordmarkOpacity
-                resize()
-                return
-            }
-            // The width clip must never cut a visible wordmark, so the two run in
-            // turn: collapsing fades the wordmark out before the width springs in,
-            // expanding springs the width open before the wordmark fades back.
-            if isRecording {
-                withAnimation(RhymeAITokens.Motion.feedback) {
-                    unblockWordmarkOpacity = wordmarkOpacity
-                } completion: {
-                    guard viewModel.voiceMemoService.isRecording else { return }
-                    withAnimation(RhymeAITokens.Motion.recording, resize)
-                }
-            } else {
-                withAnimation(RhymeAITokens.Motion.recording, resize) {
-                    guard !viewModel.voiceMemoService.isRecording else { return }
-                    withAnimation(RhymeAITokens.Motion.feedback) {
-                        unblockWordmarkOpacity = wordmarkOpacity
-                    }
-                }
             }
         }
         .modifier(EditorSheetsModifier(recordingSong: $recordingSong))
@@ -249,26 +232,31 @@ struct EditorView: View {
         trackingAssistantSheet(HStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
             // Editor column
             ZStack(alignment: .bottom) {
-                VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    topBar
-                    editorScrollView
-                        .padding(.bottom, iPadEditorBottomClearance)
-                }
-                .safeAreaInset(edge: .bottom, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    rewriteAccessoryBar
-                        .padding(.horizontal, RhymeAITokens.Spacing.md)
-                        .padding(.bottom, RhymeAITokens.Spacing.sm)
-                }
-                .allowsHitTesting(!assistantSheetIsActive)
-                .accessibilityHidden(assistantSheetIsActive)
+                editorScrollView
+                    .safeAreaInset(edge: .top, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                        topBar
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                        rewriteAccessoryBar
+                            .padding(.horizontal, RhymeAITokens.Spacing.md)
+                            .padding(.bottom, RhymeAITokens.Spacing.sm)
+                    }
+                    .allowsHitTesting(!assistantSheetIsActive)
+                    .accessibilityHidden(assistantSheetIsActive)
 
                 iPadEditorActions
+                    // Scoped to the floating actions: on the row it also animated
+                    // the inline assistant column, reflowing the lyrics on Focus.
+                    .rhymeAnimation(RhymeAITokens.Motion.state, value: editorActionsVisible)
                     .zIndex(EditorViewConstants.EditorLayout.floatingButtonZIndex)
             }
             .frame(maxWidth: .infinity)
 
             if inlineAssistantIsOpen {
+                // Runs under the status bar and home indicator, where the assistant's
+                // header surface already extends, so the column seam never breaks.
                 Divider()
+                    .ignoresSafeArea(.container, edges: .vertical)
 
                 AssistantPanelView(
                     isInline: true,
@@ -287,8 +275,7 @@ struct EditorView: View {
                 assistantSheetOverlay
             }
         }
-        .rhymeAnimation(assistantSheetTransitionAnimation, value: viewModel.showAssistantSheet)
-        .rhymeAnimation(RhymeAITokens.Motion.state, value: editorActionsVisible))
+        .rhymeAnimation(assistantSheetTransitionAnimation, value: viewModel.showAssistantSheet))
     }
 
     // MARK: - iPhone Layout (FAB + sheet)
@@ -297,14 +284,14 @@ struct EditorView: View {
         trackingAssistantSheet(ZStack(alignment: .bottom) {
             AppWritingBackground()
 
-            VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                topBar
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { topBarHeight = $0 }
-                editorScrollView
-                    .padding(.bottom, iPhoneEditorBottomClearance)
-            }
-            .allowsHitTesting(!assistantSheetIsActive)
-            .accessibilityHidden(assistantSheetIsActive)
+            editorScrollView
+                .padding(.bottom, Self.viewportBottomPadding(keyboardVisible: keyboardIsVisible, keyboardHeight: keyboardHeight))
+                .safeAreaInset(edge: .top, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
+                    topBar
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { topBarHeight = $0 }
+                }
+                .allowsHitTesting(!assistantSheetIsActive)
+                .accessibilityHidden(assistantSheetIsActive)
 
             rewriteAccessoryBar
                 // Bounds an error bar that can scroll to the space below the toolbar; other bars keep their layout.
@@ -353,7 +340,16 @@ struct EditorView: View {
     }
 
     private var assistantModalOpen: Bool {
-        viewModel.showSettingsSheet || viewModel.showExportSheet || projectDrawerOpen
+        viewModel.showSettingsSheet ||
+            viewModel.showExportSheet ||
+            viewModel.showNotebook ||
+            viewModel.showInspector ||
+            viewModel.showTemplatesSheet ||
+            viewModel.showOneLinersSheet ||
+            viewModel.firstRunRestoreOffer != nil ||
+            viewModel.cloudAISharingRequest != nil ||
+            recordingSong != nil ||
+            projectDrawerOpen
     }
 
     private var assistantSheetIsActive: Bool {
@@ -374,7 +370,20 @@ struct EditorView: View {
 
     private var historyControlsVisible: Bool {
         !assistantSheetIsActive && !assistantModalOpen && !viewModel.hasActiveRewrite
-            && !shouldShowRewriteChipBar && !viewModel.voiceMemoService.isRecording
+            && !shouldShowRewriteChipBar && !isRecordingCurrentSong
+    }
+
+    /// A take is recording into the open song, so its recording glow is on screen.
+    private var isRecordingCurrentSong: Bool {
+        Self.isRecordingCurrentSong(
+            isRecording: viewModel.voiceMemoService.isRecording,
+            recordingProjectId: viewModel.voiceMemoService.recordingProjectId,
+            currentProjectId: viewModel.currentProjectId
+        )
+    }
+
+    static func isRecordingCurrentSong(isRecording: Bool, recordingProjectId: String?, currentProjectId: String?) -> Bool {
+        FloatingMicButton.recordingState(isRecording: isRecording, recordingProjectId: recordingProjectId, projectId: currentProjectId) == .recordingHere
     }
 
     private var usesCompactControlChrome: Bool {
@@ -418,18 +427,34 @@ struct EditorView: View {
         }
     }
 
-    private var iPadEditorBottomClearance: CGFloat {
-        guard editorActionsVisible else { return 0 }
-        let actionHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 96 : RhymeAITokens.Touch.comfortable
+    static func viewportBottomPadding(keyboardVisible: Bool, keyboardHeight: CGFloat) -> CGFloat {
+        keyboardVisible ? keyboardHeight : 0
+    }
+
+    static func iPadFloatingActionClearance(actionsVisible: Bool, isAccessibilitySize: Bool) -> CGFloat {
+        guard actionsVisible else { return 0 }
+        let actionHeight: CGFloat = isAccessibilitySize ? 96 : RhymeAITokens.Touch.comfortable
         return actionHeight + RhymeAITokens.Spacing.md + RhymeAITokens.Spacing.sm
     }
 
-    private var iPhoneEditorBottomClearance: CGFloat {
-        let keyboardClearance = keyboardIsVisible ? keyboardHeight : 0
-        guard editorActionsVisible else { return keyboardClearance }
-        let actionBottomSpacing = keyboardIsVisible ? RhymeAITokens.Spacing.sm : RhymeAITokens.Spacing.md
-        return keyboardClearance + actionBottomSpacing
-            + RhymeAITokens.Touch.comfortable + RhymeAITokens.Spacing.sm
+    static func iPhoneFloatingActionClearance(actionsVisible: Bool, keyboardVisible: Bool) -> CGFloat {
+        guard actionsVisible else { return 0 }
+        let actionBottomSpacing = keyboardVisible ? RhymeAITokens.Spacing.sm : RhymeAITokens.Spacing.md
+        return actionBottomSpacing + RhymeAITokens.Touch.comfortable + RhymeAITokens.Spacing.sm
+    }
+
+    private var activeFloatingActionClearance: CGFloat {
+        if horizontalSizeClass == .regular {
+            return Self.iPadFloatingActionClearance(
+                actionsVisible: editorActionsVisible,
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+            )
+        } else {
+            return Self.iPhoneFloatingActionClearance(
+                actionsVisible: editorActionsVisible,
+                keyboardVisible: keyboardIsVisible
+            )
+        }
     }
 
     private var dominantHand: DominantHand { DominantHand.resolve(dominantHandRawValue) }
@@ -437,60 +462,277 @@ struct EditorView: View {
     /// The dominant hand's physical edge, as a semantic edge for this layout direction.
     private var clusterOnLeadingEdge: Bool { dominantHand.usesLeadingEdge(in: layoutDirection) }
 
+    private var activeRecordingElsewhereTarget: RecordingElsewhereToastTarget? {
+        guard let target = recordingElsewhereToastTarget,
+              RecordingElsewhereToastPolicy.matchesActiveRecording(
+                  toastProjectId: target.projectId,
+                  isRecording: viewModel.voiceMemoService.isRecording,
+                  activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                  currentProjectId: viewModel.currentProjectId
+              ) else {
+            return nil
+        }
+        return target
+    }
+
     /// The round mic sits outermost at the dominant hand's edge, UnBlock inside it.
     private var editorActionCluster: some View {
-        HStack(spacing: RhymeAITokens.Spacing.sm) {
-            if clusterOnLeadingEdge {
-                micButton
-                unblockButton
-            } else {
-                unblockButton
-                micButton
+        VStack(alignment: clusterOnLeadingEdge ? .leading : .trailing, spacing: RhymeAITokens.Spacing.sm) {
+            if let target = activeRecordingElsewhereTarget {
+                recordingElsewhereToast(target: target)
+                    .transition(.opacity)
+            }
+            HStack(spacing: RhymeAITokens.Spacing.sm) {
+                if clusterOnLeadingEdge {
+                    micButton
+                    unblockButton
+                } else {
+                    unblockButton
+                    micButton
+                }
+            }
+            .dynamicTypeSize(usesCompactControlChrome ? .large : dynamicTypeSize)
+        }
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: activeRecordingElsewhereTarget != nil)
+        // The take ended (or moved here): clear any stale toast state at once.
+        .onChange(of: viewModel.voiceMemoService.isRecording) { _, isRecording in
+            if !isRecording { recordingElsewhereToastTarget = nil }
+        }
+        .onChange(of: viewModel.voiceMemoService.recordingProjectId) { _, activeId in
+            if let target = recordingElsewhereToastTarget,
+               !RecordingElsewhereToastPolicy.matchesActiveRecording(
+                   toastProjectId: target.projectId,
+                   isRecording: viewModel.voiceMemoService.isRecording,
+                   activeProjectId: activeId,
+                   currentProjectId: viewModel.currentProjectId
+               ) {
+                recordingElsewhereToastTarget = nil
             }
         }
-        .dynamicTypeSize(usesCompactControlChrome ? .large : dynamicTypeSize)
+        .onChange(of: viewModel.currentProjectId) { _, currentId in
+            if let target = recordingElsewhereToastTarget,
+               !RecordingElsewhereToastPolicy.matchesActiveRecording(
+                   toastProjectId: target.projectId,
+                   isRecording: viewModel.voiceMemoService.isRecording,
+                   activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                   currentProjectId: currentId
+               ) {
+                recordingElsewhereToastTarget = nil
+            }
+        }
+    }
+
+    // MARK: - Recording review
+
+    /// The design's grow-out-of-the-pill entrance (420 ms settle) and 160 ms exit.
+    private var recordingReviewTransition: AnyTransition {
+        let anchor = UnitPoint(x: clusterOnLeadingEdge ? 0.2 : 0.8, y: 1)
+        let insertion: AnyTransition = reduceMotion
+            ? .opacity
+            : .scale(scale: 0.86, anchor: anchor).combined(with: .offset(y: 24)).combined(with: .opacity)
+        let removal: AnyTransition = reduceMotion
+            ? .opacity
+            : .scale(scale: 0.86, anchor: anchor).combined(with: .offset(y: 24)).combined(with: .opacity)
+        return .asymmetric(
+            insertion: insertion.animation(UnBlockOdometer.settle(duration: RhymeAITokens.Motion.settleDuration)),
+            removal: removal.animation(UnBlockOdometer.exit(duration: RhymeAITokens.Motion.feedbackDuration))
+        )
+    }
+
+    /// The card sits just above the UnBlock + mic cluster.
+    private var recordingReviewBottomInset: CGFloat {
+        (keyboardIsVisible ? keyboardHeight + RhymeAITokens.Spacing.sm : RhymeAITokens.Spacing.md)
+            + RhymeAITokens.Touch.comfortable + RhymeAITokens.Spacing.sm
+    }
+
+    @ViewBuilder
+    private var recordingReviewLayer: some View {
+        let service = viewModel.voiceMemoService
+        ZStack(alignment: .bottom) {
+            if let review = service.pendingReview {
+                RecordingReviewColors(palette: appearance.palette).scrim
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { saveRecordingReview(name: recordingReviewName) }
+                    .accessibilityHidden(true)
+                    .transition(.opacity.animation(.easeInOut(duration: RhymeAITokens.Motion.stateDuration)))
+
+                RecordingReviewCard(
+                    snapshot: review,
+                    songTitle: viewModel.recordingSongTitle(for: review.projectId),
+                    service: service,
+                    onSave: { saveRecordingReview(name: $0) },
+                    onDelete: { deleteRecordingReview(name: $0) },
+                    name: $recordingReviewName
+                )
+                .id(review.id)
+                .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                .padding(.bottom, recordingReviewBottomInset)
+                .frame(maxWidth: .infinity, alignment: clusterOnLeadingEdge ? .leading : .trailing)
+                .transition(recordingReviewTransition)
+            }
+
+            if let toast = recordingReviewToast {
+                RecordingReviewToastView(toast: toast) { undoRecordingReviewDelete() }
+                    .padding(.horizontal, RhymeAITokens.Spacing.lg)
+                    .padding(.bottom, recordingReviewBottomInset)
+                    .frame(maxWidth: .infinity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
+                    .task(id: toast.id) {
+                        AccessibilityNotification.Announcement(toast.message).post()
+                        let seconds = toast.duration(voiceOverRunning: EditorSheetsModifier.isVoiceOverRunning)
+                        try? await Task.sleep(for: .seconds(seconds))
+                        guard !Task.isCancelled, recordingReviewToast?.id == toast.id else { return }
+                        withRhymeAnimation(RhymeAITokens.Motion.state, reduceMotion: reduceMotion) {
+                            recordingReviewToast = nil
+                        }
+                        if toast.kind == .deleted { service.forgetDeletedReview() }
+                    }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .rhymeAnimation(UnBlockOdometer.settle(), value: recordingReviewToast?.id)
+        .onChange(of: service.pendingReview?.id, initial: true) { _, _ in
+            recordingReviewName = service.pendingReview?.name ?? ""
+        }
+    }
+
+    private func saveRecordingReview(name: String) {
+        let service = viewModel.voiceMemoService
+        guard let review = service.pendingReview, let saved = service.saveReview(name: name) else { return }
+        recordingReviewToast = .saved(name: saved, songTitle: viewModel.recordingSongTitle(for: review.projectId))
+    }
+
+    private func deleteRecordingReview(name: String) {
+        let service = viewModel.voiceMemoService
+        guard service.deleteReview(name: name), let deleted = service.deletedReview else { return }
+        recordingReviewToast = .deleted(name: deleted.snapshot.name)
+    }
+
+    private func undoRecordingReviewDelete() {
+        recordingReviewToast = nil
+        viewModel.voiceMemoService.undoDeletedReview()
     }
 
     private var micButton: some View {
         FloatingMicButton(
             service: viewModel.voiceMemoService,
-            growsTowardTrailing: clusterOnLeadingEdge,
-            ensureProjectId: { viewModel.ensureProjectForRecording() }
+            projectId: viewModel.currentProjectId,
+            recordingSongTitle: { viewModel.recordingSongTitle(for: $0) },
+            ensureProjectId: { viewModel.ensureProjectForRecording() },
+            onRecordingElsewhereTap: {
+                guard viewModel.voiceMemoService.isRecording,
+                      let projectId = viewModel.voiceMemoService.recordingProjectId,
+                      projectId != viewModel.currentProjectId else {
+                    recordingElsewhereToastTarget = nil
+                    return
+                }
+                if recordingElsewhereToastTarget?.projectId == projectId {
+                    recordingElsewhereToastTarget = nil
+                } else {
+                    recordingElsewhereToastTarget = RecordingElsewhereToastTarget(
+                        projectId: projectId,
+                        songTitle: viewModel.recordingSongTitle(for: projectId)
+                    )
+                }
+            }
         )
     }
 
-    private var unblockButton: some View {
-        Button {
-            presentAssistant()
-        } label: {
-            HStack(spacing: unblockCollapsed || usesCompactControlChrome ? EditorViewConstants.UnBlockChrome.collapsedWordmarkWidth : RhymeAITokens.Spacing.xs) {
-                Image(systemName: inlineAssistantIsOpen ? "sidebar.right" : "pencil")
-                    .font(.system(size: EditorViewConstants.ControlChrome.iconSize, weight: .semibold))
-                if inlineAssistantIsOpen && !unblockCollapsed && !usesCompactControlChrome {
-                    Text("Hide AI")
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: true, vertical: true)
-                } else if !usesCompactControlChrome {
-                    UnBlockWordmark()
-                        .fixedSize(horizontal: true, vertical: true)
-                        .opacity(unblockWordmarkOpacity)
-                        .frame(width: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize && !unblockCollapsed ? nil : unblockWordmarkWidth)
-                        .clipped()
+    /// 'Recording in "<Song>"' with Open (go to that song) and Stop (stop and save
+    /// the take). The recording glow stays on the recording song's own editor.
+    private func recordingElsewhereToast(target: RecordingElsewhereToastTarget) -> some View {
+        HStack(spacing: RhymeAITokens.Spacing.xs) {
+            Image(systemName: "record.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.palette.recording)
+                .accessibilityHidden(true)
+            Text(FloatingMicButton.recordingElsewhereMessage(songTitle: target.songTitle))
+                .font(.subheadline)
+                .foregroundStyle(appearance.palette.primaryInk)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: RhymeAITokens.Spacing.xs)
+            toastAction("Open") {
+                let matches = RecordingElsewhereToastPolicy.matchesActiveRecording(
+                    toastProjectId: target.projectId,
+                    isRecording: viewModel.voiceMemoService.isRecording,
+                    activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                    currentProjectId: viewModel.currentProjectId
+                )
+                recordingElsewhereToastTarget = nil
+                if matches {
+                    _ = viewModel.openRecordingSong()
                 }
             }
-            .foregroundStyle(appearance.palette.onAction)
-            .padding(.vertical, RhymeAITokens.Spacing.sm)
-            .padding(.horizontal, RhymeAITokens.Spacing.md)
-            .frame(
-                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : unblockButtonWidth,
-                minHeight: RhymeAITokens.Touch.comfortable
-            )
-            .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill)
-            .chromeShadow()
+            .accessibilityIdentifier("recordingElsewhereOpen")
+            toastAction("Stop") {
+                let matches = RecordingElsewhereToastPolicy.matchesActiveRecording(
+                    toastProjectId: target.projectId,
+                    isRecording: viewModel.voiceMemoService.isRecording,
+                    activeProjectId: viewModel.voiceMemoService.recordingProjectId,
+                    currentProjectId: viewModel.currentProjectId
+                )
+                recordingElsewhereToastTarget = nil
+                if matches {
+                    viewModel.voiceMemoService.stopRecording()
+                }
+            }
+            .accessibilityHint("Stops and saves the take")
+            .accessibilityIdentifier("recordingElsewhereStop")
+            Button {
+                recordingElsewhereToastTarget = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.palette.secondaryInk)
+                    .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+            }
+            .buttonStyle(.rhymePress)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, RhymeAITokens.Spacing.md)
+        .padding(.trailing, RhymeAITokens.Spacing.xxs)
+        .padding(.vertical, RhymeAITokens.Spacing.xxs)
+        .frame(minHeight: RhymeAITokens.Touch.minimum)
+        .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
+        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
+        .toastShadow()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("recordingElsewhereToast")
+        // Calm: leaves on its own after 6s unless VoiceOver needs time to reach its buttons.
+        .task(id: target) {
+            guard RecordingElsewhereToastPolicy.shouldAutoDismiss(isVoiceOverRunning: EditorSheetsModifier.isVoiceOverRunning) else {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled, recordingElsewhereToastTarget == target else { return }
+            recordingElsewhereToastTarget = nil
+        }
+        .onAppear {
+            AccessibilityNotification.Announcement(FloatingMicButton.recordingElsewhereMessage(songTitle: target.songTitle)).post()
+        }
+    }
+
+    private func toastAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.palette.action)
+                .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
         }
         .buttonStyle(.rhymePress)
-        .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
-        .accessibilityIdentifier("unblockButton")
+    }
+
+    private var unblockButton: some View {
+        EditorUnBlockButton(
+            service: viewModel.voiceMemoService,
+            isRecordingCurrentSong: isRecordingCurrentSong,
+            inlineAssistantIsOpen: inlineAssistantIsOpen,
+            usesCompactControlChrome: usesCompactControlChrome,
+            flexibleWordmark: horizontalSizeClass == .regular && dynamicTypeSize.isAccessibilitySize,
+            presentAssistant: presentAssistant
+        )
     }
 
     private var inlineAssistantIsOpen: Bool {
@@ -508,19 +750,17 @@ struct EditorView: View {
     private var assistantSheetOverlay: some View {
         GeometryReader { proxy in
             if viewModel.showAssistantSheet {
-                VStack(spacing: EditorViewConstants.EditorLayout.stackSpacing) {
-                    assistantSheetDragHandle(sheetHeight: proxy.size.height)
-                        .padding(.top, proxy.safeAreaInsets.top)
-
-                    // The sheet ignores the safe area, so the panel's pinned
-                    // action is told what to clear: the keyboard while it is
-                    // up, otherwise the home-indicator inset.
-                    AssistantPanelView(
-                        bottomInset: keyboardIsVisible ? keyboardHeight : proxy.safeAreaInsets.bottom,
-                        onDismiss: dismissAssistantSheetWithAnimation
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                // The sheet ignores the safe area, so the panel's top bar
+                // includes the status-bar inset and its pinned action clears
+                // the keyboard or home indicator.
+                AssistantPanelView(
+                    bottomInset: keyboardIsVisible ? keyboardHeight : proxy.safeAreaInsets.bottom,
+                    topHandle: AnyView(
+                        assistantSheetDragHandle(sheetHeight: proxy.size.height)
+                            .padding(.top, proxy.safeAreaInsets.top)
+                    ),
+                    onDismiss: dismissAssistantSheetWithAnimation
+                )
                 // The proxy reports the safe-area size, but the sheet covers
                 // the whole screen: without the insets its content stopped
                 // short of the bottom edge by their combined height.
@@ -707,6 +947,8 @@ struct EditorView: View {
             isFocusMode: isFocusMode,
             sidePadding: editorSidePadding,
             bottomOverlayHeight: selectionAvoidanceInset,
+            floatingActionClearance: activeFloatingActionClearance,
+            statsEdge: dominantHand.textEdge(in: layoutDirection),
             lyricsEditorIsFocused: $lyricsEditorIsFocused,
             scrollPosition: $writingScrollPosition,
             focusedNewSongOpen: $focusedNewSongOpen,
@@ -759,9 +1001,7 @@ struct EditorView: View {
         .padding(.horizontal, RhymeAITokens.Spacing.xs)
         .padding(.vertical, RhymeAITokens.Spacing.xs)
         .dynamicTypeSize(usesCompactControlChrome ? .large : dynamicTypeSize)
-        .overlay(
-            Divider(), alignment: .bottom
-        )
+        .frostedBarSurface()
     }
 
     private var topBarLeading: some View {
@@ -808,7 +1048,7 @@ struct EditorView: View {
                 if viewModel.saveStatus == .saving {
                     ProgressView()
                         .scaleEffect(EditorViewConstants.TopBar.saveProgressScale)
-                        .accessibilityLabel("Saving...")
+                        .accessibilityLabel("Saving\u{2026}")
                 } else if viewModel.saveStatus == .failed {
                     Button {
                         viewModel.triggerAutoSave()
@@ -856,7 +1096,11 @@ struct EditorView: View {
     private func topBarTrailing(focusIcon: Bool = false) -> some View {
         HStack(spacing: RhymeAITokens.Spacing.xxs) {
             Button {
-                withRhymeAnimation(nil, reduceMotion: reduceMotion) {
+                // Chrome recedes on the state tier. With the inline assistant
+                // column showing, Focus resizes the writing column, so it snaps
+                // rather than animating the lyrics through a reflow.
+                let reflowsLyrics = inlineAssistantVisible && usesSideColumns
+                withRhymeAnimation(reflowsLyrics ? nil : RhymeAITokens.Motion.state, reduceMotion: reduceMotion) {
                     isFocusMode.toggle()
                 }
             } label: {
@@ -884,8 +1128,8 @@ struct EditorView: View {
                 .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
                 .contentShape(Rectangle())
             }
-            .disabled(viewModel.hasActiveRewrite || viewModel.voiceMemoService.isRecording)
-            .buttonStyle(.plain)
+            .disabled(viewModel.hasActiveRewrite)
+            // The default style, like the drawer and One Liners buttons beside it.
             .accessibilityLabel(isFocusMode ? "Exit Focus" : "Focus")
             .accessibilityValue(isFocusMode ? "On" : "Off")
             .accessibilityHint("Hides analysis and secondary controls while you write")
@@ -968,6 +1212,9 @@ struct EditorWritingColumn: View {
     let isFocusMode: Bool
     let sidePadding: CGFloat
     let bottomOverlayHeight: CGFloat
+    var floatingActionClearance: CGFloat = 0
+    /// The counts follow the Dominant hand on iOS; the Mac has no floating chrome.
+    var statsEdge: HorizontalAlignment = .leading
     @Binding var lyricsEditorIsFocused: Bool
     @Binding var scrollPosition: ScrollPosition
     /// The New Song open whose title focus has already been granted, so a
@@ -986,7 +1233,7 @@ struct EditorWritingColumn: View {
         ScrollView {
             VStack(alignment: .leading, spacing: EditorViewConstants.EditorLayout.stackSpacing) {
                 // Title Field
-                TextField("Song Title...", text: $viewModel.title)
+                TextField("Song Title\u{2026}", text: $viewModel.title)
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
                     .textFieldStyle(.plain)
                     .padding(.horizontal, sidePadding)
@@ -1002,7 +1249,7 @@ struct EditorWritingColumn: View {
 
                 lyricsEditorInput
 
-                Spacer(minLength: RhymeAITokens.Layout.editorBottomRest)
+                Spacer(minLength: RhymeAITokens.Layout.editorBottomRest + floatingActionClearance)
             }
             .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
             .frame(maxWidth: .infinity)
@@ -1053,26 +1300,44 @@ struct EditorWritingColumn: View {
             restoringScroll = false
         }
         .scrollDismissesKeyboard(.immediately)
+        #if !os(macOS)
         .clipped()
+        #endif
+        // The Mac leaves the column unclipped so scrolled lyrics pass under the
+        // frosted window toolbar instead of being cut at its edge.
         .accessibilityIdentifier("lyricsScrollView")
         .background(Color.clear)
     }
 
     private var editorStats: some View {
-        (
+        // Tabular digits so the totals change in place without the line
+        // jittering sideways. Each count rolls on the feedback tier: up as
+        // words are added, down as they are removed.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(viewModel.wordCount)w")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color(hex: appearance.editorWordCountHexValue))
-            + Text(" · ")
+                // Totals in secondary ink: the syllable hues mean a word's count, not a total.
+                .foregroundStyle(appearance.palette.secondaryInk)
+                .contentTransition(.numericText(value: Double(viewModel.wordCount)))
+            Text(" · ")
                 .font(.caption)
-                .foregroundColor(appearance.palette.secondaryInk)
-            + Text("\(viewModel.syllableCount)s")
+                .foregroundStyle(appearance.palette.secondaryInk)
+            Text("\(viewModel.syllableCount)s")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color(hex: appearance.editorSyllableCountHexValue))
-        )
+                .foregroundStyle(appearance.palette.secondaryInk)
+                .contentTransition(.numericText(value: Double(viewModel.syllableCount)))
+        }
+        .monospacedDigit()
+        .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.wordCount)
+        .rhymeAnimation(RhymeAITokens.Motion.feedback, value: viewModel.syllableCount)
+        // One static text for VoiceOver and UI tests, as the row was before it was split.
+        .accessibilityRepresentation {
+            Text(compactEditorStatsText(wordCount: viewModel.wordCount, syllableCount: viewModel.syllableCount))
+        }
         .padding(.horizontal, sidePadding)
         .padding(.bottom, RhymeAITokens.Spacing.md)
         .accessibilityIdentifier("editorStats")
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: statsEdge, vertical: .center))
         .opacity(isFocusMode ? 0 : 1)
         .accessibilityHidden(isFocusMode)
     }
@@ -1111,7 +1376,7 @@ struct EditorWritingColumn: View {
             onEditingChange: { isEditing in
                 lyricsEditorIsFocused = isEditing
             },
-            bottomOverlayHeight: bottomOverlayHeight,
+            bottomOverlayHeight: max(bottomOverlayHeight, floatingActionClearance),
             rhymeHighlightEnabled: overlayActive && !viewModel.hasActiveRewrite && viewModel.isRhymeHighlightEnabled,
             syllableColoringEnabled: overlayActive && !viewModel.hasActiveRewrite && viewModel.isSyllableColoringEnabled,
             isEditable: !viewModel.hasActiveRewrite,
@@ -1130,10 +1395,14 @@ struct EditorWritingColumn: View {
 
     private var inlineRewriteHighlight: LyricsRewriteHighlight? {
         guard let range = viewModel.inlineRewriteRange else { return nil }
+        let isPunchUp = viewModel.rewriteAction == .punchUp
         return LyricsRewriteHighlight(
             range: range,
-            isLoading: viewModel.rewriteLoading,
-            isError: viewModel.rewriteError != nil
+            // Focus mode hides the loading motion: Punch Up's plasma clears at once.
+            isLoading: viewModel.rewriteLoading && !(isPunchUp && isFocusMode),
+            isError: viewModel.rewriteError != nil,
+            isPunchUp: isPunchUp,
+            revealID: viewModel.rewriteRevealCount
         )
     }
 }
@@ -1152,6 +1421,7 @@ private func dismissKeyboard() {
 struct RewriteAccessoryBar: View {
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The assistant sheet covers the editor, so the bar steps aside.
     let isHidden: Bool
     let showsChipBar: Bool
@@ -1174,6 +1444,13 @@ struct RewriteAccessoryBar: View {
         return EditorViewConstants.EditorLayout.noSelectionAvoidanceInset
     }
 
+    /// The three bars share one slot, so a swap (chips to review, review back
+    /// to chips) cross-fades in place: the outgoing bar sinks 13pt as the
+    /// incoming one rises 13pt, instead of two full-height slabs crossing.
+    private var slotTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: RhymeAITokens.Rhythm.related))
+    }
+
     var body: some View {
         Group {
             if !isHidden {
@@ -1190,7 +1467,9 @@ struct RewriteAccessoryBar: View {
                         }
                         .buttonStyle(.rhymePress)
                         .accessibilityIdentifier("undoInsertedLineButton")
-                        if viewModel.voiceMemoService.isRecording {
+                        if viewModel.voiceMemoService.isRecording,
+                           let currentId = viewModel.currentProjectId,
+                           viewModel.voiceMemoService.recordingProjectId == currentId {
                             Button {
                                 viewModel.voiceMemoService.stopRecording()
                             } label: {
@@ -1203,8 +1482,9 @@ struct RewriteAccessoryBar: View {
                         }
                     }
                     .padding(.horizontal, RhymeAITokens.Spacing.md)
-                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
-                    .transition(.opacity)
+                    .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
+                    .accessoryBarSurface(wraps: dynamicTypeSize.isAccessibilitySize)
+                    .transition(slotTransition)
                 } else if let action = viewModel.rewriteAction {
                     InlineRewriteReviewBar(
                         action: action,
@@ -1217,13 +1497,11 @@ struct RewriteAccessoryBar: View {
                         onSetUpModel: {
                             viewModel.dismissRewrite()
                             dismissKeyboard()
-                            #if os(macOS)
-                            UserDefaults.standard.set("ai", forKey: "macSettingsTab")
-                            #endif
-                            viewModel.showSettingsSheet = true
+                            // The Mac window maps the destination to its AI & Models tab.
+                            viewModel.openSettings(destination: .aiModels)
                         }
                     )
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(slotTransition)
                 } else if showsChipBar {
                     RewriteChipBar(
                         onAction: { viewModel.requestRewrite($0) },
@@ -1231,12 +1509,13 @@ struct RewriteAccessoryBar: View {
                             ? { viewModel.openInspectorForSelection() }
                             : nil
                     )
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .transition(slotTransition)
                 }
             }
         }
         .rhymeAnimation(RhymeAITokens.Motion.state, value: showsChipBar)
         .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.hasActiveRewrite)
+        .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.insertionFeedbackID != nil)
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -1246,6 +1525,58 @@ struct RewriteAccessoryBar: View {
         .onPreferenceChange(RewriteAccessoryHeightPreferenceKey.self) { newHeight in
             height = newHeight
         }
+    }
+}
+
+/// The size a song sheet opens at on the Mac, where a sheet takes its content's
+/// ideal size and otherwise opened tiny or clipped. iOS sizes sheets itself.
+enum MacSheetSize {
+    case export, notebook, recordings, wordInspector, oneLinerCapture, sendToSong
+
+    var minWidth: CGFloat {
+        switch self {
+        case .export, .sendToSong: 380
+        case .notebook, .recordings: 460
+        case .wordInspector, .oneLinerCapture: 440
+        }
+    }
+
+    var idealWidth: CGFloat {
+        switch self {
+        case .export, .sendToSong: 440
+        case .notebook, .recordings: 560
+        case .wordInspector, .oneLinerCapture: 520
+        }
+    }
+
+    var minHeight: CGFloat {
+        switch self {
+        case .export, .sendToSong: 320
+        case .oneLinerCapture: 360
+        case .notebook, .recordings, .wordInspector: 440
+        }
+    }
+
+    var idealHeight: CGFloat {
+        switch self {
+        case .export: 420
+        case .oneLinerCapture: 460
+        case .sendToSong: 480
+        case .notebook, .recordings: 620
+        case .wordInspector: 600
+        }
+    }
+}
+
+extension View {
+    /// The Mac sheet's size; nothing on iOS.
+    @ViewBuilder
+    func macSheetFrame(_ size: MacSheetSize) -> some View {
+        #if os(macOS)
+        frame(minWidth: size.minWidth, idealWidth: size.idealWidth, minHeight: size.minHeight, idealHeight: size.idealHeight)
+        #else
+        self
+        #endif
     }
 }
 
@@ -1310,12 +1641,15 @@ struct EditorSheetsModifier: ViewModifier {
                     },
                     onDismiss: { viewModel.showExportSheet = false }
                 )
+                .macSheetFrame(.export)
             }
             .sheet(isPresented: $viewModel.showNotebook) {
                 SongNotebookView()
+                    .macSheetFrame(.notebook)
             }
             .sheet(item: $recordingSong) { song in
                 SongRecordingsView(projectId: song.id, projectTitle: song.title)
+                    .macSheetFrame(.recordings)
             }
             .fileExporter(
                 isPresented: $fileExporterPresented,
@@ -1354,6 +1688,7 @@ struct EditorSheetsModifier: ViewModifier {
                         // large alone presents it as a centred form sheet there.
                         .presentationDetents(isRegularWidth ? [.large] : [.medium, .large])
                         .presentationDragIndicator(.visible)
+                        .macSheetFrame(.wordInspector)
                     } else {
                         WordInspectorSheetView(
                             word: word,
@@ -1381,7 +1716,7 @@ struct EditorSheetsModifier: ViewModifier {
         return base
     }
 
-    private static var isVoiceOverRunning: Bool {
+    static var isVoiceOverRunning: Bool {
         #if canImport(UIKit)
         UIAccessibility.isVoiceOverRunning
         #else
@@ -1442,8 +1777,8 @@ private struct InlineRewriteReviewBar: View {
         }
         .padding(.horizontal, RhymeAITokens.Spacing.sm)
         .padding(.vertical, RhymeAITokens.Spacing.xs)
-        .frame(maxWidth: RhymeAITokens.Layout.drawerMaxWidth)
-        .liquidGlassSurface(cornerRadius: surfaceRadius, tint: .indigo.opacity(EditorViewConstants.RewriteReview.surfaceTintOpacity), fallbackOpacity: EditorViewConstants.RewriteReview.surfaceFallbackOpacity)
+        .frame(maxWidth: RhymeAITokens.Layout.accessoryBarMaxWidth)
+        .accessoryBarSurface(wraps: wrapsSurface)
         .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
         .accessibilityIdentifier("inlineRewriteReviewBar")
     }
@@ -1521,7 +1856,7 @@ private struct InlineRewriteReviewBar: View {
         Button(action: onCancel) {
             Text("Cancel")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(appearance.palette.secondaryInk)
                 .frame(minWidth: RhymeAITokens.Spacing.xxl, minHeight: RhymeAITokens.Touch.minimum)
                 .fixedSize()
         }
@@ -1530,8 +1865,8 @@ private struct InlineRewriteReviewBar: View {
 
     /// A pill only suits a single line; taller content gets the card radius
     /// so wrapped text is not crowded by the rounded ends.
-    private var surfaceRadius: CGFloat {
-        error == nil && !dynamicTypeSize.isAccessibilitySize ? RhymeAITokens.Radius.pill : RhymeAITokens.Radius.xl
+    private var wrapsSurface: Bool {
+        error != nil || dynamicTypeSize.isAccessibilitySize
     }
 
     private var statusText: String {
@@ -1539,7 +1874,7 @@ private struct InlineRewriteReviewBar: View {
             return error
         }
         if loading {
-            return "\(action.label)..."
+            return "\(action.label)\u{2026}"
         }
         if preview != nil {
             return "Previewing \(action.label)"
@@ -1548,37 +1883,166 @@ private struct InlineRewriteReviewBar: View {
     }
 }
 
-private struct UnBlockWordmark: View {
-    var body: some View {
-        VStack(spacing: EditorViewConstants.Wordmark.verticalSpacing) {
-            Text("UnBlock")
-                .font(.body.weight(.semibold))
-                .lineLimit(1)
+struct EditorUnBlockButton: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let service: VoiceMemoService
+    let isRecordingCurrentSong: Bool
+    let inlineAssistantIsOpen: Bool
+    var usesCompactControlChrome = false
+    var flexibleWordmark = false
+    let presentAssistant: () -> Void
 
-            ScribbleUnderline()
-                .frame(width: EditorViewConstants.Wordmark.underlineWidth, height: EditorViewConstants.Wordmark.underlineHeight)
+    var body: some View {
+        Button {
+            presentAssistant()
+        } label: {
+            HStack(spacing: usesCompactControlChrome ? 0 : RhymeAITokens.Spacing.xs) {
+                // The pencil slides toward the colon and shrinks away while a take records.
+                Image(systemName: inlineAssistantIsOpen ? "sidebar.right" : "pencil")
+                    .font(.system(size: EditorViewConstants.ControlChrome.iconSize, weight: .semibold))
+                    .opacity(isRecordingCurrentSong ? 0 : 1)
+                    .scaleEffect(isRecordingCurrentSong && !reduceMotion ? UnBlockOdometer.pencilScale : 1)
+                    .offset(x: isRecordingCurrentSong && !reduceMotion ? UnBlockOdometer.pencilTravel : 0)
+                    .animation(UnBlockOdometer.pencil(recording: isRecordingCurrentSong), value: isRecordingCurrentSong)
+                if inlineAssistantIsOpen && !usesCompactControlChrome {
+                    OdometerWord(text: "Hide AI", rolledAway: isRecordingCurrentSong, font: .subheadline.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: true)
+                } else if !usesCompactControlChrome {
+                    UnBlockWordmark(rolledAway: isRecordingCurrentSong)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(width: flexibleWordmark ? nil : EditorViewConstants.UnBlockChrome.expandedWordmarkWidth)
+                        .clipped()
+                }
+            }
+            .foregroundStyle(appearance.palette.primaryInk)
+            .padding(.vertical, RhymeAITokens.Spacing.sm)
+            .padding(.horizontal, RhymeAITokens.Spacing.md)
+            .frame(
+                minWidth: usesCompactControlChrome ? RhymeAITokens.Touch.comfortable : EditorViewConstants.UnBlockChrome.expandedButtonWidth,
+                minHeight: RhymeAITokens.Touch.comfortable
+            )
+            // While a take records, the take's clock rolls in where the wordmark was,
+            // centred over the full-width rainbow. As an overlay it never resizes the pill.
+            .overlay {
+                RecordingElapsedTimer(service: service, showing: isRecordingCurrentSong, compact: usesCompactControlChrome)
+                    .padding(.horizontal, usesCompactControlChrome ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.md)
+            }
+            // The sound-reactive rainbow sits above the frost fill and under the
+            // hairline, clipped to the pill, while a take records into this song.
+            .background {
+                RecordingVoiceGlow(
+                    service: service,
+                    active: isRecordingCurrentSong
+                )
+                .clipShape(Capsule(style: .circular))
+                .frostedChromePill()
+            }
+            .rhymeAnimation(.easeInOut(duration: RhymeAITokens.Motion.settleDuration), value: isRecordingCurrentSong)
+        }
+        .buttonStyle(.rhymePress)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(isRecordingCurrentSong ? [.isButton, .updatesFrequently] : .isButton)
+        .accessibilityLabel(inlineAssistantIsOpen ? "Hide AI suggestions" : "Open AI suggestions")
+        .accessibilityValue(
+            RecordingElapsedTimer.accessibilityValue(
+                isRecording: isRecordingCurrentSong,
+                elapsed: service.recordingElapsed
+            )
+        )
+        .accessibilityIdentifier("unblockButton")
+    }
+}
+
+/// A word whose letters roll up and out left to right (odometer style) and roll back
+/// in the same way. Reduce Motion keeps the fade and drops the roll.
+private struct OdometerWord: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var splitLetters = false
+    @State private var lettersHidden = false
+    let text: String
+    let rolledAway: Bool
+    let font: Font
+
+    var body: some View {
+        Group {
+            if splitLetters {
+                HStack(spacing: 0) {
+                    ForEach(Array(text.enumerated()), id: \.offset) { index, letter in
+                        Text(String(letter))
+                            .font(font)
+                            .opacity(lettersHidden ? 0 : 1)
+                            .offset(y: lettersHidden && !reduceMotion ? UnBlockOdometer.letterRise : 0)
+                            .animation(
+                                (lettersHidden ? UnBlockOdometer.exit(duration: 0.16) : UnBlockOdometer.settle())
+                                    .delay(UnBlockOdometer.letterDelay(index: index, recording: lettersHidden)),
+                                value: lettersHidden
+                            )
+                    }
+                }
+            } else {
+                Text(text)
+                    .font(font)
+            }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .task(id: rolledAway) {
+            if rolledAway {
+                splitLetters = true
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                lettersHidden = true
+            } else if splitLetters {
+                lettersHidden = false
+                try? await Task.sleep(for: .milliseconds(480))
+                if !Task.isCancelled && !rolledAway { splitLetters = false }
+            }
         }
     }
 }
 
-private struct ScribbleUnderline: View {
-    @Environment(\.appAppearanceStyle) private var appearance
+private struct UnBlockWordmark: View {
+    let rolledAway: Bool
 
     var body: some View {
-        Canvas { context, size in
-            var path = Path()
-            path.move(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.start, in: size))
-            path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.firstPeak, in: size))
-            path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.centerDip, in: size))
-            path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.secondPeak, in: size))
-            path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.end, in: size))
+        VStack(spacing: EditorViewConstants.Wordmark.verticalSpacing) {
+            OdometerWord(text: "UnBlock", rolledAway: rolledAway, font: .body.weight(.semibold))
 
-            context.stroke(
-                path,
-                with: .color(appearance.palette.onAction.opacity(EditorViewConstants.Scribble.strokeOpacity)),
+            ScribbleUnderline(drawn: rolledAway ? 0 : 1)
+                .frame(width: EditorViewConstants.Wordmark.underlineWidth, height: EditorViewConstants.Wordmark.underlineHeight)
+                .animation(UnBlockOdometer.scribble(recording: rolledAway), value: rolledAway)
+        }
+    }
+}
+
+/// The hand-drawn underline; `drawn` trims it from its end, so it un-writes right to left.
+private struct ScribbleUnderline: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+    var drawn: CGFloat = 1
+
+    var body: some View {
+        ScribbleUnderlineShape()
+            .trim(from: 0, to: drawn)
+            .stroke(
+                appearance.palette.primaryInk.opacity(EditorViewConstants.Scribble.strokeOpacity),
                 style: StrokeStyle(lineWidth: EditorViewConstants.Scribble.strokeWidth, lineCap: .round, lineJoin: .round)
             )
-        }
+            .opacity(drawn > 0 ? 1 : 0)
+    }
+}
+
+private struct ScribbleUnderlineShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let size = rect.size
+        var path = Path()
+        path.move(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.start, in: size))
+        path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.firstPeak, in: size))
+        path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.centerDip, in: size))
+        path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.secondPeak, in: size))
+        path.addLine(to: EditorViewConstants.Scribble.point(EditorViewConstants.Scribble.end, in: size))
+        return path
     }
 }
 
@@ -1590,3 +2054,25 @@ private struct ScribbleUnderline: View {
         .modelContainer(for: [SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self, OneLiner.self, TrashedOneLiner.self], inMemory: true)
 }
 #endif
+
+extension View {
+    /// The floating bars under the writing column: frosted chrome on the Mac,
+    /// where lyrics scroll under them; the bordered surface on iOS. Uses a circular
+    /// `Capsule` for single-line pills so macOS stroke rendering has no tangent ticks.
+    @ViewBuilder
+    func accessoryBarSurface(wraps: Bool) -> some View {
+        #if os(macOS)
+        if wraps {
+            frostedChromeSurface(cornerRadius: RhymeAITokens.Radius.xl)
+        } else {
+            frostedChromePill()
+        }
+        #else
+        if wraps {
+            liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xl)
+        } else {
+            liquidGlassSurface(shape: Capsule(style: .circular))
+        }
+        #endif
+    }
+}

@@ -56,9 +56,9 @@ final class BackupUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Restore your songs?"].exists)
 
         // Close Settings by dragging the sheet down from its title bar.
-        let title = app.navigationBars["Settings"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let title = app.navigationBars["Backup"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         title.press(forDuration: 0.1, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 700)))
-        XCTAssertTrue(app.navigationBars["Settings"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Backup"].waitForNonExistence(timeout: 5))
         let drawer = app.buttons["Open songs drawer"]
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
         drawer.tap()
@@ -79,9 +79,9 @@ final class BackupUITests: XCTestCase {
         openBackup(in: app)
         XCTAssertTrue(waitForLabel(element("backupProviderStatus", in: app), "Backup paused: this device has no songs and Drive has 2 songs. Restore to continue."))
         XCTAssertTrue(app.buttons["recoverEarlierBackup"].exists)
-        let title = app.navigationBars["Settings"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let title = app.navigationBars["Backup"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         title.press(forDuration: 0.1, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 700)))
-        XCTAssertTrue(app.navigationBars["Settings"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Backup"].waitForNonExistence(timeout: 5))
         let drawer = app.buttons["Open songs drawer"]
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
         drawer.tap()
@@ -100,6 +100,7 @@ final class BackupUITests: XCTestCase {
 
     @MainActor
     private func createNewSong(in app: XCUIApplication) {
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 3) {
             welcomeNewSong.tap()
@@ -108,7 +109,8 @@ final class BackupUITests: XCTestCase {
         let drawer = app.buttons["Open songs drawer"]
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
         drawer.tap()
-        let create = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let create = app.buttons["New Song"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
     }
@@ -119,7 +121,11 @@ final class BackupUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        tap(app.buttons["cloudBackupDisclosure"], in: app)
+        tap(app.buttons["settingsHubBackupRow"], in: app)
+        // The Backup page shows its controls without a disclosure.
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["cloudBackupDisclosure"].exists)
+        XCTAssertFalse(app.buttons["saveSettingsButton"].exists)
         XCTAssertTrue(app.buttons["importBackupFile"].waitForExistence(timeout: 5))
     }
 

@@ -6,6 +6,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rhymeai.app.data.model.RhymeType
+import com.rhymeai.app.service.AIService
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -41,6 +43,22 @@ class SuggestionCompletionInstrumentedTest {
         run(ScriptedSuggestionStream(holdMillis = 0, intervalMillis = 0, count = 0))
         waitUntil { !viewModel.isLoading }
         assertTrue(viewModel.errorMessage != null)
+        assertEquals(0, viewModel.suggestionRunsCompleted)
+    }
+
+    @Test
+    fun claudeErrorAfterAPartialResponseKeepsTheLineWithoutCountingCompletion() {
+        val payloads = flowOf(
+            """{"type":"content_block_delta","delta":{"text":"The streets are quiet tonight\n"}}""",
+            """{"type":"error","error":{"type":"overloaded_error","message":"private provider detail"}}"""
+        )
+        onMain {
+            viewModel.enableScriptedSuggestionsForTesting(AIService().claudeSuggestionsFromPayloads(payloads))
+            viewModel.getSuggestions()
+        }
+        waitUntil { !viewModel.isLoading }
+        assertEquals(listOf("The streets are quiet tonight"), viewModel.suggestions.map { it.text })
+        assertEquals("Claude could not finish the response. Try again.", viewModel.errorMessage)
         assertEquals(0, viewModel.suggestionRunsCompleted)
     }
 

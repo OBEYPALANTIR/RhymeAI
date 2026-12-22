@@ -31,6 +31,7 @@ final class Writers_BlockUITests: XCTestCase {
             waitForStableFrame(of: window, matching: { $0.height > $0.width }),
             "The app window never settled in portrait"
         )
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSong.waitForExistence(timeout: 5))
         newSong.tap()
@@ -92,6 +93,7 @@ final class Writers_BlockUITests: XCTestCase {
         let model = app.buttons["gemmaDownload.gemma-4-e2b"]
         func openDownloads() {
             app.buttons["settingsButton"].tap()
+            app.buttons["settingsHubAiRow"].tap()
             app.buttons["Local"].tap()
             for _ in 0..<8 {
                 if model.isHittable { break }
@@ -145,6 +147,7 @@ final class Writers_BlockUITests: XCTestCase {
         let settingsButton = app.buttons["settingsButton"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
+        app.buttons["settingsHubAiRow"].tap()
         app.buttons["Local"].tap()
         let row = app.buttons["gemmaDownload.gemma-4-e2b"]
         let delete = app.buttons["gemmaDelete.gemma-4-e2b"]
@@ -180,6 +183,7 @@ final class Writers_BlockUITests: XCTestCase {
     func testLongDraftRestoresVisibleScrollAndCaretWhenSwitchingSongs() throws {
         let app = isolatedUITestApp()
         app.launch()
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSong.waitForExistence(timeout: 5))
         newSong.tap()
@@ -202,7 +206,8 @@ final class Writers_BlockUITests: XCTestCase {
         // The drawer slides in and out; a tap that lands mid-transition is
         // dropped, so wait for each surface to settle before using it.
         app.buttons["Open songs drawer"].tap()
-        let createNewSong = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let createNewSong = app.buttons["New Song"]
         XCTAssertNotNil(waitForStableFrame(of: createNewSong, matching: { _ in createNewSong.isHittable }))
         createNewSong.tap()
         XCTAssertTrue(lyrics.waitForExistence(timeout: 5))
@@ -258,13 +263,14 @@ final class Writers_BlockUITests: XCTestCase {
         createNewSong(in: app)
         XCTAssertTrue(app.buttons["Open songs drawer"].waitForExistence(timeout: 5))
         app.buttons["Open songs drawer"].tap()
-        let createNewSong = app.buttons["Create New Song"]
+        let feather = app.buttons["New"]
         let createFrame = try XCTUnwrap(
-            waitForStableFrame(of: createNewSong, matching: { _ in createNewSong.isHittable }),
+            waitForStableFrame(of: feather, matching: { _ in feather.isHittable }),
             "The songs drawer did not settle open"
         )
-        app.buttons["Open Trash Bin"].tap()
-        let emptyTrash = app.staticTexts["No Songs in Trash"]
+        app.openLibraryOptions()
+        app.buttons["Trash"].tap()
+        let emptyTrash = app.staticTexts["No songs in Trash."]
         XCTAssertTrue(emptyTrash.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         // Blank Trash space over the spot where Create New Song sits beneath.
@@ -290,7 +296,8 @@ final class Writers_BlockUITests: XCTestCase {
         // No settle wait on purpose: the tap follows the open as fast as
         // XCUITest can deliver it and must still create the song.
         app.buttons["Open songs drawer"].tap()
-        let createNewSong = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let createNewSong = app.buttons["New Song"]
         createNewSong.tap()
         let drawerGone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
@@ -308,6 +315,7 @@ final class Writers_BlockUITests: XCTestCase {
     func testNewSongFocusesTheTitleFieldAndOpeningASongDoesNot() throws {
         let app = isolatedUITestApp()
         app.launch()
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSong.waitForExistence(timeout: 5))
         XCTAssertNotNil(waitForStableFrame(of: newSong, matching: { _ in newSong.isHittable }))
@@ -330,7 +338,8 @@ final class Writers_BlockUITests: XCTestCase {
         lyrics.typeText("We folded every promise twice")
 
         app.buttons["Open songs drawer"].tap()
-        let createNewSong = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let createNewSong = app.buttons["New Song"]
         XCTAssertNotNil(waitForStableFrame(of: createNewSong, matching: { _ in createNewSong.isHittable }))
         createNewSong.tap()
         XCTAssertNotNil(waitForStableFrame(of: title, matching: { _ in !createNewSong.exists }))
@@ -356,6 +365,7 @@ final class Writers_BlockUITests: XCTestCase {
     func testSongNotebookKeepsAndInsertsAlternateWithoutReplacingDraft() throws {
         let app = isolatedUITestApp()
         app.launch()
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSong.waitForExistence(timeout: 5))
         newSong.tap()
@@ -390,7 +400,7 @@ final class Writers_BlockUITests: XCTestCase {
     }
 
     @MainActor
-    func testWelcomeActionsRemainReachableAtAccessibilityTextSize() throws {
+    func testLibraryActionsRemainReachableAtAccessibilityTextSize() throws {
         defer { XCUIDevice.shared.orientation = .portrait }
         let orientations: [UIDeviceOrientation] = isRunningOnIPad ? [.portrait, .landscapeLeft] : [.portrait]
         for orientation in orientations {
@@ -400,25 +410,25 @@ final class Writers_BlockUITests: XCTestCase {
             ])
             app.launch()
 
-            let welcomeScroll = app.scrollViews["welcomeScroll"]
-            XCTAssertTrue(welcomeScroll.waitForExistence(timeout: 5))
-            let templates = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch
-            for _ in 0..<6 {
-                if templates.isHittable && templates.frame.maxY < app.windows.firstMatch.frame.maxY - 40 { break }
-                welcomeScroll.swipeUp()
-            }
+            XCTAssertTrue(app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 5))
+            app.revealLibraryActions()
+            let templates = app.buttons["Template"]
+            XCTAssertTrue(templates.waitForExistence(timeout: 5))
+            if !templates.isHittable { app.scrollViews.firstMatch.swipeUp() }
             XCTAssertTrue(templates.isHittable)
-            attachScreenshot(app, name: "welcome-accessibility-templates-\(orientation.rawValue)")
+            attachScreenshot(app, name: "library-accessibility-templates-\(orientation.rawValue)")
             templates.tap()
-            XCTAssertTrue(app.navigationBars["Choose a Template"].waitForExistence(timeout: 5))
-            app.buttons["Done"].tap()
+            let templatesSheet = app.navigationBars["Song Templates"]
+            XCTAssertTrue(templatesSheet.waitForExistence(timeout: 5))
+            templatesSheet.buttons["Done"].tap()
+            XCTAssertTrue(templatesSheet.waitForNonExistence(timeout: 5))
 
-            let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
-            for _ in 0..<6 {
-                if newSong.isHittable { break }
-                welcomeScroll.swipeDown()
-            }
-            XCTAssertTrue(newSong.isHittable)
+            app.revealLibraryActions()
+            let newSong = app.buttons["New Song"]
+            XCTAssertTrue(newSong.waitForExistence(timeout: 5))
+            if !newSong.isHittable { app.scrollViews.firstMatch.swipeDown() }
+            attachScreenshot(app, name: "library-accessibility-new-song-\(orientation.rawValue)")
+            XCTAssertTrue(newSong.isHittable, "New Song frame: \(newSong.frame)")
             newSong.tap()
             XCTAssertTrue(app.textViews["lyricsEditor"].waitForExistence(timeout: 5))
             app.terminate()
@@ -519,15 +529,16 @@ final class Writers_BlockUITests: XCTestCase {
             )
             let lyricViewport = app.scrollViews["lyricsScrollView"]
             XCTAssertTrue(lyricViewport.waitForExistence(timeout: 3))
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, keyboardFrame.minY + 4)
             print("C1V1 geometry \(configuration.name) keyboard shown: viewport=\(lyricViewport.frame) unblock=\(unblockButton.frame) mic=\(micButton.frame) keyboard=\(keyboardFrame)")
             attachScreenshot(app, name: "lyrics-editor-\(configuration.name)")
 
             lyricViewport.swipeUp()
             XCTAssertFalse(app.keyboards.firstMatch.exists)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
-            XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, micButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
+            XCTAssertGreaterThan(lyricViewport.frame.maxY, micButton.frame.minY)
             print("C1V1 geometry \(configuration.name) keyboard hidden: viewport=\(lyricViewport.frame) unblock=\(unblockButton.frame) mic=\(micButton.frame)")
             attachScreenshot(app, name: "lyrics-editor-keyboard-hidden-\(configuration.name)")
 
@@ -538,7 +549,7 @@ final class Writers_BlockUITests: XCTestCase {
                 XCTAssertFalse(micButton.exists)
                 focusButton.tap()
                 XCTAssertTrue(unblockButton.waitForExistence(timeout: 3))
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblockButton.frame.minY)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, unblockButton.frame.minY)
                 attachScreenshot(app, name: "lyrics-editor-focus-exit-accessibility-xxxl")
             }
 
@@ -571,17 +582,18 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(lyrics.contains("follow music"))
         XCTAssertTrue(lyrics.contains("mellow music"))
         let windowFrame = app.windows.firstMatch.frame
-        XCTAssertNotNil(waitForVisibleKeyboardFrame(in: app, windowFrame: windowFrame))
-        // The scroll viewport clips every visible lyric glyph, including lines after the caret.
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, unblock.frame.minY)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, mic.frame.minY)
+        let keyboardFrame = try XCTUnwrap(waitForVisibleKeyboardFrame(in: app, windowFrame: windowFrame))
+        // The scroll viewport extends behind the floating actions above the keyboard without an opaque band.
+        XCTAssertGreaterThan(viewport.frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, mic.frame.minY)
+        XCTAssertLessThanOrEqual(viewport.frame.maxY, keyboardFrame.minY + 4)
         print("C1V1 geometry earlier caret keyboard shown: viewport=\(viewport.frame) unblock=\(unblock.frame) mic=\(mic.frame)")
         attachScreenshot(app, name: "xxxl-earlier-caret-later-lines-keyboard-shown")
 
         viewport.swipeUp()
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, unblock.frame.minY)
-        XCTAssertLessThanOrEqual(viewport.frame.maxY, mic.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(viewport.frame.maxY, mic.frame.minY)
         attachScreenshot(app, name: "xxxl-earlier-caret-later-lines-keyboard-hidden")
     }
 
@@ -649,9 +661,9 @@ final class Writers_BlockUITests: XCTestCase {
                 XCTAssertNotNil(waitForStableFrame(of: unblock, matching: { window.contains($0) }))
                 XCTAssertTrue(window.contains(mic.frame))
                 XCTAssertFalse(unblock.frame.intersects(mic.frame))
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, unblock.frame.minY)
-                XCTAssertLessThanOrEqual(lyricViewport.frame.maxY, mic.frame.minY)
-                XCTAssertEqual(mic.frame.width, 44, accuracy: 1)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, unblock.frame.minY)
+                XCTAssertGreaterThan(lyricViewport.frame.maxY, mic.frame.minY)
+                XCTAssertEqual(mic.frame.width, 56, accuracy: 1)
                 if configuration.name == "accessibility-xxxl" {
                     XCTAssertGreaterThan(unblock.frame.width, 180, "UnBlock must have room for its full wordmark")
                 }
@@ -702,7 +714,7 @@ final class Writers_BlockUITests: XCTestCase {
             "iPad software keyboard did not appear; shown-state clearance is unverified"
         )
         XCTAssertFalse(unblock.frame.intersects(mic.frame))
-        XCTAssertLessThanOrEqual(app.scrollViews["lyricsScrollView"].frame.maxY, unblock.frame.minY)
+        XCTAssertGreaterThan(app.scrollViews["lyricsScrollView"].frame.maxY, unblock.frame.minY)
         XCTAssertLessThanOrEqual(unblock.frame.maxY, keyboard.minY + 4)
         XCTAssertLessThanOrEqual(mic.frame.maxY, keyboard.minY + 4)
         attachScreenshot(app, name: "regular-width-unblock-accessibility-xxxl-keyboard-shown")
@@ -715,6 +727,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -740,6 +753,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = isolatedUITestApp()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -825,13 +839,17 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue((lyricsEditor.value as? String)?.contains("[Bridge]") == true)
     }
 
+    /// The hub drills into AI & Models, Editor & Analysis and Backup; the
+    /// Save Key bar shows only on AI & Models while a typed key waits, and a
+    /// typed key survives going back to the hub.
     @MainActor
-    func testSettingsKeepsTabsAndSaveBarPinned() throws {
+    func testSettingsHubDrillsDownAndShowsKeySaveBarOnlyWhileAKeyWaits() throws {
         try requirePhone()
 
         let app = isolatedUITestApp()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -840,17 +858,153 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
 
-        let generalTab = app.buttons["General"]
-        let editorTab = app.buttons["Editor"]
+        let aiRow = app.buttons["settingsHubAiRow"]
+        let editorRow = app.buttons["settingsHubEditorRow"]
+        let backupRow = app.buttons["settingsHubBackupRow"]
         let saveButton = app.buttons["saveSettingsButton"]
-        XCTAssertTrue(generalTab.waitForExistence(timeout: 5))
-        XCTAssertTrue(editorTab.exists)
-        XCTAssertTrue(saveButton.exists)
+        let discardButton = app.buttons["discardSettingsKeyButton"]
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(editorRow.exists)
+        XCTAssertTrue(backupRow.exists)
+        XCTAssertFalse(app.segmentedControls["settingsTabPicker"].exists)
+        XCTAssertFalse(saveButton.exists, "The hub has no Save bar")
 
-        editorTab.tap()
-        XCTAssertTrue(app.switches["Whole Song Context"].waitForExistence(timeout: 5))
-        XCTAssertTrue(saveButton.exists)
-        XCTAssertTrue(saveButton.isHittable)
+        editorRow.tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.otherElements["Dominant hand example"].waitForExistence(timeout: 5))
+
+        let syllableExample = app.otherElements["Syllable Guide example"]
+        let syllableSwitch = app.switches["Syllable Guide"]
+        if !syllableSwitch.isHittable { app.swipeUp() }
+        XCTAssertTrue(syllableExample.waitForExistence(timeout: 5))
+        XCTAssertTrue((syllableExample.value as? String)?.contains("On.") == true)
+        syllableSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "Off."),
+                    object: syllableExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+        syllableSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "On."),
+                    object: syllableExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+
+        let rhymeExample = app.otherElements["Rhyme Families example"]
+        let rhymeSwitch = app.switches["Rhyme Families"]
+        for _ in 0..<3 where !rhymeSwitch.isHittable { app.swipeUp() }
+        XCTAssertTrue(rhymeExample.waitForExistence(timeout: 5))
+        XCTAssertTrue((rhymeExample.value as? String)?.contains("Off.") == true)
+        rhymeSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "On."),
+                    object: rhymeExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+        rhymeSwitch.tap()
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [
+                XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value CONTAINS %@", "Off."),
+                    object: rhymeExample
+                ),
+            ], timeout: 5),
+            .completed
+        )
+
+        for identifier in [
+            "Whole Song Context example",
+            "Stress + IPA example",
+            "Highlight Suggestion Rhymes example",
+            "Beat Grid example",
+        ] {
+            let element = app.otherElements[identifier]
+            for _ in 0..<4 where !element.exists { app.swipeUp() }
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing \(identifier)")
+        }
+        XCTAssertFalse(saveButton.exists, "Editor & Analysis has no Save bar")
+        settingsBack(from: "Editor & Analysis", in: app)
+
+        XCTAssertTrue(backupRow.waitForExistence(timeout: 5))
+        backupRow.tap()
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["importBackupFile"].waitForExistence(timeout: 5), "Backup opens with its controls showing")
+        XCTAssertFalse(app.buttons["cloudBackupDisclosure"].exists)
+        XCTAssertFalse(saveButton.exists, "Backup has no Save bar")
+        settingsBack(from: "Backup", in: app)
+
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        aiRow.tap()
+        XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
+        let claude = app.segmentedControls["providerPicker"].buttons["Claude"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 5))
+        claude.tap()
+        XCTAssertFalse(saveButton.exists, "No Save bar until a key is typed")
+
+        let keyField = app.secureTextFields["API Key"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 5))
+        keyField.tap()
+        keyField.typeText("ui-test-placeholder")
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(discardButton.exists)
+        XCTAssertTrue(app.staticTexts["settingsUnsavedKeyNote"].exists)
+
+        // The typed key survives going back, and the hub says so.
+        settingsBack(from: "AI & Models", in: app)
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(aiRow.label.contains("Unsaved key"), "Hub row: \(aiRow.label)")
+
+        // Tapping Done off AI & Models still guards the unsaved key.
+        let doneButton = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
+        doneButton.tap()
+        let discardChanges = app.buttons["Discard Changes"]
+        XCTAssertTrue(discardChanges.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save"].exists)
+        let keepEditing = app.buttons["Keep Editing"]
+        if keepEditing.waitForExistence(timeout: 1) {
+            keepEditing.tap()
+        } else {
+            let dismissRegion = app.otherElements["PopoverDismissRegion"]
+            XCTAssertTrue(dismissRegion.waitForExistence(timeout: 5))
+            dismissRegion.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(discardChanges.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+
+        aiRow.tap()
+        XCTAssertTrue(discardButton.waitForExistence(timeout: 5))
+
+        // Discard, so no key reaches the simulator's Keychain.
+        discardButton.tap()
+        XCTAssertTrue(saveButton.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(discardButton.exists)
+        settingsBack(from: "AI & Models", in: app)
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(aiRow.label.contains("Unsaved key"))
+    }
+
+    /// Back from a Settings page to the hub: the bar's leading button (Done is trailing).
+    @MainActor
+    private func settingsBack(from title: String, in app: XCUIApplication) {
+        let back = app.navigationBars[title].buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -871,7 +1025,7 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             option.tap()
             XCTAssertTrue(option.isSelected, "\(name) did not apply immediately")
-            XCTAssertTrue(app.buttons["saveSettingsButton"].isHittable)
+            XCTAssertFalse(app.buttons["saveSettingsButton"].exists, "The hub has no Save bar")
         }
     }
 
@@ -888,6 +1042,10 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let aiRow = app.buttons["settingsHubAiRow"]
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        aiRow.tap()
+        XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
 
         let picker = app.segmentedControls["providerPicker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "Provider control is missing from Settings")
@@ -999,6 +1157,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1027,6 +1186,7 @@ final class Writers_BlockUITests: XCTestCase {
         app.launchArguments.append("--ui-test-force-rewrite-bar")
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1052,6 +1212,7 @@ final class Writers_BlockUITests: XCTestCase {
         app.launchArguments.append("--ui-test-force-rewrite-bar")
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1080,6 +1241,7 @@ final class Writers_BlockUITests: XCTestCase {
         app.launchArguments.append("--ui-test-in-memory-store")
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1100,7 +1262,7 @@ final class Writers_BlockUITests: XCTestCase {
         let lookUp = app.buttons["Look up word"]
         XCTAssertTrue(lookUp.waitForExistence(timeout: 5), "look-up button missing from the chip bar")
         lookUp.tap()
-        XCTAssertTrue(app.staticTexts["Word inspector"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.staticTexts["Word Inspector"].waitForExistence(timeout: 5),
                       "look-up did not open the Word Inspector")
     }
 
@@ -1192,6 +1354,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1219,6 +1382,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1247,15 +1411,13 @@ final class Writers_BlockUITests: XCTestCase {
         let openDrawerButton = app.buttons["Open songs drawer"]
         XCTAssertTrue(openDrawerButton.waitForExistence(timeout: 5))
         openDrawerButton.tap()
-        let deleteButton = app.buttons["Move UI Trash Song to Trash"]
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
-        deleteButton.tap()
+        app.trashLibrarySong(titled: "UI Trash Song")
 
         let undoButton = app.buttons["Undo"]
         XCTAssertTrue(undoButton.waitForExistence(timeout: 3))
         undoButton.tap()
 
-        XCTAssertTrue(app.buttons["Move UI Trash Song to Trash"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.librarySong(titled: "UI Trash Song").waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -1266,14 +1428,13 @@ final class Writers_BlockUITests: XCTestCase {
         let openDrawerButton = app.buttons["Open songs drawer"]
         XCTAssertTrue(openDrawerButton.waitForExistence(timeout: 5))
         openDrawerButton.tap()
-        let deleteButton = app.buttons["Move UI Trash Song to Trash"]
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
-        deleteButton.tap()
+        app.trashLibrarySong(titled: "UI Trash Song")
 
         // Delete is immediate (no confirmation); the undo toast confirms the move.
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 3))
 
-        let openTrashButton = app.buttons["Open Trash Bin"]
+        app.openLibraryOptions()
+        let openTrashButton = app.buttons["Trash"]
         XCTAssertTrue(openTrashButton.waitForExistence(timeout: 5))
         openTrashButton.tap()
 
@@ -1283,13 +1444,13 @@ final class Writers_BlockUITests: XCTestCase {
 
         app.buttons["UI Trash Song"].tap()
         XCTAssertTrue(app.buttons["Restore"].isEnabled)
-        XCTAssertTrue(app.buttons["Delete"].isEnabled)
+        XCTAssertTrue(app.buttons["Delete Forever"].isEnabled)
 
         // Restore says so: the row leaves, the Trash empties with its next-step
         // caption, and the drawer's toast names the song with an Open action.
         app.buttons["Restore"].tap()
         XCTAssertTrue(app.staticTexts["Restored \u{201c}UI Trash Song\u{201d}"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["No Songs in Trash"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No songs in Trash."].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Deleted songs stay here for 30 days."].exists)
         XCTAssertFalse(app.buttons["UI Trash Song"].exists)
         attachScreenshot(app, name: "trash-restored-toast")
@@ -1440,14 +1601,14 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Open songs drawer"].waitForExistence(timeout: 5))
             app.buttons["Open songs drawer"].tap()
 
-            XCTAssertTrue(app.buttons["Move UI Trash Song to Trash"].waitForExistence(timeout: 5))
-            app.buttons["Move UI Trash Song to Trash"].tap()
+            XCTAssertTrue(app.librarySong(titled: "UI Trash Song").waitForExistence(timeout: 5))
+            app.trashLibrarySong(titled: "UI Trash Song")
 
             // Delete is immediate (no confirmation); the undo toast confirms the move.
             XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 3))
 
-            XCTAssertTrue(app.buttons["Open Trash Bin"].waitForExistence(timeout: 5))
-            app.buttons["Open Trash Bin"].tap()
+            app.openLibraryOptions()
+            app.buttons["Trash"].tap()
 
             XCTAssertTrue(app.staticTexts["Trash"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["UI Trash Song"].waitForExistence(timeout: 5))
@@ -1455,7 +1616,7 @@ final class Writers_BlockUITests: XCTestCase {
 
             app.buttons["UI Trash Song"].tap()
             XCTAssertTrue(app.buttons["Restore"].isEnabled)
-            XCTAssertTrue(app.buttons["Delete"].isEnabled)
+            XCTAssertTrue(app.buttons["Delete Forever"].isEnabled)
 
             app.terminate()
         }
@@ -1470,6 +1631,7 @@ final class Writers_BlockUITests: XCTestCase {
             let app = isolatedUITestApp(arguments: ["--ui-test-force-rewrite-bar"])
             app.launch()
 
+            app.revealLibraryActions()
             let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
             XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
             newSongButton.tap()
@@ -1501,18 +1663,15 @@ final class Writers_BlockUITests: XCTestCase {
         let app = isolatedUITestApp()
         app.launch()
 
-        let loadSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load Song")).firstMatch
-        XCTAssertTrue(loadSongButton.waitForExistence(timeout: 5))
-        loadSongButton.tap()
-        XCTAssertTrue(app.staticTexts["Song Projects"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
-
-        let templatesButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Song Templates")).firstMatch
+        XCTAssertTrue(app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 5))
+        app.revealLibraryActions()
+        let templatesButton = app.buttons["Template"]
         XCTAssertTrue(templatesButton.waitForExistence(timeout: 5))
         templatesButton.tap()
-        XCTAssertTrue(app.staticTexts["Choose a Template"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Song Templates"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
 
+        app.revealLibraryActions()
         let newSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         XCTAssertTrue(newSongButton.waitForExistence(timeout: 5))
         newSongButton.tap()
@@ -1927,7 +2086,9 @@ final class Writers_BlockUITests: XCTestCase {
             XCTAssertTrue(setup.waitForExistence(timeout: 5))
             for _ in 0..<5 where !setup.isHittable { app.swipeUp() }
             setup.tap()
-            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+            // Model setup opens on AI & Models; Appearance is on the hub one Back away.
+            XCTAssertTrue(app.navigationBars["AI & Models"].waitForExistence(timeout: 5))
+            settingsBack(from: "AI & Models", in: app)
             app.buttons[appearance].tap()
             attachScreenshot(app, name: "model-settings-\(appearance)")
             app.buttons["Done"].tap()
@@ -1998,6 +2159,7 @@ final class Writers_BlockUITests: XCTestCase {
     }
 
     private func createNewSong(in app: XCUIApplication) {
+        app.revealLibraryActions()
         let welcomeNewSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if welcomeNewSong.waitForExistence(timeout: 2) {
             welcomeNewSong.tap()
@@ -2008,16 +2170,14 @@ final class Writers_BlockUITests: XCTestCase {
         XCTAssertTrue(openDrawerButton.waitForExistence(timeout: 5))
         openDrawerButton.tap()
 
-        let createNewSongButton = app.buttons["Create New Song"]
+        app.revealLibraryActions()
+        let createNewSongButton = app.buttons["New Song"]
         XCTAssertTrue(createNewSongButton.waitForExistence(timeout: 5))
         createNewSongButton.tap()
     }
 
     private func openExistingSong(in app: XCUIApplication, title: String) {
-        let loadSongButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load Song")).firstMatch
-        if loadSongButton.waitForExistence(timeout: 2) {
-            loadSongButton.tap()
-        } else {
+        if !app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 2) {
             let openDrawerButton = app.buttons["Open songs drawer"]
             XCTAssertTrue(openDrawerButton.waitForExistence(timeout: 5))
             openDrawerButton.tap()

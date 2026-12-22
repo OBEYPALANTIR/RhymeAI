@@ -14,6 +14,38 @@ final class LyricsNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     /// A new width rewraps the lines, so drawn highlight rects and underlines go stale.
     var onWidthChange: (() -> Void)?
+    private(set) var isUpdatingMarkedText = false
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        updateMarkedText { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if hasMarkedText() {
+            updateMarkedText { super.insertText(string, replacementRange: replacementRange) }
+        } else {
+            super.insertText(string, replacementRange: replacementRange)
+        }
+    }
+
+    override func unmarkText() {
+        if hasMarkedText() {
+            updateMarkedText { super.unmarkText() }
+        } else {
+            super.unmarkText()
+        }
+    }
+
+    private func updateMarkedText(_ update: () -> Void) {
+        let wasUpdating = isUpdatingMarkedText
+        isUpdatingMarkedText = true
+        update()
+        isUpdatingMarkedText = wasUpdating
+        // AppKit can notify before its marked range reflects the completed operation.
+        if !wasUpdating, let coordinator = delegate as? LyricsTextView.Coordinator {
+            coordinator.markedTextDidUpdate(in: self)
+        }
+    }
 
     /// ⌘Z and ⇧⌘Z drive the app's one lyric history (the toolbar's undo and
     /// redo), so "Use line", rewrites and toolbar steps are undone in the
@@ -86,6 +118,7 @@ final class LyricsNSTextView: NSTextView {
 struct LyricsTextView: NSViewRepresentable {
     @Environment(\.appAppearanceStyle) private var appearance
     @EnvironmentObject private var viewModel: EditorViewModel
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
 
     @Binding var text: String
     var selection: NSRange? = nil
@@ -99,10 +132,12 @@ struct LyricsTextView: NSViewRepresentable {
     var rhymeHighlightEnabled: Bool = false
     var syllableColoringEnabled: Bool = false
     var isEditable: Bool = true
-    var placeholder: String = "Start writing your lyrics here..."
+    var placeholder: String = "Start writing your lyrics here\u{2026}"
     var resumesEditingOnCreate: Bool = false
 
-    static let lyricsFont = NSFont.systemFont(ofSize: 16, weight: .regular)
+    private var lyricsFont: NSFont {
+        .systemFont(ofSize: EditorFontScale.clamped(CGFloat(fontSize)), weight: .regular)
+    }
 
     /// The editor's text view with ⌘Z and ⇧⌘Z on the lyric history and AppKit's own undo off.
     static func makeTextView(history viewModel: EditorViewModel, isEditable: @escaping () -> Bool) -> LyricsNSTextView {
@@ -125,7 +160,7 @@ struct LyricsTextView: NSViewRepresentable {
             coordinator?.refreshRewriteHighlight()
             coordinator?.refreshUnderlines(animated: false)
         }
-        textView.font = Self.lyricsFont
+        textView.font = lyricsFont
         textView.isRichText = false
         textView.importsGraphics = false
         textView.drawsBackground = false
@@ -152,6 +187,8 @@ struct LyricsTextView: NSViewRepresentable {
 
     func updateNSView(_ textView: LyricsNSTextView, context: Context) {
         context.coordinator.parent = self
+        guard !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
+        let fontChanged = context.coordinator.applyFont(to: textView)
         let currentRenderedText = renderedText
         let textChanged = context.coordinator.shouldApplyText(currentRenderedText) && textView.string != currentRenderedText
         if textChanged {
@@ -184,7 +221,9 @@ struct LyricsTextView: NSViewRepresentable {
         ) {
             context.coordinator.updatePlaceholder(textView, text: currentRenderedText)
         }
-        if context.coordinator.shouldUpdateRewriteHighlight(textChanged: textChanged, highlight: activeHighlight) {
+        if context.coordinator.shouldUpdateRewriteHighlight(
+            layoutChanged: textChanged || fontChanged, highlight: activeHighlight, appearance: appearance
+        ) {
             context.coordinator.updateRewriteHighlight(
                 textView,
                 highlight: activeHighlight,
@@ -192,7 +231,7 @@ struct LyricsTextView: NSViewRepresentable {
             )
         }
         if context.coordinator.shouldKeepCursorVisible(
-            textChanged: textChanged,
+            textChanged: textChanged || fontChanged,
             selection: selection,
             bottomOverlayHeight: bottomOverlayHeight
         ) {
@@ -217,7 +256,7 @@ struct LyricsTextView: NSViewRepresentable {
         if textView.frame.width > 0, textView.frame.width != width {
             container.size = laidOutSize
         }
-        let lineHeight = (textView.font ?? Self.lyricsFont).boundingRectForFont.height
+        let lineHeight = (textView.font ?? lyricsFont).boundingRectForFont.height
         let placeholderHeight = context.coordinator.placeholderHeight(forWidth: width)
         // Fill an offered height, like the UITextView, so a click below the
         // last line still lands in the editor.
@@ -234,7 +273,7 @@ struct LyricsTextView: NSViewRepresentable {
         let foreground = NSColor(appearance.palette.primaryInk)
         textView.textColor = foreground
         textView.insertionPointColor = isEditable ? NSColor(appearance.palette.caret) : .clear
-        textView.selectedTextAttributes = [.backgroundColor: NSColor(appearance.palette.selectionTint)]
+        textView.selectedTextAttributes = [.backgroundColor: NSColor(appearance.palette.lyricSelectionTint)]
         textView.typingAttributes[.foregroundColor] = foreground
         textView.appearance = NSAppearance(named: appearance == .graphite ? .darkAqua : .aqua)
     }
@@ -250,6 +289,8 @@ struct LyricsTextView: NSViewRepresentable {
         var parent: LyricsTextView
         private var placeholderLabel: NSTextField?
         private var rewriteHighlightView: RewriteHighlightOverlayView?
+        /// Above the text, so the Punch Up plasma can consume the selected word.
+        private(set) var punchUpPlasmaView: PunchUpPlasmaOverlayView?
         private weak var textView: NSTextView?
         private var lastAppearance: AppAppearanceStyle?
         private var lastIsEditable: Bool?
@@ -257,6 +298,7 @@ struct LyricsTextView: NSViewRepresentable {
         private var lastPlaceholderAppearance: AppAppearanceStyle?
         private var lastPlaceholder: String?
         private var lastRewriteHighlight: LyricsRewriteHighlight?
+        private var lastHighlightAppearance: AppAppearanceStyle?
         private var lastSelection: NSRange?
         private var lastRequestedText: String?
         private var lastPublishedText: String?
@@ -317,6 +359,12 @@ struct LyricsTextView: NSViewRepresentable {
                 pin(view, to: textView)
                 rewriteHighlightView = view
             }
+            if punchUpPlasmaView == nil {
+                // Pinned last, so it sits above the highlight and the underline.
+                let view = PunchUpPlasmaOverlayView()
+                pin(view, to: textView)
+                punchUpPlasmaView = view
+            }
         }
 
         private func pin(_ view: NSView, to textView: NSTextView) {
@@ -339,6 +387,7 @@ struct LyricsTextView: NSViewRepresentable {
         }
 
         func updateRenderedText(_ renderedText: String, in textView: NSTextView, selection: NSRange? = nil) {
+            guard !textView.hasMarkedText() else { return }
             isApplyingProgrammaticUpdate = true
             defer { isApplyingProgrammaticUpdate = false }
             let selectedRange = selection ?? textView.selectedRange()
@@ -377,11 +426,28 @@ struct LyricsTextView: NSViewRepresentable {
             return changed
         }
 
-        func shouldUpdateRewriteHighlight(textChanged: Bool, highlight: LyricsRewriteHighlight?) -> Bool {
-            let changed = textChanged || lastRewriteHighlight != highlight
+        func shouldUpdateRewriteHighlight(layoutChanged: Bool, highlight: LyricsRewriteHighlight?, appearance: AppAppearanceStyle) -> Bool {
+            let changed = layoutChanged || lastRewriteHighlight != highlight
+                || (highlight != nil && lastHighlightAppearance != appearance)
             clearedInsertionHighlight = LyricsTextView.fadesOnClear(previous: lastRewriteHighlight, next: highlight)
             lastRewriteHighlight = highlight
+            lastHighlightAppearance = appearance
             return changed
+        }
+
+        @discardableResult
+        func applyFont(to textView: NSTextView) -> Bool {
+            let font = parent.lyricsFont
+            guard textView.font != font else { return false }
+            textView.font = font
+            textView.typingAttributes[.font] = font
+            placeholderLabel?.font = font
+            // Changing storage font can invalidate TextKit 2's rendering attributes.
+            if appliedColorText == textView.string, let appliedForeground {
+                installColors(appliedColorSpans, for: textView.string, on: textView, foreground: appliedForeground, animated: false)
+            }
+            textView.invalidateIntrinsicContentSize()
+            return true
         }
 
         func shouldKeepCursorVisible(textChanged: Bool, selection: NSRange?, bottomOverlayHeight: CGFloat) -> Bool {
@@ -473,7 +539,7 @@ struct LyricsTextView: NSViewRepresentable {
                     for: appliedColorSpans,
                     layout: textView.textLayoutManager,
                     storage: textView.textStorage,
-                    font: textView.font ?? LyricsTextView.lyricsFont,
+                    font: textView.font ?? parent.lyricsFont,
                     origin: textView.textContainerOrigin
                 ),
                 movedLocations: movedSpans,
@@ -492,6 +558,12 @@ struct LyricsTextView: NSViewRepresentable {
             defer { pendingColorEdit = nil }
             let text = textView.string
             guard let source = appliedColorText, let foreground = appliedForeground, source != text else { return }
+            guard !Self.skipsEditReconciliation(
+                appliedSpans: appliedColorSpans,
+                rhymeEnabled: parent.rhymeHighlightEnabled,
+                syllablesEnabled: parent.syllableColoringEnabled,
+                hasMarkedText: textView.hasMarkedText()
+            ) else { return }
             let moved = Self.spansAfterEdit(appliedColorSpans, source: source, pending: pendingColorEdit, text: text)
             installColors(moved.spans, for: text, on: textView, foreground: foreground, movedSpans: moved.locations)
         }
@@ -526,7 +598,30 @@ struct LyricsTextView: NSViewRepresentable {
         // MARK: NSTextViewDelegate
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView, !isApplyingProgrammaticUpdate else { return }
+            guard let textView = notification.object as? LyricsNSTextView,
+                  !isApplyingProgrammaticUpdate, !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
+            publishEdit(in: textView)
+        }
+
+        func markedTextDidUpdate(in textView: LyricsNSTextView) {
+            if textView.hasMarkedText() {
+                colorTask?.cancel()
+                colorRequest = nil
+                updatePlaceholder(textView, text: textView.string)
+                textView.invalidateIntrinsicContentSize()
+                return
+            }
+            if textView.string == parent.text {
+                pendingColorEdit = nil
+            } else {
+                publishEdit(in: textView)
+            }
+            if applyFont(to: textView) { scheduleKeepCursorVisible() }
+            updateColors(textView)
+            refreshRewriteHighlight()
+        }
+
+        private func publishEdit(in textView: NSTextView) {
             reconcileColorsAfterEdit(textView)
             let selectedRange = textView.selectedRange()
             lastPublishedSelection = selectedRange
@@ -551,9 +646,9 @@ struct LyricsTextView: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             // AppKit also posts this for programmatic resets. Only the writer's
             // own moves may change the app-level cursor.
-            guard let textView = notification.object as? NSTextView,
+            guard let textView = notification.object as? LyricsNSTextView,
                   textView.window?.firstResponder === textView,
-                  !isApplyingProgrammaticUpdate else { return }
+                  !isApplyingProgrammaticUpdate, !textView.hasMarkedText(), !textView.isUpdatingMarkedText else { return }
             let selectedRange = textView.selectedRange()
             lastPublishedSelection = selectedRange
             parent.onCursorChange(selectedRange.location)
@@ -608,14 +703,26 @@ struct LyricsTextView: NSViewRepresentable {
             guard let rewriteHighlightView else { return }
             guard let highlight, highlight.range.length > 0 else {
                 rewriteHighlightView.clear(animation: clearedInsertionHighlight ? animation : nil)
+                punchUpPlasmaView?.clear()
                 return
             }
             DispatchQueue.main.async { [weak textView, weak rewriteHighlightView] in
                 guard let textView, let rewriteHighlightView, self.lastRewriteHighlight == highlight else { return }
+                let rects = self.segmentRects(in: textView, range: highlight.range).map { $0.insetBy(dx: -3, dy: -2) }
+                let palette = self.parent.appearance.palette
                 rewriteHighlightView.configure(
-                    rects: self.segmentRects(in: textView, range: highlight.range).map { $0.insetBy(dx: -3, dy: -2) },
+                    rects: rects,
+                    // Punch Up swaps Gradient Floor for the plasma above the text.
+                    isLoading: highlight.isLoading && !highlight.isPunchUp,
+                    colors: RewriteHighlightColors.forHighlight(highlight, palette: palette)
+                )
+                self.punchUpPlasmaView?.configure(
+                    rects: rects,
                     isLoading: highlight.isLoading,
-                    colors: RewriteHighlightColors.forHighlight(highlight, palette: self.parent.appearance.palette)
+                    isPunchUp: highlight.isPunchUp,
+                    isError: highlight.isError,
+                    revealID: highlight.revealID,
+                    isDark: palette.isDark
                 )
             }
         }
@@ -685,6 +792,15 @@ final class RewriteHighlightOverlayView: NSView {
     private(set) var rects: [CGRect] = []
     private(set) var isLoading = false
     private(set) var colors: RewriteHighlightColors?
+    private(set) var progress: CGFloat = RewriteGradientFloorMotion.stableProgress
+
+    var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var isAnimatingFloor: Bool { animationTimer != nil }
+
+    private var animationTimer: Timer?
+    private var lastTick: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var rectsDirtyBounds: CGRect = .null
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -692,16 +808,60 @@ final class RewriteHighlightOverlayView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncTimer()
+                self?.invalidateHighlightBounds()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        animationTimer?.invalidate()
+        if let observer = reduceMotionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
     // Clicks and drags reach the text view underneath.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimer()
+    }
 
     func configure(rects: [CGRect], isLoading: Bool, colors: RewriteHighlightColors?) {
         generation += 1
         alphaValue = 1
+        let previousBounds = rectsDirtyBounds
+        let wasLoading = self.isLoading
         self.rects = rects
+        self.rectsDirtyBounds = rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -2, dy: -2)
         self.isLoading = isLoading
         self.colors = colors
-        needsDisplay = true
+        if !isLoading || !wasLoading {
+            progress = RewriteGradientFloorMotion.stableProgress
+        }
+        syncTimer()
+        let combined = previousBounds.union(rectsDirtyBounds)
+        if combined.isNull {
+            needsDisplay = true
+        } else {
+            setNeedsDisplay(combined)
+        }
     }
 
     /// Clears the mark in one frame, or fades it on the transaction's
@@ -711,6 +871,8 @@ final class RewriteHighlightOverlayView: NSView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        isLoading = false
+        stopTimer()
         generation += 1
         let fading = generation
         NSAnimationContext.animate(animation, changes: { [weak self] in
@@ -721,20 +883,226 @@ final class RewriteHighlightOverlayView: NSView {
         })
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let colors, !rects.isEmpty else { return }
-        colors.fill.setFill()
-        colors.stroke.setStroke()
-        for highlightRect in rects {
-            let path = NSBezierPath(
-                roundedRect: highlightRect,
-                xRadius: RhymeAITokens.Radius.xs,
-                yRadius: RhymeAITokens.Radius.xs
-            )
-            path.lineWidth = 1
-            path.fill()
-            path.stroke()
+    private func syncTimer() {
+        let shouldAnimate = isLoading && !rects.isEmpty && window != nil && !reduceMotionProvider()
+        if shouldAnimate {
+            guard animationTimer == nil else { return }
+            lastTick = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.stepTimer()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            animationTimer = timer
+        } else {
+            stopTimer()
+            if isLoading {
+                progress = RewriteGradientFloorMotion.stableProgress
+            }
         }
+    }
+
+    private func stopTimer() {
+        animationTimer?.invalidate()
+        animationTimer = nil
+        lastTick = nil
+    }
+
+    private func invalidateHighlightBounds() {
+        if !rectsDirtyBounds.isNull {
+            setNeedsDisplay(rectsDirtyBounds)
+        }
+    }
+
+    private func stepTimer() {
+        let now = CACurrentMediaTime()
+        if let last = lastTick {
+            let dt = min(max(now - last, 0), 0.1)
+            progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
+        }
+        lastTick = now
+        invalidateHighlightBounds()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext, let colors, !rects.isEmpty else { return }
+        let intensity = RewriteGradientFloorMotion.intensity(isDark: colors.isDark, overlaysText: true)
+        RewriteGradientFloorRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            fill: colors.fill.cgColor,
+            stroke: colors.stroke.cgColor,
+            isLoading: isLoading,
+            progress: reduceMotionProvider() ? RewriteGradientFloorMotion.stableProgress : progress,
+            intensity: intensity
+        )
+    }
+}
+
+/// Draws the Punch Up rainbow plasma above the lyric text: it engulfs the
+/// selected word while the rewrite loads and parts as the replacement emerges.
+/// It never takes clicks, runs a timer only while the plasma moves, and clears
+/// at once on error, cancel, apply, or Focus mode. Reduce Motion shows a static
+/// tint while loading and reveals the word instantly.
+final class PunchUpPlasmaOverlayView: NSView {
+    private(set) var rects: [CGRect] = []
+    private(set) var timeline = PunchUpPlasmaMotion.Timeline()
+    private(set) var isDark = false
+
+    var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// True while a timer is advancing the plasma.
+    var isAnimating: Bool { animationTimer != nil }
+
+    private var animationTimer: Timer?
+    private var lastTick: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var dirtyBounds: CGRect = .null
+    private var lastApplied: (isLoading: Bool, isPunchUp: Bool, isError: Bool, revealID: Int)?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reapply()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        animationTimer?.invalidate()
+        if let observer = reduceMotionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
+    // Clicks and drags reach the text view underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimer()
+    }
+
+    func configure(
+        rects: [CGRect],
+        isLoading: Bool,
+        isPunchUp: Bool,
+        isError: Bool,
+        revealID: Int,
+        isDark: Bool
+    ) {
+        let previousBounds = dirtyBounds
+        self.rects = rects
+        self.isDark = isDark
+        dirtyBounds = Self.dirtyBounds(of: rects)
+        lastApplied = (isLoading, isPunchUp, isError, revealID)
+        timeline.apply(
+            isLoading: isLoading,
+            isPunchUp: isPunchUp,
+            isError: isError,
+            revealID: revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncTimer()
+        invalidate(previousBounds.union(dirtyBounds))
+    }
+
+    /// Drops the plasma in one frame and stops the timer.
+    func clear() {
+        let previousBounds = dirtyBounds
+        rects = []
+        dirtyBounds = .null
+        lastApplied = nil
+        timeline.reset()
+        stopTimer()
+        invalidate(previousBounds)
+    }
+
+    private static func dirtyBounds(of rects: [CGRect]) -> CGRect {
+        let margin = PunchUpPlasmaMotion.wispOutset + 4
+        return rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin)
+    }
+
+    private func invalidate(_ bounds: CGRect) {
+        if bounds.isNull {
+            needsDisplay = true
+        } else {
+            setNeedsDisplay(bounds)
+        }
+    }
+
+    private func reapply() {
+        guard let applied = lastApplied else { return }
+        timeline.apply(
+            isLoading: applied.isLoading,
+            isPunchUp: applied.isPunchUp,
+            isError: applied.isError,
+            revealID: applied.revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncTimer()
+        invalidate(dirtyBounds)
+    }
+
+    private func syncTimer() {
+        if timeline.isAnimating, !rects.isEmpty, window != nil {
+            guard animationTimer == nil else { return }
+            lastTick = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.step()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            animationTimer = timer
+        } else {
+            stopTimer()
+        }
+    }
+
+    private func stopTimer() {
+        animationTimer?.invalidate()
+        animationTimer = nil
+        lastTick = nil
+    }
+
+    private func step() {
+        let now = CACurrentMediaTime()
+        if let last = lastTick {
+            timeline.advance(by: min(max(now - last, 0), 0.1))
+        }
+        lastTick = now
+        if !timeline.isAnimating {
+            // The emerge finished: draw the last (empty) frame and stop ticking.
+            stopTimer()
+        }
+        invalidate(dirtyBounds)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext, !rects.isEmpty, let frame = timeline.frame else { return }
+        PunchUpPlasmaRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            frame: frame,
+            isDark: isDark
+        )
     }
 }
 #endif

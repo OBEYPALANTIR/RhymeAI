@@ -1,7 +1,7 @@
 import XCTest
 
 /// The floating chrome follows Settings > Editor > Dominant hand: the round
-/// button sits outermost at that hand's physical edge, the wide pill inside it,
+/// mic circle sits outermost at that hand's physical edge, UnBlock inside it,
 /// in left-to-right and right-to-left layouts alike.
 final class DominantHandUITests: XCTestCase {
     /// Both flags: the writing direction alone does not mirror an iOS layout.
@@ -22,6 +22,7 @@ final class DominantHandUITests: XCTestCase {
     func testLeftHandMirrorsTheEditorAndOneLinersClusters() throws {
         let app = launch(hand: "left")
         assertMicIsPhysically(left: true, in: app)
+        assertStatsArePhysically(left: true, in: app)
         assertOneLinersCluster(left: true, in: app)
     }
 
@@ -29,6 +30,7 @@ final class DominantHandUITests: XCTestCase {
     func testRightHandKeepsTheClustersTrailing() throws {
         let app = launch(hand: "right")
         assertMicIsPhysically(left: false, in: app)
+        assertStatsArePhysically(left: false, in: app)
         assertOneLinersCluster(left: false, in: app)
     }
 
@@ -37,6 +39,7 @@ final class DominantHandUITests: XCTestCase {
         let app = launch(hand: "left", extraArguments: Self.forceRightToLeft)
         assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
         assertMicIsPhysically(left: true, in: app)
+        assertStatsArePhysically(left: true, in: app)
         assertOneLinersCluster(left: true, in: app, mirrored: true)
     }
 
@@ -45,6 +48,7 @@ final class DominantHandUITests: XCTestCase {
         let app = launch(hand: "right", extraArguments: Self.forceRightToLeft)
         assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
         assertMicIsPhysically(left: false, in: app)
+        assertStatsArePhysically(left: false, in: app)
         assertOneLinersCluster(left: false, in: app, mirrored: true)
     }
 
@@ -64,34 +68,64 @@ final class DominantHandUITests: XCTestCase {
     }
 
     @MainActor
-    func testLeftHandedRecordingPillGrowsTowardTheCentreOnScreen() throws {
-        try assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: [])
+    func testSettingsPickerReadsLeftThenRightInRightToLeftLayout() throws {
+        let app = launch(hand: "right", extraArguments: Self.forceRightToLeft)
+        assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"])
+        pickHand("Right", in: app)
     }
 
     @MainActor
-    func testLeftHandedRecordingPillGrowsTowardTheCentreInRightToLeftLayout() throws {
-        try assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: Self.forceRightToLeft, mirrored: true)
+    func testLeftHandLastLyricLineScrollsClearOfTheCluster() throws {
+        let app = launch(hand: "left")
+        let lyrics = app.textViews["lyricsEditor"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 5))
+        lyrics.tap()
+        lyrics.typeText((1...30).map { "Left hand clearance line \($0)" }.joined(separator: "\n"))
+        for _ in 0..<4 { app.swipeUp() }  // the first swipe also dismisses the keyboard
+        let mic = app.buttons["micButton"]
+        let unblock = app.buttons["unblockButton"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(lyrics.frame.maxY, min(mic.frame.minY, unblock.frame.minY), "The last lyric line should rest above the mic and UnBlock")
+    }
+
+    @MainActor
+    func testLeftHandedRecordingMicStaysACircleAtTheEdgeOnScreen() throws {
+        try assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: [])
+    }
+
+    @MainActor
+    func testLeftHandedRecordingMicStaysACircleAtTheEdgeInRightToLeftLayout() throws {
+        try assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: Self.forceRightToLeft, mirrored: true)
     }
 
     // MARK: - Helpers
 
     @MainActor
-    private func assertLeftHandedRecordingPillGrowsTowardTheCentre(extraArguments: [String], mirrored: Bool = false) throws {
+    private func assertLeftHandedRecordingMicStaysACircleAtTheEdge(extraArguments: [String], mirrored: Bool = false) throws {
         let app = launch(hand: "left", extraArguments: ["--ui-test-fake-voice-recording"] + extraArguments)
         if mirrored { assertLayoutIsMirrored(app, element: app.buttons["Open songs drawer"]) }
         let mic = app.buttons["micButton"]
         XCTAssertTrue(mic.waitForExistence(timeout: 5))
-        mic.tap()
-        XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 5))
+        let unblock = app.buttons["unblockButton"]
+        let idleSize = mic.frame.size
+        let unblockWidth = unblock.frame.width
+        XCTAssertEqual(idleSize.width, 56, accuracy: 1)
+        XCTAssertEqual(idleSize.height, 56, accuracy: 1)
 
-        let timer = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+:[0-9]{2}$")).firstMatch
-        XCTAssertTrue(timer.waitForExistence(timeout: 5), "The recording timer should show")
-        Thread.sleep(forTimeInterval: 1)  // the pill finishes stretching
+        mic.tap()
+        let stop = app.buttons["Stop recording"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+
         let width = app.frame.width
-        assertEdgeGap(mic.frame.minX - editorColumn(in: app).minX, "The stop button should stay at the left edge")
-        XCTAssertGreaterThan(timer.frame.minX, mic.frame.maxX - 1, "The pill should grow right, toward the centre")
-        XCTAssertLessThanOrEqual(timer.frame.maxX, width, "The recording pill ran off screen")
-        XCTAssertLessThanOrEqual(app.buttons["unblockButton"].frame.maxX, width, "UnBlock was pushed off screen")
+        XCTAssertEqual(stop.value as? String, "Recording")
+        XCTAssertEqual(unblock.value as? String, "Recording, 0:03")
+        XCTAssertEqual(stop.frame.width, 56, accuracy: 1, "The recording mic should stay a circle")
+        XCTAssertEqual(stop.frame.height, 56, accuracy: 1)
+        assertEdgeGap(stop.frame.minX - editorColumn(in: app).minX, "The mic should stay at the left edge")
+        XCTAssertEqual(stop.frame.minX, mic.frame.minX, accuracy: 1)
+        XCTAssertEqual(unblock.frame.width, unblockWidth, accuracy: 1, "UnBlock should not collapse while recording")
+        XCTAssertGreaterThan(unblock.frame.minX, stop.frame.maxX - 1, "UnBlock should stay inside the mic")
+        XCTAssertLessThanOrEqual(unblock.frame.maxX, width, "UnBlock was pushed off screen")
 
         app.buttons["Stop recording"].tap()
     }
@@ -99,8 +133,10 @@ final class DominantHandUITests: XCTestCase {
     @MainActor
     private func launch(hand: String?, extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-in-memory-store"] + (hand.map { ["-dominantHand", $0] } ?? []) + extraArguments
+        app.launchArguments = ["--ui-test-in-memory-store", "-oneLinerInstantAction", "keyboard"]
+            + (hand.map { ["-dominantHand", $0] } ?? []) + extraArguments
         app.launch()
+        app.revealLibraryActions()
         let newSong = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch
         if newSong.waitForExistence(timeout: 5) { newSong.tap() }
         let tip = app.buttons["Continue"]
@@ -130,12 +166,14 @@ final class DominantHandUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        app.segmentedControls["settingsTabPicker"].buttons["Editor"].tap()
+        app.buttons["settingsHubEditorRow"].tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
         // The Editor section's identifier covers its children, so find the control by its options.
         let picker = app.segmentedControls.containing(.button, identifier: "Left").firstMatch
-        // It closes the Editor tab, below the fold on a phone.
+        // It closes the Editor & Analysis page, below the fold on a small phone.
         if !picker.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "Dominant hand picker is missing from Settings")
+        XCTAssertLessThan(picker.buttons["Left"].frame.maxX, picker.buttons["Right"].frame.minX, "Left should read before Right")
         picker.buttons[hand].tap()
         app.buttons["Done"].tap()
     }
@@ -155,6 +193,20 @@ final class DominantHandUITests: XCTestCase {
         }
     }
 
+    /// The word and syllable counts sit on the hand's half of the writing column.
+    @MainActor
+    private func assertStatsArePhysically(left: Bool, in app: XCUIApplication, line: UInt = #line) {
+        let stats = app.staticTexts["editorStats"]
+        XCTAssertTrue(stats.waitForExistence(timeout: 5), line: line)
+        let column = editorColumn(in: app)
+        let middle = (column.minX + column.maxX) / 2
+        if left {
+            XCTAssertLessThan(stats.frame.midX, middle, "The counts should sit on the left", line: line)
+        } else {
+            XCTAssertGreaterThan(stats.frame.midX, middle, "The counts should sit on the right", line: line)
+        }
+    }
+
     /// Type is the round button: outermost, within 40pt of the hand's edge.
     @MainActor
     private func assertOneLinersCluster(left: Bool, in app: XCUIApplication, mirrored: Bool = false, line: UInt = #line) {
@@ -162,7 +214,13 @@ final class DominantHandUITests: XCTestCase {
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), line: line)
         entry.tap()
-        if mirrored { assertLayoutIsMirrored(app, element: app.buttons["Back to songs"], line: line) }
+        // One Liners opens a new line first (Keyboard, pinned at launch); closing it shows the list.
+        let capture = app.staticTexts["New one liner"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 5), line: line)
+        let start = capture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 700)))
+        XCTAssertTrue(capture.waitForNonExistence(timeout: 5), line: line)
+        if mirrored { assertLayoutIsMirrored(app, element: app.staticTexts["oneLinersTitle"], line: line) }
 
         let type = app.buttons["Type a one liner"]
         let record = app.buttons["Record a one liner"]

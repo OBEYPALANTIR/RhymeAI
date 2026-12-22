@@ -10,13 +10,18 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +39,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -41,13 +47,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
@@ -80,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,16 +96,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -108,12 +122,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.rhymeai.app.MainViewModel
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.OneLiner
 import com.rhymeai.app.data.model.SongProject
 import com.rhymeai.app.data.repository.OneLinersStore
@@ -126,15 +142,20 @@ import com.rhymeai.app.service.VoiceMemoService
 import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
+import com.rhymeai.app.ui.motion.writerRowMotion
 import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
+import com.rhymeai.app.ui.components.EmptyDrawerState
 import com.rhymeai.app.ui.components.chromeEdgePadding
 import com.rhymeai.app.ui.components.chromeSide
+import com.rhymeai.app.ui.components.navigationBarBottomPadding
+import com.rhymeai.app.ui.motion.OffsetMotionState
 import com.rhymeai.app.ui.theme.SurfaceLevel
 import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.floatingChromeShadow
 import com.rhymeai.app.ui.theme.raisedSurface
 import com.rhymeai.app.ui.theme.recordingAccentColor
 import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -145,6 +166,21 @@ import kotlinx.coroutines.launch
 fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val animationsEnabled = LocalAnimationsEnabled.current
+    val density = LocalDensity.current
+    val fallbackHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    val screenHeightPx = if (containerHeightPx > 0f) containerHeightPx else fallbackHeightPx
+    val dismissThresholdPx = screenHeightPx * 0.25f
+    // Matches the Assistant sheet handle's downward flick threshold (450 dp/s).
+    val dismissVelocityPx = with(density) { 450.dp.toPx() }
+    val dragOffset = remember(scope) { OffsetMotionState(scope) }
+    val dragDecay = rememberSplineBasedDecay<Float>()
+    val currentOnBack by rememberUpdatedState(onBack)
+    val liveScreenHeightPx by rememberUpdatedState(screenHeightPx)
+    val liveDismissThresholdPx by rememberUpdatedState(dismissThresholdPx)
+    val liveDismissVelocityPx by rememberUpdatedState(dismissVelocityPx)
+    val liveAnimationsEnabled by rememberUpdatedState(animationsEnabled)
     val snackbarHostState = remember { SnackbarHostState() }
     val player = remember { OneLinerPlayer() }
     DisposableEffect(player) { onDispose { player.stop() } }
@@ -170,14 +206,26 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         captures.open(mode)
     }
 
-    // A widget, tile or link: an open capture is never replaced, it says so instead.
-    LaunchedEffect(viewModel.pendingOneLinerAction) {
-        val action = viewModel.pendingOneLinerAction ?: return@LaunchedEffect
+    // A cold generic link must wait for the saved preference before choosing a mode.
+    val pendingAction = viewModel.pendingOneLinerAction?.takeIf {
+        it != OneLinerAction.OPEN || viewModel.initialized
+    }
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
         viewModel.pendingOneLinerAction = null
-        when (action) {
-            OneLinerAction.RECORD -> if (captures.current == null) openCapture(CaptureMode.Record) else captures.open(CaptureMode.Record)
-            OneLinerAction.TYPE -> if (captures.current == null) openCapture(CaptureMode.Type) else captures.open(CaptureMode.Type)
-            OneLinerAction.OPEN -> Unit
+        val mode = when (action) {
+            OneLinerAction.RECORD -> CaptureMode.Record
+            OneLinerAction.TYPE -> CaptureMode.Type
+            OneLinerAction.OPEN -> when (viewModel.oneLinerInstantAction) {
+                OneLinerInstantAction.KEYBOARD -> CaptureMode.Type
+                OneLinerInstantAction.MIC -> CaptureMode.Record
+            }
+        }
+        // An open capture is never replaced; explicit Record/Type notices it, while a generic Open stays quiet (matching iOS).
+        if (captures.current == null) {
+            openCapture(mode)
+        } else if (action != OneLinerAction.OPEN) {
+            captures.open(mode)
         }
     }
 
@@ -194,28 +242,101 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(viewModel.showOneLiners) {
+        if (viewModel.showOneLiners) dragOffset.snapTo(0f)
+    }
+
+    fun settleHeaderDrag(velocity: Float) {
+        if (!viewModel.showOneLiners) return
+        val canDismiss = captures.current == null && sendingLine == null
+        val projectedOffset = dragDecay.calculateTargetValue(dragOffset.value, velocity)
+        val dismiss = canDismiss && (
+            velocity >= liveDismissVelocityPx ||
+                dragOffset.value >= liveDismissThresholdPx ||
+                projectedOffset >= liveDismissThresholdPx
+            )
+        if (dismiss) {
+            // Keep the dragged offset so AnimatedVisibility slides out from where the finger let go.
+            currentOnBack()
+        } else if (dragOffset.value > 0f) {
+            dragOffset.animateTo(
+                target = 0f,
+                animationSpec = DesignTokens.Motion.settleSpring(visibilityThreshold = 0.5f),
+                animationsEnabled = liveAnimationsEnabled,
+                initialVelocity = velocity,
+                stopAtTarget = false
+            )
+        }
+    }
+
+    val headerDragState = rememberDraggableState { delta ->
+        if (!viewModel.showOneLiners) return@rememberDraggableState
+        dragOffset.snapTo((dragOffset.value + delta).coerceIn(0f, liveScreenHeightPx))
+    }
+
     BackHandler(enabled = captures.current == null && sendingLine == null, onBack = onBack)
 
     Surface(
         // The capture sheet is in this window now, so the screen under it leaves the accessibility tree itself.
-        modifier = Modifier.fillMaxSize().appWritingSurface().testTag("oneLinersScreen")
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerHeightPx = it.height.toFloat() }
+            // Clamped so an upward release cannot spring the screen past the top edge.
+            .offset { IntOffset(x = 0, y = dragOffset.value.roundToInt().coerceAtLeast(0)) }
+            .appWritingSurface()
+            .testTag("oneLinersScreen")
             .then(if (captures.current != null) Modifier.clearAndSetSemantics {} else Modifier),
         color = Color.Transparent,
         contentColor = colorScheme.onSurface
     ) {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = DesignTokens.Rhythm.standard)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to songs")
+            // Tablets: the list and search keep a readable measure, centred (phones fill the width).
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = DesignTokens.Drawer.expandedWidth)
+                    .padding(horizontal = DesignTokens.Rhythm.standard)
+            ) {
+                // Dragging down on the tab or header dismisses One Liners without fighting LazyColumn scroll or row swipes.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            state = headerDragState,
+                            orientation = Orientation.Vertical,
+                            enabled = viewModel.showOneLiners && captures.current == null && sendingLine == null,
+                            onDragStarted = { dragOffset.snapTo(dragOffset.value) },
+                            onDragStopped = { velocity -> settleHeaderDrag(velocity) }
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = DesignTokens.Touch.minTarget)
+                            .clip(RoundedCornerShape(DesignTokens.Radius.lg))
+                            .clickable(role = Role.Button, onClick = onBack)
+                            .semantics { contentDescription = "Close One Liners" }
+                            .testTag("oneLinersGrabTab"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(DesignTokens.Sheet.handleWidth)
+                                .height(DesignTokens.Sheet.handleHeight)
+                                .background(
+                                    colorScheme.outline,
+                                    RoundedCornerShape(DesignTokens.Sheet.handleHeight / 2)
+                                )
+                        )
                     }
                     Text("One Liners", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${if (lines.size == 1) "1 line" else "${lines.size} lines"}, newest first. Nothing here belongs to a song until you send it.",
+                        fontSize = DesignTokens.Typography.caption,
+                        color = colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(
-                    "${if (lines.size == 1) "1 line" else "${lines.size} lines"}, newest first. Nothing here belongs to a song until you send it.",
-                    fontSize = DesignTokens.Typography.caption,
-                    color = colorScheme.onSurfaceVariant
-                )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -232,7 +353,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     shape = RoundedCornerShape(DesignTokens.Radius.lg),
                     // Raised: a tonal slab; the stroke appears only for focus.
                     colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outlineVariant else Color.Transparent,
+                        unfocusedBorderColor = if (LocalHighTextContrastEnabled.current) colorScheme.outline else Color.Transparent,
                         focusedBorderColor = colorScheme.primary,
                         unfocusedContainerColor = colorScheme.surfaceContainerLow,
                         focusedContainerColor = colorScheme.surfaceContainerLow
@@ -244,7 +365,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 )
                 if (lines.isNotEmpty()) {
                     Text(
-                        "Swipe right to send to a song, left to trash. Used lines stay.",
+                        oneLinersSwipeHint(LocalLayoutDirection.current),
                         fontSize = DesignTokens.Typography.caption,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = DesignTokens.Spacing.sm)
@@ -252,10 +373,12 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    // Room under the last row for the floating Record and Type actions.
+                    // Room under the last row for the floating Record and Type actions, which sit
+                    // above the navigation bar (3-button nav included).
                     contentPadding = PaddingValues(
                         top = DesignTokens.Rhythm.related,
-                        bottom = DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2
+                        bottom = navigationBarBottomPadding(extra = 0.dp) +
+                            DesignTokens.Rhythm.primary + DesignTokens.Rhythm.section * 2
                     ),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Elevation.rowGap)
                 ) {
@@ -267,6 +390,7 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         else -> items(filtered, key = { it.id }) { line ->
                             SwipeableLineRow(
                                 line = line,
+                                modifier = Modifier.writerRowMotion(this, animationsEnabled && query.isBlank()),
                                 usedTitle = line.usedInProjectId?.let(titles::get),
                                 playing = line.audioFileName?.let { player.playingFile == viewModel.oneLinersStore.audioFile(it) } == true,
                                 onEdit = { openCapture(CaptureMode.Edit(line)) },
@@ -289,20 +413,22 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // Record and Type hug the writer's hand side, like the editor cluster.
+            val hand = viewModel.dominantHand
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = chromeSide(hand)
             ) {
-                SnackbarHost(snackbarHostState, Modifier.padding(horizontal = DesignTokens.Spacing.lg))
-                // The editor's UnBlock + mic geometry: trailing edge (leading for the left hand).
-                val hand = viewModel.dominantHand
+                SnackbarHost(
+                    snackbarHostState,
+                    Modifier.align(Alignment.CenterHorizontally).padding(horizontal = DesignTokens.Spacing.lg)
+                )
                 CaptureButtons(
                     hand = hand,
                     recording = captures.current?.recorder?.isRecording == true,
                     onType = { openCapture(CaptureMode.Type) },
                     onRecord = { openCapture(CaptureMode.Record) },
                     modifier = Modifier
-                        .align(chromeSide(hand))
                         .chromeEdgePadding(hand, DesignTokens.Rhythm.standard)
                         .padding(bottom = DesignTokens.Rhythm.section)
                 )
@@ -316,6 +442,8 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             // Busy when any other recorder holds the microphone (a song memo, starting or recording).
             microphoneBusy = viewModel.voiceMemoService.isRecording ||
                 MicrophoneOwner.current.let { it != null && it !== session.recorder },
+            // The memo holding the microphone can be stopped from the sheet; Record then comes back.
+            onStopMemo = if (viewModel.voiceMemoService.isRecording) viewModel::stopVoiceMemo else null,
             pendingRoot = viewModel.oneLinersStore.pendingRoot,
             onSave = viewModel::saveOneLinerCapture,
             onDismiss = captures::dismiss
@@ -344,11 +472,16 @@ fun OneLinersScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun EmptyLines(title: String, caption: String?) {
-    Column(Modifier.fillMaxWidth().padding(vertical = DesignTokens.Rhythm.section), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, fontWeight = FontWeight.Medium)
-        caption?.let { Text(it, fontSize = DesignTokens.Typography.caption, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
+    EmptyDrawerState(
+        icon = if (caption != null) ({ Icon(Icons.Default.Keyboard, contentDescription = null) }) else null,
+        text = title,
+        caption = caption
+    )
 }
+
+internal fun oneLinersSwipeHint(layoutDirection: LayoutDirection): String =
+    if (layoutDirection == LayoutDirection.Rtl) "Swipe left to send to a song, swipe right to trash. Used lines stay."
+    else "Swipe right to send to a song, swipe left to trash. Used lines stay."
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -359,20 +492,26 @@ private fun SwipeableLineRow(
     onEdit: () -> Unit,
     onPlay: () -> Unit,
     onSend: () -> Unit,
-    onTrash: () -> Unit
+    onTrash: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    // The state is saved once per row and keeps its first confirmValueChange, so the
+    // swipe reads the current actions, which carry the line's current words.
+    val currentOnSend by rememberUpdatedState(onSend)
+    val currentOnTrash by rememberUpdatedState(onTrash)
     // Both swipes act and spring back: a trashed row leaves when the pool changes.
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
         when (value) {
-            SwipeToDismissBoxValue.StartToEnd -> onSend()
-            SwipeToDismissBoxValue.EndToStart -> onTrash()
+            SwipeToDismissBoxValue.StartToEnd -> currentOnSend()
+            SwipeToDismissBoxValue.EndToStart -> currentOnTrash()
             SwipeToDismissBoxValue.Settled -> Unit
         }
         false
     })
     SwipeToDismissBox(
         state = state,
+        modifier = modifier,
         backgroundContent = {
             val toSong = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             val toTrash = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
@@ -388,7 +527,7 @@ private fun SwipeableLineRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (toTrash) Arrangement.End else Arrangement.Start
             ) {
-                if (toSong) Text("Send to song", color = colorScheme.onPrimary, fontWeight = FontWeight.Medium)
+                if (toSong) Text("Send to Song", color = colorScheme.onPrimary, fontWeight = FontWeight.Medium)
                 if (toTrash) Icon(Icons.Default.Delete, contentDescription = null, tint = colorScheme.onError)
             }
         }
@@ -424,7 +563,7 @@ private fun LineRow(
                     .clickable(onClickLabel = "Edit the words", onClick = onEdit)
                     .semantics {
                         customActions = listOf(
-                            androidx.compose.ui.semantics.CustomAccessibilityAction("Send to song") { onSend(); true },
+                            androidx.compose.ui.semantics.CustomAccessibilityAction("Send to Song") { onSend(); true },
                             androidx.compose.ui.semantics.CustomAccessibilityAction("Move to Trash") { onTrash(); true }
                         )
                     },
@@ -526,6 +665,7 @@ private fun CaptureButtons(hand: DominantHand, recording: Boolean, onType: () ->
 private fun OneLinerCaptureSheet(
     session: OneLinerCaptureSession,
     microphoneBusy: Boolean,
+    onStopMemo: (() -> Unit)?,
     pendingRoot: File,
     onSave: () -> Unit,
     onDismiss: () -> Unit
@@ -574,25 +714,9 @@ private fun OneLinerCaptureSheet(
 
     // Keyed by the take too, so a new take's first words land even when they match the last take's.
     LaunchedEffect(recorder.startedAt, recorder.transcript) { session.applyTranscript(recorder.transcript) }
-    LaunchedEffect(session) {
-        // Once per capture: a sheet recreated with the activity keeps its take and does not reopen the mic.
-        if (session.opened) return@LaunchedEffect
-        session.opened = true
-        when {
-            mode is CaptureMode.Record && !microphoneBusy && recorder.takeFile == null -> requestTake()
-            else -> {
-                if (mode is CaptureMode.Record && microphoneBusy) recorder.notice = OneLinerRecorder.MEMO_RECORDING_NOTICE
-                // Type opens ready to write, even on a cold start from the widget: the IME only
-                // attaches to a focused window, and a show() during the sheet's entrance can be dropped.
-                snapshotFlow { windowInfo.isWindowFocused }.first { it }
-                focusRequester.requestFocus()
-                repeat(3) {
-                    if (imeVisible.value) return@LaunchedEffect
-                    keyboard?.show()
-                    delay(100)
-                }
-            }
-        }
+    // Once the memo stops, its "stop it to record here" notice has done its job.
+    LaunchedEffect(microphoneBusy) {
+        if (!microphoneBusy && recorder.notice == OneLinerRecorder.MEMO_RECORDING_NOTICE) recorder.notice = null
     }
     // Leaving the app ends the take where it is, so the microphone never runs on in the background.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -669,12 +793,32 @@ private fun OneLinerCaptureSheet(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
                             focusedIndicatorColor = colorScheme.outline,
-                            unfocusedIndicatorColor = colorScheme.outlineVariant
+                            unfocusedIndicatorColor = colorScheme.outline
                         ),
                         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                             .onFocusChanged { fieldFocused = it.isFocused }
                             .testTag("oneLinerField")
                     )
+                    LaunchedEffect(session) {
+                        // Start only once, after the animated sheet has attached its field.
+                        if (session.opened) return@LaunchedEffect
+                        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+                        session.opened = true
+                        if (mode is CaptureMode.Record && !microphoneBusy && recorder.takeFile == null) {
+                            requestTake()
+                        } else {
+                            if (mode is CaptureMode.Record && microphoneBusy) {
+                                recorder.notice = OneLinerRecorder.MEMO_RECORDING_NOTICE
+                            }
+                            focusRequester.requestFocus()
+                            // The input session may take a frame to attach on entry.
+                            repeat(3) {
+                                if (imeVisible.value) return@LaunchedEffect
+                                keyboard?.show()
+                                delay(100)
+                            }
+                        }
+                    }
                     if (recorder.isRecording) RecordingRow(recorder)
                     if (showsStoppedTake(isEdit, recorder.isRecording, recorder.takeFile != null)) {
                         TakeRow(recorder.takeDurationMs, enabled = !saving, onDiscard = session::discardTake)
@@ -697,6 +841,10 @@ private fun OneLinerCaptureSheet(
                             }
                         } else if (recorder.takeFile == null && canRecord) {
                             RoundButton("Record", onClick = ::requestTake) { Icon(Icons.Default.Mic, contentDescription = null) }
+                        } else if (!isEdit && recorder.takeFile == null && onStopMemo != null) {
+                            RoundButton("Stop voice memo", border = accent, onClick = onStopMemo) {
+                                Box(Modifier.size(18.dp).background(accent, RoundedCornerShape(4.dp)))
+                            }
                         }
                         Spacer(Modifier.weight(1f))
                         Surface(
@@ -794,7 +942,7 @@ private fun SongPickerSheet(
     val colorScheme = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Rhythm.standard), verticalAlignment = Alignment.CenterVertically) {
-            Text("Send to song", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("Send to Song", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = DesignTokens.Rhythm.standard, vertical = DesignTokens.Spacing.sm)) {

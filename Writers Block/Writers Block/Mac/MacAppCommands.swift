@@ -7,6 +7,7 @@ struct MacAppCommands: Commands {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var workspace: MacWorkspaceModel
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(EditorFontScale.storageKey) private var editorFontSize = Double(EditorFontScale.defaultSize)
 
     var body: some Commands {
         let state = MacCommandState(viewModel: viewModel, workspace: workspace)
@@ -23,6 +24,11 @@ struct MacAppCommands: Commands {
                 OneLinerRouter.shared.request(.type)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Record One Liner") {
+                showEditorWindow()
+                OneLinerRouter.shared.request(.record)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .saveItem) {
             // Replacing this group drops the system Close, so it is put back: the same
@@ -64,18 +70,44 @@ struct MacAppCommands: Commands {
             .keyboardShortcut("0", modifiers: [.command, .option])
             .disabled(!state.songOpen)
             Divider()
-            Toggle("Color Rhymes", isOn: Binding(
+            Toggle("Rhyme Families", isOn: Binding(
                 get: { viewModel.isRhymeHighlightEnabled },
                 set: { viewModel.saveIsRhymeHighlightEnabled($0) }
             ))
             .disabled(!state.songOpen)
-            Toggle("Underline Syllables", isOn: Binding(
+            Toggle("Syllable Guide", isOn: Binding(
                 get: { viewModel.isSyllableColoringEnabled },
                 set: { viewModel.saveIsSyllableColoringEnabled($0) }
             ))
             .disabled(!state.songOpen)
+            // Not ⌥⌘F, the Edit › Find menu's Find and Replace.
             Toggle("Focus", isOn: $workspace.isFocusMode)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
+            Divider()
+            Button("Bigger Text") { EditorFontScale.zoomIn() }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) >= EditorFontScale.maxSize)
+            Button("Smaller Text") { EditorFontScale.zoomOut() }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) <= EditorFontScale.minSize)
+            Button("Actual Size") { EditorFontScale.reset() }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(!state.songOpen || CGFloat(editorFontSize) == EditorFontScale.defaultSize)
+            Divider()
+            // The sidebar's pages, in its order.
+            Button("Song") { show(.editor) }
+                .keyboardShortcut("1")
+            Button("One Liners") {
+                showEditorWindow()
+                // The sidebar's path: One Liners opens on the writer's instant capture.
+                if workspace.detail != .oneLiners { OneLinerRouter.shared.request(.open) }
+            }
+            .keyboardShortcut("2")
+            Button("Recordings") { show(.recordings) }
+                .keyboardShortcut("3")
+            Button("Trash") { show(.trash) }
+                .keyboardShortcut("4")
             Divider()
         }
 
@@ -101,16 +133,60 @@ struct MacAppCommands: Commands {
             Button("Word Inspector") { viewModel.openInspectorForSelection() }
                 .keyboardShortcut("i", modifiers: [.command, .control])
                 .disabled(!state.canInspectWord)
-            Button("Notebook") { viewModel.showNotebook = true }
+            // The iOS song menu's: the selected lines go to the Song Notebook.
+            Button("Keep Selection") { viewModel.keepAlternate(viewModel.selectedLyrics) }
+                .disabled(!state.canKeepSelection)
+            Divider()
+            Button("Song Notebook") { viewModel.showNotebook = true }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 .disabled(!state.songOpen)
-            Button("Recordings") { workspace.showRecordings(for: viewModel) }
+            Button("Song Recordings") { workspace.showRecordings(for: viewModel) }
                 .disabled(!state.songOpen)
             MacStopRecordingCommand(voiceMemoService: viewModel.voiceMemoService)
         }
     }
 
+    private func show(_ detail: MacWorkspaceModel.Detail) {
+        showEditorWindow()
+        workspace.detail = detail
+    }
+
     private func showEditorWindow() {
         MacEditorWindow.bringForward(openWindow: openWindow)
+    }
+}
+#else
+import SwiftUI
+
+struct EditorCommands: Commands {
+    @ObservedObject var viewModel: EditorViewModel
+    @FocusedValue(\.unblockAction) private var suggest
+    @FocusedValue(\.focusModeAction) private var focus
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Song") { viewModel.newProject() }.keyboardShortcut("n")
+            Button("New One Liner") { OneLinerRouter.shared.request(.type) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Record One Liner") { OneLinerRouter.shared.request(.record) }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+        CommandMenu("Song") {
+            Button("Focus") { focus?.perform() }
+                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(focus == nil)
+            Button("Song Notebook") { viewModel.showNotebook = true }
+                .keyboardShortcut("b", modifiers: [.command, .shift]).disabled(focus == nil)
+            Button("Suggest Next Line") { suggest?.perform() }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(suggest == nil || viewModel.lyrics.isEmpty || viewModel.isLoading)
+            Button("Word Inspector") { viewModel.openInspectorForSelection() }
+                .keyboardShortcut("i", modifiers: [.command, .control])
+                .disabled(focus == nil || viewModel.singleWordSelection == nil)
+            Divider()
+            Button("Bigger Text") { EditorFontScale.zoomIn() }.keyboardShortcut("+")
+            Button("Smaller Text") { EditorFontScale.zoomOut() }.keyboardShortcut("-")
+            Button("Actual Size") { EditorFontScale.reset() }.keyboardShortcut("0")
+        }
     }
 }
 #endif

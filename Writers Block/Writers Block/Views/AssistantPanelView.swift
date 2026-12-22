@@ -19,6 +19,9 @@ struct AssistantPanelView: View {
     /// or the keyboard while it is up. The compact sheet ignores the safe
     /// area, so its host has to pass this in; the inline column leaves it 0.
     var bottomInset: CGFloat = 0
+    /// Optional sheet grabber pinned above the Assistant title inside the
+    /// frosted header so scrolled content blurs beneath both.
+    var topHandle: AnyView? = nil
     var onDismiss: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
@@ -38,12 +41,14 @@ struct AssistantPanelView: View {
         }
         .task {
             while !Task.isCancelled {
-                readiness = LocalReadiness.current()
+                let next = LocalReadiness.current()
+                if next != readiness { readiness = next }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
         .sheet(isPresented: $showModelSetup) {
-            SettingsView()
+            // Model setup lands on AI & Models, with the hub one Back away.
+            SettingsView(initialDestination: .aiModels)
         }
         .sheet(item: $activeHelp) { help in
             FeatureHelpSheet(help: help)
@@ -63,25 +68,28 @@ struct AssistantPanelView: View {
     }
 
     private func sheetContent(rhymeContext: RhymeContext) -> some View {
-        VStack(spacing: 0) {
-            // A plain title row rather than a navigation bar: the bar added a
-            // second band of top chrome under the drag handle.
-            HStack {
-                Text("Assistant")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-
-                if let onDismiss {
-                    closeButton(label: "Close Assistant", identifier: "closeAssistantButton", action: onDismiss)
+        panelScrollView(rhymeContext: rhymeContext) {
+            VStack(spacing: 0) {
+                if let topHandle {
+                    topHandle
                 }
-            }
-            .padding(.leading, RhymeAITokens.Rhythm.section)
-            .padding(.trailing, RhymeAITokens.Rhythm.tight)
-            .frame(minHeight: RhymeAITokens.Touch.minimum)
-            .overlay(Divider(), alignment: .bottom)
+                // A plain title row rather than a navigation bar: the bar added a
+                // second band of top chrome under the drag handle.
+                HStack {
+                    Text("Assistant")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
 
-            panelScrollView(rhymeContext: rhymeContext)
+                    if let onDismiss {
+                        closeButton(label: "Close Assistant", identifier: "closeAssistantButton", action: onDismiss)
+                    }
+                }
+                .padding(.leading, RhymeAITokens.Rhythm.section)
+                .padding(.trailing, RhymeAITokens.Rhythm.tight)
+                .frame(minHeight: RhymeAITokens.Touch.minimum)
+            }
+            .frostedBarSurface()
         }
         .background {
             AppWritingBackground()
@@ -89,7 +97,7 @@ struct AssistantPanelView: View {
     }
 
     private func inlineContent(rhymeContext: RhymeContext) -> some View {
-        VStack(spacing: 0) {
+        panelScrollView(rhymeContext: rhymeContext) {
             HStack {
                 // The icon gives way at accessibility sizes so the word
                 // "Assistant" keeps one line in the 380pt column.
@@ -113,11 +121,8 @@ struct AssistantPanelView: View {
             .padding(.vertical, RhymeAITokens.Spacing.xs)
             .padding(.leading, RhymeAITokens.Rhythm.section)
             .padding(.trailing, RhymeAITokens.Rhythm.tight)
-            // Flat on the canvas like the editor top bar: a bordered surface
-            // here drew a box beside the column divider and under the status bar.
-            .overlay(Divider(), alignment: .bottom)
-
-            panelScrollView(rhymeContext: rhymeContext)
+            // Frosted over scrolled controls, flat against the column divider.
+            .frostedBarSurface()
         }
         .background {
             AppWritingBackground()
@@ -136,20 +141,28 @@ struct AssistantPanelView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func panelScrollView(rhymeContext: RhymeContext) -> some View {
-        ScrollViewReader { scroll in
-            // The primary action stays reachable below the scrolling controls.
-            // The scroll view ends at the bar rather than running under it, so
-            // the last content is never hidden and nothing sits behind the
-            // button where a tap or VoiceOver focus could land on it.
-            VStack(spacing: 0) {
-                ScrollView {
-                    panelControls(rhymeContext: rhymeContext)
-                        .padding(RhymeAITokens.Rhythm.section)
-                        .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
-                }
-                .accessibilityIdentifier("assistantScrollView")
-
+    private func panelScrollView<TopHeader: View>(
+        rhymeContext: RhymeContext,
+        @ViewBuilder topHeader: () -> TopHeader
+    ) -> some View {
+        let headerView = topHeader()
+        return ScrollViewReader { scroll in
+            // Safe-area insets let scrolled content blur under both pinned bars
+            // and give the final item enough space to clear the bottom bar at rest.
+            ScrollView {
+                panelControls(rhymeContext: rhymeContext)
+                    .padding(RhymeAITokens.Rhythm.section)
+                    .liquidGlassGroup(spacing: RhymeAITokens.Spacing.md)
+            }
+            #if os(macOS)
+            // Keep scrolled cards beneath the Assistant header instead of peeking above it into the toolbar.
+            .clipped()
+            #endif
+            .accessibilityIdentifier("assistantScrollView")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                headerView
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 suggestBar
             }
             // Results arrive below the controls, which can be off-screen now
@@ -157,28 +170,18 @@ struct AssistantPanelView: View {
             .onChange(of: viewModel.suggestions.isEmpty) { _, isEmpty in
                 if !isEmpty { revealResults(scroll) }
             }
-            #if os(macOS)
-            .onChange(of: viewModel.errorMessage) { _, error in
-                if error != nil { revealResults(scroll) }
-            }
-            #else
             // Only a failed request scrolls; other editor errors share
             // errorMessage and must not move the panel off its top.
             .onChange(of: viewModel.suggestionsFailed) { _, failed in
                 if failed { revealResults(scroll) }
             }
-            #endif
         }
     }
 
-    /// iOS offers "Try again" only after a suggestions request failed; the Mac
-    /// keeps its rule of any error.
+    /// "Try again" only after a suggestions request failed: an export or save
+    /// error shares `errorMessage` but is no reason to ask for lines again.
     private var showsSuggestionsError: Bool {
-        #if os(macOS)
-        viewModel.errorMessage != nil
-        #else
         viewModel.suggestionsFailed
-        #endif
     }
 
     private func revealResults(_ scroll: ScrollViewProxy) {
@@ -261,8 +264,8 @@ struct AssistantPanelView: View {
         .padding(.horizontal, RhymeAITokens.Rhythm.section)
         .padding(.top, RhymeAITokens.Rhythm.tight)
         .padding(.bottom, RhymeAITokens.Rhythm.tight + bottomInset)
-        .background(appearance.palette.canvas)
-        .overlay(Divider(), alignment: .top)
+        .contentShape(Rectangle())
+        .frostedBarSurface(edge: .bottom)
         .rhymeAnimation(RhymeAITokens.Motion.state, value: bottomInset)
     }
 
@@ -270,12 +273,7 @@ struct AssistantPanelView: View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.section) {
             // MARK: - Context & Theme
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
-                HStack(spacing: RhymeAITokens.Rhythm.tight) {
-                    Label("Context & Theme", systemImage: "pencil")
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    helpButton(.contextTheme)
-                }
+                featureHelpLabel("Context & Theme", help: .contextTheme)
 
                 TextField("What is this song about?", text: $viewModel.theme, axis: .vertical)
                     .lineLimit(3...6)
@@ -283,9 +281,7 @@ struct AssistantPanelView: View {
                     .padding(RhymeAITokens.Rhythm.related)
                     .liquidGlassSurface(
                         cornerRadius: RhymeAITokens.Radius.md,
-                        tint: .white.opacity(0.04),
-                        interactive: true,
-                        fallbackOpacity: 0.06
+                        interactive: true
                     )
             }
 
@@ -294,23 +290,19 @@ struct AssistantPanelView: View {
             // MARK: - Target Line
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                 labelRowLayout {
-                    HStack {
-                        Label("Target Line", systemImage: "text.alignleft")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(appearance.palette.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                        helpButton(.targetLine)
-                    }
+                    featureHelpLabel("Target Line", help: .targetLine)
 
                     if !stacksLabelRows { Spacer() }
 
                     if let targetLine = rhymeContext.targetLine {
-                        Text("\(SyllableCounter.countText(targetLine)) syl")
+                        let syllables = SyllableCounter.countText(targetLine)
+                        Text(syllableCountBadgeText(syllables))
                             .font(.caption.monospaced())
                             .foregroundStyle(appearance.palette.secondaryInk)
                             .padding(.horizontal, RhymeAITokens.Rhythm.tight)
                             .padding(.vertical, RhymeAITokens.Rhythm.tight)
                             .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xs, fallbackOpacity: 0.08)
+                            .accessibilityLabel(syllableCountAccessibilityLabel(syllables))
                     }
                 }
 
@@ -328,7 +320,7 @@ struct AssistantPanelView: View {
                                 : AttributedString("\"\(targetLine)\""))
                                 .font(.system(.body, design: .serif))
                                 .italic()
-                                .foregroundStyle(.primary.opacity(0.9))
+                                .foregroundStyle(appearance.palette.primaryInk)
 
                             if viewModel.isStressPreviewEnabled {
                                 stressDisclosure(for: targetLine)
@@ -343,7 +335,7 @@ struct AssistantPanelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(RhymeAITokens.Rhythm.standard)
-                .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.sm, tint: .white.opacity(0.03), fallbackOpacity: 0.05)
+                .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.sm)
             }
 
             // MARK: - Rhyme Options
@@ -352,36 +344,37 @@ struct AssistantPanelView: View {
             // current tuning visible while collapsed.
             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
                 Button {
-                    withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
+                    // Opening settles from the header on the 420ms spring;
+                    // closing is a crisp 160ms dismissal.
+                    withRhymeAnimation(
+                        rhymeOptionsExpanded ? RhymeAITokens.Motion.dismiss : RhymeAITokens.Motion.settle,
+                        reduceMotion: reduceMotion
+                    ) {
                         rhymeOptionsExpanded.toggle()
                     }
                 } label: {
                     HStack(spacing: RhymeAITokens.Rhythm.related) {
                         let title = Text("Rhyme Options")
-                            .font(.subheadline.weight(.medium))
+                            .font(Self.sectionHeadingFont)
                             .foregroundStyle(appearance.palette.secondaryInk)
-                        let summary = Text("\(viewModel.rhymeScheme.label) \u{00b7} \(viewModel.rhymeType.shortName) \u{00b7} \(viewModel.rhymeComplexity.label)")
+                        // Non-breaking spaces keep each middot with the word
+                        // before it, so a wrapped summary never starts with one.
+                        let summary = Text("\(viewModel.rhymeScheme.label)\u{00a0}\u{00b7} \(viewModel.rhymeType.shortName)\u{00a0}\u{00b7} \(viewModel.rhymeComplexity.label)")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(appearance.palette.action)
-                        if dynamicTypeSize.isAccessibilitySize {
-                            // Too wide for one row: stack and let both wrap.
+                        // One row when title and summary both fit whole;
+                        // otherwise the summary stacks under the title.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: RhymeAITokens.Rhythm.related) {
+                                title
+                                Spacer(minLength: 0)
+                                summary
+                            }
                             VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.tight) {
                                 title
                                 summary
                             }
-                            Spacer(minLength: 0)
-                        } else if !isInline {
-                            // The compact sheet keeps its original row.
-                            title
-                            Spacer()
-                            summary
-                        } else {
-                            // One row; the summary keeps priority, and either
-                            // wraps between words rather than being cut off.
-                            title
-                            Spacer(minLength: 0)
-                            summary
-                                .layoutPriority(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
@@ -395,6 +388,7 @@ struct AssistantPanelView: View {
                 .accessibilityLabel(rhymeOptionsExpanded ? "Collapse rhyme options" : "Expand rhyme options")
 
                 if rhymeOptionsExpanded {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
                 // MARK: - Rhyme Scheme
                 VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                     labelRowLayout {
@@ -419,9 +413,7 @@ struct AssistantPanelView: View {
                             .frame(minHeight: RhymeAITokens.Touch.minimum)
                             .liquidGlassSurface(
                                 cornerRadius: RhymeAITokens.Radius.md,
-                                tint: .white.opacity(0.04),
-                                interactive: true,
-                                fallbackOpacity: 0.06
+                                interactive: true
                             )
                             .onChange(of: viewModel.customRhymeScheme) { _, newValue in
                                 viewModel.customRhymeScheme = newValue.uppercased().filter { $0.isLetter }
@@ -467,7 +459,12 @@ struct AssistantPanelView: View {
                         .font(.caption)
                         .foregroundStyle(appearance.palette.secondaryInk)
                 }
-
+                }
+                // Drops 13pt out of the header as it fades in; leaves by fading.
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: -RhymeAITokens.Rhythm.related)),
+                    removal: .opacity
+                ))
                 }
 
                 // Visual stanza display stays visible: it is feedback on the
@@ -484,32 +481,38 @@ struct AssistantPanelView: View {
             // user can adjust tempo while editing without leaving the assistant.
             // Visible only when Beat Grid is enabled (controlled in Settings).
             if viewModel.isBeatGridEnabled {
-                BeatGridTempoControl(bpm: $viewModel.beatGridBpm)
+                VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
+                    featureHelpLabel("Beat Grid", help: .beatGrid)
+                        .accessibilityAddTraits(.isHeader)
 
-                if !viewModel.lyrics.isEmpty {
-                    BeatGridPreviewView(lyrics: viewModel.lyrics, bpm: viewModel.beatGridBpm)
+                    BeatGridTempoControl(bpm: $viewModel.beatGridBpm)
+
+                    if !viewModel.lyrics.isEmpty {
+                        BeatGridPreviewView(lyrics: viewModel.lyrics, bpm: viewModel.beatGridBpm)
+                    }
                 }
             }
 
             if viewModel.selectedProvider == .local {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
-                    Label(localStatusTitle, systemImage: "desktopcomputer")
-                        .font(.subheadline.weight(.semibold))
+                    // Settings' on-device glyph: an iPhone on iOS, the desktop on the Mac.
+                    Label(localStatusTitle, systemImage: SettingsLocalModelSection.onDeviceGlyph)
+                        .font(Self.sectionHeadingFont)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                     Text(readiness.detail).font(.caption).foregroundStyle(appearance.palette.secondaryInk)
-                    // Bordered like the panel's other secondary actions: as plain
-                    // text in the ink-coloured tint it read as a caption.
-                    Button("Local model setup") {
+                    // A secondary action surface: as plain text in the ink-coloured
+                    // tint it read as a caption.
+                    Button {
                         #if os(macOS)
                         // The Mac shows Settings in its own window, on the tab for the model.
-                        UserDefaults.standard.set("ai", forKey: "macSettingsTab")
-                        viewModel.showSettingsSheet = true
+                        viewModel.openSettings(destination: .aiModels)
                         #else
                         showModelSetup = true
                         #endif
+                    } label: {
+                        secondaryActionLabel("Local model setup", ink: appearance.palette.primaryInk)
                     }
-                        .buttonStyle(.bordered)
-                        .tint(appearance.palette.action)
-                        .frame(minHeight: RhymeAITokens.Touch.minimum)
+                    .secondaryActionButtonStyle(tint: appearance.palette.action)
                 }
                 .accessibilityIdentifier("localAIReadiness")
             }
@@ -524,23 +527,36 @@ struct AssistantPanelView: View {
                         .font(.caption)
                         .foregroundStyle(appearance.palette.error)
 
-                    Button(recoveryAction == .openSettings ? "Open Settings" : recoveryAction == .setUpModel ? "Set up model" : "Retry") {
+                    Button {
                         switch recoveryAction {
                         case .openSettings:
+                            #if os(macOS)
+                            // An API key or cloud provider: the Settings window opens on its tab.
+                            MacSettingsTab.select(.ai)
+                            #endif
                             if let onOpenSettings {
                                 onOpenSettings()
                             } else {
-                                viewModel.showSettingsSheet = true
+                                viewModel.openSettings(destination: .aiModels)
                             }
                         case .setUpModel:
+                            #if os(macOS)
+                            // As "Local model setup": the Mac's Settings tabs have no Done in a
+                            // sheet, so the Settings window opens on the tab for the model.
+                            viewModel.openSettings(destination: .aiModels)
+                            #else
                             showModelSetup = true
+                            #endif
                         case .retry:
                             viewModel.getSuggestions()
                         }
+                    } label: {
+                        secondaryActionLabel(
+                            recoveryAction == .openSettings ? "Open Settings" : recoveryAction == .setUpModel ? "Set up model" : "Retry",
+                            ink: recoveryAction == .retry ? appearance.palette.error : appearance.palette.primaryInk
+                        )
                     }
-                    .buttonStyle(.bordered)
-                    .tint(recoveryAction == .retry ? appearance.palette.error : appearance.palette.action)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
+                    .secondaryActionButtonStyle(tint: recoveryAction == .retry ? appearance.palette.error : appearance.palette.action)
                 }
                 .padding(RhymeAITokens.Rhythm.standard)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -566,8 +582,9 @@ struct AssistantPanelView: View {
                     VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                         HStack(alignment: .firstTextBaseline, spacing: RhymeAITokens.Rhythm.related) {
                             Text("Suggestions")
-                                .font(.subheadline.weight(.medium))
+                                .font(Self.sectionHeadingFont)
                                 .foregroundStyle(appearance.palette.secondaryInk)
+                                .accessibilityAddTraits(.isHeader)
 
                             if viewModel.isLoading {
                                 Text("Writing…")
@@ -665,10 +682,31 @@ struct AssistantPanelView: View {
         }
     }
 
+    /// The one heading style for every assistant section: no decorative icon,
+    /// secondary ink, so the controls below carry the weight.
+    static let sectionHeadingFont: Font = .subheadline.weight(.medium)
+
+    /// iOS draws secondary actions as an outlined capsule on the panel's
+    /// surfaces; the Mac keeps its system bordered button.
+    @ViewBuilder
+    private func secondaryActionLabel(_ title: String, ink: Color) -> some View {
+        #if os(iOS)
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+            .frame(minHeight: RhymeAITokens.Touch.minimum)
+            .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.pill, interactive: true)
+        #else
+        Text(title)
+            .frame(minHeight: RhymeAITokens.Touch.minimum)
+        #endif
+    }
+
     private func featureHelpLabel(
         _ text: String,
         help: FeatureHelp,
-        font: Font = .subheadline.weight(.medium),
+        font: Font = AssistantPanelView.sectionHeadingFont,
         color: Color? = nil
     ) -> some View {
         HStack(spacing: RhymeAITokens.Rhythm.tight) {
@@ -789,4 +827,15 @@ private struct InkBurstView: View {
 #Preview {
     AssistantPanelView()
         .environmentObject(EditorViewModel())
+}
+
+private extension View {
+    @ViewBuilder
+    func secondaryActionButtonStyle(tint: Color) -> some View {
+        #if os(iOS)
+        buttonStyle(.rhymePress)
+        #else
+        buttonStyle(.bordered).tint(tint)
+        #endif
+    }
 }

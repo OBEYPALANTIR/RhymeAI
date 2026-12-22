@@ -67,14 +67,9 @@ final class AccessibilityAuditUITests: XCTestCase {
     func testTrashScreenPassesAudit() throws {
         let app = launch(["--ui-test-seed-trash-song"])
         openDrawer(app)
-        app.buttons["Move UI Trash Song to Trash"].tap()
-        let openTrash = app.buttons["Open Trash Bin"]
-        // Trashing the open song can close the drawer; reopen it if so.
-        if !openTrash.waitForExistence(timeout: 3) {
-            openDrawer(app)
-        }
-        XCTAssertTrue(waitUntilHittable(openTrash, timeout: 8))
-        openTrash.tap()
+        app.trashLibrarySong(titled: "UI Trash Song")
+        app.openLibraryOptions()
+        app.buttons["Trash"].tap()
         XCTAssertTrue(app.buttons["Back to songs"].waitForExistence(timeout: 5))
         // Audit the list, not the empty state the screen shows until the
         // trashed song arrives.
@@ -95,7 +90,8 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = launch(["--ui-test-seed-prosody-song"])
         hideInlineAssistant(app)
         openSettings(app)
-        app.buttons["Editor"].tap()
+        app.buttons["settingsHubEditorRow"].tap()
+        XCTAssertTrue(app.navigationBars["Editor & Analysis"].waitForExistence(timeout: 5))
         audit(app, "settings-editor", unattributableText: [834: 0...0, 1192: 1...1])
     }
 
@@ -117,6 +113,7 @@ final class AccessibilityAuditUITests: XCTestCase {
     @MainActor
     func testWordInspectorPassesAudit() throws {
         let app = launch()
+        app.revealLibraryActions()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Song")).firstMatch.tap()
         let editor = app.textViews["lyricsEditor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -129,7 +126,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         let lookUp = app.buttons["Look up word"]
         XCTAssertTrue(lookUp.waitForExistence(timeout: 5))
         lookUp.tap()
-        XCTAssertTrue(app.staticTexts["Word inspector"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Word Inspector"].waitForExistence(timeout: 5))
         // The rhyme chips load off the main thread; audit the finished sheet.
         XCTAssertTrue(app.buttons["wolfe"].waitForExistence(timeout: 20))
         audit(app, "word-inspector", unattributableText: [834: 2...2, 1192: 22...23])

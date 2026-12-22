@@ -13,7 +13,7 @@ struct ExportSheet: View {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
                     Text("Pick a format. Save anywhere — Drive, Files, local — via the system picker.")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.palette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, RhymeAITokens.Spacing.xxs)
 
@@ -21,28 +21,31 @@ struct ExportSheet: View {
                         Button {
                             onPick(format)
                         } label: {
-                            HStack(spacing: 12) {
+                            // The Templates card: the same icon tile, padding and radius.
+                            HStack(spacing: RhymeAITokens.Spacing.lg) {
                                 Image(systemName: format.iconSystemName)
+                                    .font(.title2)
                                     .foregroundStyle(appearance.palette.action)
-                                    .frame(width: 36, height: 36)
-                                    .liquidGlassSurface(cornerRadius: 8)
-                                VStack(alignment: .leading, spacing: 2) {
+                                    .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+                                    .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.md)
+                                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                                     Text(format.label)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .font(.headline)
+                                        .foregroundStyle(appearance.palette.primaryInk)
                                     Text(format.description)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(appearance.palette.secondaryInk)
                                 }
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 Image(systemName: "chevron.right")
-                                    .foregroundStyle(.tertiary)
+                                    .font(.caption)
+                                    .foregroundStyle(appearance.palette.secondaryInk)
                             }
-                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                            .padding(.vertical, RhymeAITokens.Spacing.sm)
-                            .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.md)
+                            .padding(RhymeAITokens.Spacing.lg)
+                            .frame(minHeight: RhymeAITokens.Touch.minimum)
+                            .surfaceLevel(.raised, cornerRadius: RhymeAITokens.Radius.lg)
                         }
                         .buttonStyle(.rhymePress)
                     }

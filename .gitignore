@@ -17,6 +17,7 @@ android/app/build/
 android/local.properties
 android/keystore.properties
 android/.gradle/
+android/.kotlin/
 *.jks
 *.keystore
 
@@ -54,3 +55,7 @@ finetune/train/out/
 
 # graphify knowledge-graph output (see /graphify); regenerable, never committed
 graphify-out/
+
+# Local-only Libraries.dev VoicePositionKit and model (Model License — never commit to public repo)
+Writers Block/VoicePositionBridge/LocalVendor/
+Writers Block/Writers Block/Resources/VoicePosition.mfxl

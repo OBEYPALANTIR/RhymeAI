@@ -40,6 +40,7 @@ final class LyricsUITextView: UITextView {
 }
 
 struct LyricsTextView: UIViewRepresentable {
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
     @Environment(\.appAppearanceStyle) private var appearance
 
     @Binding var text: String
@@ -54,7 +55,7 @@ struct LyricsTextView: UIViewRepresentable {
     var rhymeHighlightEnabled: Bool = false
     var syllableColoringEnabled: Bool = false
     var isEditable: Bool = true
-    var placeholder: String = "Start writing your lyrics here..."
+    var placeholder: String = "Start writing your lyrics here\u{2026}"
     /// The writing column is re-created for each song open (its cross-fade);
     /// a focused editor stays focused across it, as the one text view did before.
     var resumesEditingOnCreate: Bool = false
@@ -80,6 +81,10 @@ struct LyricsTextView: UIViewRepresentable {
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.lastFontSize != fontSize {
+            context.coordinator.lastFontSize = fontSize
+            context.coordinator.updateTypography(textView)
+        }
         let currentRenderedText = renderedText
         let textChanged = context.coordinator.shouldApplyText(currentRenderedText) && textView.text != currentRenderedText
         if textChanged {
@@ -117,7 +122,8 @@ struct LyricsTextView: UIViewRepresentable {
         }
         if context.coordinator.shouldUpdateRewriteHighlight(
             textChanged: textChanged,
-            highlight: activeHighlight
+            highlight: activeHighlight,
+            appearance: appearance
         ) {
             context.coordinator.updateRewriteHighlight(
                 textView,
@@ -151,7 +157,7 @@ struct LyricsTextView: UIViewRepresentable {
 
     static func lyricsFont(for contentSizeCategory: UIContentSizeCategory) -> UIFont {
         UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: UIFont.systemFont(ofSize: 16, weight: .regular),
+            for: UIFont.systemFont(ofSize: EditorFontScale.currentSize, weight: .regular),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         )
     }
@@ -181,9 +187,12 @@ struct LyricsTextView: UIViewRepresentable {
             _ isDark: Bool
         ) async -> [LyricsColorSpan]
 
+        var lastFontSize = Double(EditorFontScale.currentSize)
         var parent: LyricsTextView
         private var placeholderLabel: UILabel?
         private var rewriteHighlightView: RewriteHighlightOverlayView?
+        /// Above the text, so the Punch Up plasma can consume the selected word.
+        private(set) var punchUpPlasmaView: PunchUpPlasmaOverlayView?
         private weak var textView: UITextView?
         private var isObservingKeyboard = false
         private var keyboardFrameInScreen: CGRect = .zero
@@ -194,6 +203,7 @@ struct LyricsTextView: UIViewRepresentable {
         private var lastPlaceholderAppearance: AppAppearanceStyle?
         private var lastPlaceholder: String?
         private var lastRewriteHighlight: LyricsRewriteHighlight?
+        private var lastRewriteHighlightAppearance: AppAppearanceStyle?
         private var lastSelection: NSRange?
         private var lastRequestedText: String?
         private var lastPublishedText: String?
@@ -248,7 +258,9 @@ struct LyricsTextView: UIViewRepresentable {
                 view.backgroundColor = .clear
                 view.isUserInteractionEnabled = false
                 view.translatesAutoresizingMaskIntoConstraints = false
-                textView.addSubview(view)
+                // Behind the text container so the Gradient Floor loading glow never
+                // washes out the selected lyric glyphs.
+                textView.insertSubview(view, at: 0)
                 NSLayoutConstraint.activate([
                     view.topAnchor.constraint(equalTo: textView.topAnchor),
                     view.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
@@ -256,6 +268,19 @@ struct LyricsTextView: UIViewRepresentable {
                     view.bottomAnchor.constraint(equalTo: textView.bottomAnchor)
                 ])
                 rewriteHighlightView = view
+            }
+            if punchUpPlasmaView == nil {
+                let view = PunchUpPlasmaOverlayView()
+                view.translatesAutoresizingMaskIntoConstraints = false
+                // Above the text container: the plasma covers the word while it loads.
+                textView.addSubview(view)
+                NSLayoutConstraint.activate([
+                    view.topAnchor.constraint(equalTo: textView.topAnchor),
+                    view.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+                    view.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
+                    view.bottomAnchor.constraint(equalTo: textView.bottomAnchor)
+                ])
+                punchUpPlasmaView = view
             }
             if underlineView == nil {
                 let view = SyllableUnderlineView()
@@ -354,11 +379,15 @@ struct LyricsTextView: UIViewRepresentable {
 
         func shouldUpdateRewriteHighlight(
             textChanged: Bool,
-            highlight: LyricsRewriteHighlight?
+            highlight: LyricsRewriteHighlight?,
+            appearance: AppAppearanceStyle
         ) -> Bool {
-            let changed = textChanged || lastRewriteHighlight != highlight
+            let changed = textChanged
+                || lastRewriteHighlight != highlight
+                || lastRewriteHighlightAppearance != appearance
             clearedInsertionHighlight = LyricsTextView.fadesOnClear(previous: lastRewriteHighlight, next: highlight)
             lastRewriteHighlight = highlight
+            lastRewriteHighlightAppearance = appearance
             return changed
         }
 
@@ -466,6 +495,12 @@ struct LyricsTextView: UIViewRepresentable {
             defer { pendingColorEdit = nil }
             let text: String = textView.text
             guard let source = appliedColorText, let foreground = appliedForeground, source != text else { return }
+            guard !Self.skipsEditReconciliation(
+                appliedSpans: appliedColorSpans,
+                rhymeEnabled: parent.rhymeHighlightEnabled,
+                syllablesEnabled: parent.syllableColoringEnabled,
+                hasMarkedText: textView.markedTextRange != nil
+            ) else { return }
             let moved = Self.spansAfterEdit(appliedColorSpans, source: source, pending: pendingColorEdit, text: text)
             installColors(moved.spans, for: text, on: textView, foreground: foreground, movedSpans: moved.locations)
         }
@@ -577,17 +612,32 @@ struct LyricsTextView: UIViewRepresentable {
             guard let rewriteHighlightView else { return }
             guard let highlight, highlight.range.length > 0 else {
                 rewriteHighlightView.clear(animation: clearedInsertionHighlight ? animation : nil)
+                punchUpPlasmaView?.clear()
                 return
             }
 
             DispatchQueue.main.async { [weak textView, weak rewriteHighlightView] in
                 guard let textView, let rewriteHighlightView, self.lastRewriteHighlight == highlight else { return }
                 let rects = self.highlightRects(in: textView, range: highlight.range)
+                let palette = self.parent.appearance.palette
                 rewriteHighlightView.configure(
                     rects: rects,
-                    isLoading: highlight.isLoading,
-                    colors: RewriteHighlightColors.forHighlight(highlight, palette: self.parent.appearance.palette)
+                    // Punch Up swaps Gradient Floor for the plasma above the text.
+                    isLoading: highlight.isLoading && !highlight.isPunchUp,
+                    colors: RewriteHighlightColors.forHighlight(highlight, palette: palette)
                 )
+                if let plasma = self.punchUpPlasmaView {
+                    // The text view can add its own subviews later; keep the plasma on top.
+                    textView.bringSubviewToFront(plasma)
+                    plasma.configure(
+                        rects: rects,
+                        isLoading: highlight.isLoading,
+                        isPunchUp: highlight.isPunchUp,
+                        isError: highlight.isError,
+                        revealID: highlight.revealID,
+                        isDark: palette.isDark
+                    )
+                }
             }
         }
 
@@ -713,7 +763,7 @@ struct LyricsTextView: UIViewRepresentable {
                 - scrollView.adjustedContentInset.bottom
 
             guard isKeyboardVisible, let window = scrollView.window else {
-                return max(0, insetAdjustedHeight)
+                return max(0, insetAdjustedHeight - parent.bottomOverlayHeight)
             }
 
             let keyboardFrameInWindow = window.convert(keyboardFrameInScreen, from: nil)
@@ -745,6 +795,18 @@ final class RewriteHighlightOverlayView: UIView {
     private(set) var rects: [CGRect] = []
     private(set) var isLoading = false
     private(set) var colors: RewriteHighlightColors?
+    private(set) var progress: CGFloat = RewriteGradientFloorMotion.stableProgress
+
+    /// Injectable for deterministic Reduce Motion tests.
+    var reduceMotionProvider: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    /// True while a display link is actively advancing the Gradient Floor loop.
+    var isAnimatingFloor: Bool { displayLink != nil }
+
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var rectsDirtyBounds: CGRect = .null
 
     /// Counts configurations so a fade's completion never erases a highlight
     /// that replaced it meanwhile.
@@ -757,15 +819,60 @@ final class RewriteHighlightOverlayView: UIView {
         UIView.animate(animation, changes: changes, completion: completion)
     }
 
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncDisplayLink()
+                self?.invalidateHighlightBounds()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDisplayLink()
+    }
+
     func configure(rects: [CGRect], isLoading: Bool, colors: RewriteHighlightColors?) {
         // A new highlight cancels a fade in progress.
         generation += 1
         layer.removeAllAnimations()
         alpha = 1
+        let previousBounds = rectsDirtyBounds
+        let wasLoading = self.isLoading
         self.rects = rects
+        self.rectsDirtyBounds = rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -2, dy: -2)
         self.isLoading = isLoading
         self.colors = colors
-        setNeedsDisplay()
+        if !isLoading || !wasLoading {
+            progress = RewriteGradientFloorMotion.stableProgress
+        }
+        syncDisplayLink()
+        let combined = previousBounds.union(rectsDirtyBounds)
+        if combined.isNull {
+            setNeedsDisplay()
+        } else {
+            setNeedsDisplay(combined)
+        }
     }
 
     /// Clears the mark: in one frame, or, with the transaction's animation
@@ -776,6 +883,8 @@ final class RewriteHighlightOverlayView: UIView {
             configure(rects: [], isLoading: false, colors: nil)
             return
         }
+        isLoading = false
+        stopDisplayLink()
         generation += 1
         let fading = generation
         fadeDriver(animation, { [weak self] in
@@ -786,18 +895,234 @@ final class RewriteHighlightOverlayView: UIView {
         })
     }
 
+    private func syncDisplayLink() {
+        let shouldAnimate = isLoading && !rects.isEmpty && window != nil && !reduceMotionProvider()
+        if shouldAnimate {
+            guard displayLink == nil else { return }
+            lastTimestamp = nil
+            let proxy = WeakDisplayLinkProxy { [weak self] link in
+                self?.stepDisplayLink(link)
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            stopDisplayLink()
+            if isLoading {
+                progress = RewriteGradientFloorMotion.stableProgress
+            }
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = nil
+    }
+
+    private func invalidateHighlightBounds() {
+        if !rectsDirtyBounds.isNull {
+            setNeedsDisplay(rectsDirtyBounds)
+        }
+    }
+
+    private func stepDisplayLink(_ link: CADisplayLink) {
+        if let last = lastTimestamp {
+            let dt = min(max(link.timestamp - last, 0), 0.1)
+            progress = RewriteGradientFloorMotion.advancedProgress(from: progress, elapsed: dt)
+        }
+        lastTimestamp = link.timestamp
+        invalidateHighlightBounds()
+    }
+
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(), let colors, !rects.isEmpty else { return }
+        let intensity = RewriteGradientFloorMotion.intensity(isDark: colors.isDark, overlaysText: false)
+        RewriteGradientFloorRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            fill: colors.fill.cgColor,
+            stroke: colors.stroke.cgColor,
+            isLoading: isLoading,
+            progress: reduceMotionProvider() ? RewriteGradientFloorMotion.stableProgress : progress,
+            intensity: intensity
+        )
+    }
+}
 
-        context.setFillColor(colors.fill.cgColor)
-        context.setStrokeColor(colors.stroke.cgColor)
-        context.setLineWidth(1.0)
+/// Draws the Punch Up rainbow plasma above the lyric text: it engulfs the
+/// selected word while the rewrite loads and parts as the replacement emerges.
+/// It never takes touches, runs a display link only while the plasma moves, and
+/// clears at once on error, cancel, apply, or Focus mode. Reduce Motion shows a
+/// static tint while loading and reveals the word instantly.
+final class PunchUpPlasmaOverlayView: UIView {
+    private(set) var rects: [CGRect] = []
+    private(set) var timeline = PunchUpPlasmaMotion.Timeline()
+    private(set) var isDark = false
 
-        for highlightRect in rects {
-            let path = UIBezierPath(roundedRect: highlightRect, cornerRadius: RhymeAITokens.Radius.xs)
-            context.addPath(path.cgPath)
-            context.drawPath(using: .fillStroke)
+    /// Injectable for deterministic Reduce Motion tests.
+    var reduceMotionProvider: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    /// True while a display link is advancing the plasma.
+    var isAnimating: Bool { displayLink != nil }
+
+    private var displayLink: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var dirtyBounds: CGRect = .null
+    private var lastApplied: (isLoading: Bool, isPunchUp: Bool, isError: Bool, revealID: Int)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reapply()
+            }
         }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        if let observer = reduceMotionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDisplayLink()
+    }
+
+    func configure(
+        rects: [CGRect],
+        isLoading: Bool,
+        isPunchUp: Bool,
+        isError: Bool,
+        revealID: Int,
+        isDark: Bool
+    ) {
+        let previousBounds = dirtyBounds
+        self.rects = rects
+        self.isDark = isDark
+        dirtyBounds = Self.dirtyBounds(of: rects)
+        lastApplied = (isLoading, isPunchUp, isError, revealID)
+        timeline.apply(
+            isLoading: isLoading,
+            isPunchUp: isPunchUp,
+            isError: isError,
+            revealID: revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncDisplayLink()
+        invalidate(previousBounds.union(dirtyBounds))
+    }
+
+    /// Drops the plasma in one frame and stops the display link.
+    func clear() {
+        let previousBounds = dirtyBounds
+        rects = []
+        dirtyBounds = .null
+        lastApplied = nil
+        timeline.reset()
+        stopDisplayLink()
+        invalidate(previousBounds)
+    }
+
+    private static func dirtyBounds(of rects: [CGRect]) -> CGRect {
+        let margin = PunchUpPlasmaMotion.wispOutset + 4
+        return rects.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin)
+    }
+
+    private func invalidate(_ bounds: CGRect) {
+        if bounds.isNull {
+            setNeedsDisplay()
+        } else {
+            setNeedsDisplay(bounds)
+        }
+    }
+
+    private func reapply() {
+        guard let applied = lastApplied else { return }
+        timeline.apply(
+            isLoading: applied.isLoading,
+            isPunchUp: applied.isPunchUp,
+            isError: applied.isError,
+            revealID: applied.revealID,
+            reduceMotion: reduceMotionProvider()
+        )
+        syncDisplayLink()
+        invalidate(dirtyBounds)
+    }
+
+    private func syncDisplayLink() {
+        if timeline.isAnimating, !rects.isEmpty, window != nil {
+            guard displayLink == nil else { return }
+            lastTimestamp = nil
+            let proxy = WeakDisplayLinkProxy { [weak self] link in
+                self?.step(link)
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            stopDisplayLink()
+        }
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = nil
+    }
+
+    private func step(_ link: CADisplayLink) {
+        if let last = lastTimestamp {
+            timeline.advance(by: min(max(link.timestamp - last, 0), 0.1))
+        }
+        lastTimestamp = link.timestamp
+        if !timeline.isAnimating {
+            // The emerge finished: draw the last (empty) frame and stop ticking.
+            stopDisplayLink()
+        }
+        invalidate(dirtyBounds)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext(), !rects.isEmpty, let frame = timeline.frame else { return }
+        PunchUpPlasmaRenderer.draw(
+            in: context,
+            rects: rects,
+            cornerRadius: RhymeAITokens.Radius.xs,
+            frame: frame,
+            isDark: isDark
+        )
+    }
+}
+
+private final class WeakDisplayLinkProxy: NSObject {
+    private let handler: @MainActor (CADisplayLink) -> Void
+
+    init(handler: @escaping @MainActor (CADisplayLink) -> Void) {
+        self.handler = handler
+    }
+
+    @objc @MainActor func tick(_ link: CADisplayLink) {
+        handler(link)
     }
 }
 

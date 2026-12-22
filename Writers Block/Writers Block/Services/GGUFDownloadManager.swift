@@ -288,6 +288,19 @@ enum GGUFModelStorage {
         directory.appendingPathComponent("\(option.fileName).\(option.sha256.prefix(16)).resume")
     }
 
+    /// A file under `option`'s name that cannot pass load-time validation, judged from
+    /// metadata alone: its size no longer matches the catalog entry, or its marker was
+    /// written for exactly this file and records another artifact's SHA-256.
+    nonisolated static func isStaleArtifact(
+        _ identity: GGUFModelFileIdentity,
+        of option: GGUFDownloadOption,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard identity.size == option.expectedBytes else { return true }
+        let marker = GGUFVerifiedArtifactStore.marker(fileName: option.fileName, defaults: defaults)
+        return marker.map { $0.describes(identity) && $0.sha256 != option.sha256 } ?? false
+    }
+
     /// Removes what a previous version of `option` left under the same name: an installed
     /// file whose size no longer matches the catalog entry, or whose marker records another
     /// artifact's SHA-256 (neither can pass load-time validation), and resume data keyed to
@@ -301,14 +314,11 @@ enum GGUFModelStorage {
         let fileManager = FileManager.default
         var freedBytes: Int64 = 0
         let installedURL = directory.appendingPathComponent(option.fileName)
-        if let identity = try? GGUFModelFileIdentity.read(at: installedURL.path) {
-            let marker = GGUFVerifiedArtifactStore.marker(fileName: option.fileName, defaults: defaults)
-            let markedAsOtherArtifact = marker.map { $0.describes(identity) && $0.sha256 != option.sha256 } ?? false
-            if identity.size != option.expectedBytes || markedAsOtherArtifact {
-                try fileManager.removeItem(at: installedURL)
-                GGUFVerifiedArtifactStore.remove(fileName: option.fileName, defaults: defaults)
-                freedBytes += identity.size
-            }
+        if let identity = try? GGUFModelFileIdentity.read(at: installedURL.path),
+           isStaleArtifact(identity, of: option, defaults: defaults) {
+            try fileManager.removeItem(at: installedURL)
+            GGUFVerifiedArtifactStore.remove(fileName: option.fileName, defaults: defaults)
+            freedBytes += identity.size
         }
         let currentResumeName = resumeDataURL(for: option, in: directory).lastPathComponent
         for url in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
@@ -646,13 +656,44 @@ final class GGUFDownloadManager: NSObject, ObservableObject {
     /// resident, so a load, a generation or a download publishing the same name (also on
     /// that path) finishes before the file goes.
     func delete(_ option: GGUFDownloadOption) async {
-        guard activeDownloadID != option.id, !isRestoringDownloads, !isVerifying, deletingModelFileName == nil else { return }
-        deletingModelFileName = option.fileName
+        guard activeDownloadID != option.id else { return }
+        let defaults = SendableDefaults(value: defaults)
+        let deletedFileNames = self.deletedFileNames
+        await deleteModel(fileName: option.fileName, title: option.title) { directory in
+            try GGUFModelStorage.removeArtifacts(for: option, in: directory, defaults: defaults.value)
+            deletedFileNames.insert(option.fileName)
+        }
+    }
+
+    func deleteCustom(_ model: GGUFCustomModel) async {
+        let fileName = model.fileName
+        guard fileName.hasPrefix("custom-"), fileName.hasSuffix(".gguf"),
+              URL(fileURLWithPath: fileName).lastPathComponent == fileName,
+              GGUFCustomModelRegistry.contains(fileName: fileName, defaults: defaults) else { return }
+        let defaults = SendableDefaults(value: defaults)
+        await deleteModel(fileName: fileName, title: model.displayName) { directory in
+            // Remove the import staging file first so a cleanup failure can preserve the model.
+            for name in ["\(fileName).import", fileName] {
+                let url = directory.appendingPathComponent(name)
+                if GGUFModelStorage.isRegularFile(url) { try FileManager.default.removeItem(at: url) }
+            }
+            let remaining = GGUFCustomModelRegistry.models(defaults: defaults.value).filter { $0.fileName != fileName }
+            GGUFCustomModelRegistry.save(remaining, defaults: defaults.value)
+        }
+    }
+
+    private func deleteModel(
+        fileName: String,
+        title: String,
+        remove: @escaping @Sendable (URL) throws -> Void
+    ) async {
+        guard !isRestoringDownloads, !isVerifying, deletingModelFileName == nil else { return }
+        deletingModelFileName = fileName
         defer { deletingModelFileName = nil }
         // Cleared before the file goes, so a request racing the delete cannot resolve to it.
         // The persisted name can differ from the shown one when a stale file lost its spot.
-        let wasSelected = selectedModelFileName == option.fileName
-            || GGUFModelSelection.currentFileName(defaults: defaults) == option.fileName
+        let wasSelected = selectedModelFileName == fileName
+            || GGUFModelSelection.currentFileName(defaults: defaults) == fileName
         if wasSelected {
             modelChoiceRevision += 1
             GGUFModelSelection.clearExplicitly(defaults: defaults)
@@ -660,20 +701,17 @@ final class GGUFDownloadManager: NSObject, ObservableObject {
         }
         do {
             let directory = try modelsDirectory(create: false)
-            let defaults = SendableDefaults(value: defaults)
-            let deletedFileNames = self.deletedFileNames
-            try await AIService.ggufRunner.withExclusiveAccess(toModelFile: option.fileName) {
-                try GGUFModelStorage.removeArtifacts(for: option, in: directory, defaults: defaults.value)
-                deletedFileNames.insert(option.fileName)
+            try await AIService.ggufRunner.withExclusiveAccess(toModelFile: fileName) {
+                try remove(directory)
             }
-            statusMessage = "\(option.title) deleted."
+            statusMessage = "\(title) deleted."
             errorMessage = nil
         } catch {
             if wasSelected, let directory = try? modelsDirectory(create: false),
-               FileManager.default.fileExists(atPath: directory.appendingPathComponent(option.fileName).path) {
-                GGUFModelSelection.save(fileName: option.fileName, defaults: defaults)
+               FileManager.default.fileExists(atPath: directory.appendingPathComponent(fileName).path) {
+                GGUFModelSelection.save(fileName: fileName, defaults: defaults)
             }
-            errorMessage = "Could not delete \(option.title): \(error.localizedDescription)"
+            errorMessage = "Could not delete \(title): \(error.localizedDescription)"
         }
         refreshInstalledModels()
     }
@@ -747,7 +785,7 @@ final class GGUFDownloadManager: NSObject, ObservableObject {
             let model = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
-            GGUFCustomModelRegistry.register(model)
+            GGUFCustomModelRegistry.register(model, defaults: defaults)
             isVerifying = false
             refreshInstalledModels()
             return selectCustom(model)

@@ -24,17 +24,17 @@ struct TemplatesView: View {
                                 VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
                                     Text(template.name)
                                         .font(.headline)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(appearance.palette.primaryInk)
                                     Text(template.theme)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(appearance.palette.secondaryInk)
                                 }
 
                                 Spacer()
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary.opacity(0.5))
+                                    .foregroundStyle(appearance.palette.secondaryInk)
                             }
                             .padding(RhymeAITokens.Spacing.lg)
                             .frame(minHeight: RhymeAITokens.Touch.minimum)
@@ -49,10 +49,11 @@ struct TemplatesView: View {
                 .liquidGlassGroup(spacing: RhymeAITokens.Spacing.sm)
             }
             .background(AppWritingBackground())
-            .navigationTitle("Choose a Template")
+            .navigationTitle("Song Templates")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                // Picking a template applies it at once, so the sheet ends with Done.
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }

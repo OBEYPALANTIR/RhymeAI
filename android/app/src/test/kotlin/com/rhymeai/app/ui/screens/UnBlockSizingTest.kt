@@ -20,4 +20,5 @@ class UnBlockSizingTest {
     fun wordmarkWidthIncludesOpticalOverhang() {
         assertEquals(74.dp, unBlockWordmarkWidth(70.dp))
     }
+
 }

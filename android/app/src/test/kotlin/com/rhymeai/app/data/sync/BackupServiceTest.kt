@@ -461,6 +461,16 @@ class BackupServiceTest {
     }
 
     @Test
+    fun localCommitFailureNamesDeviceStorageAndLeavesTheLibraryAlone() = runBlocking {
+        putRemote(SyncBlob(projects = listOf(song("remote"))))
+        val result = service.restore(repository) { throw java.io.IOException("private/path") }
+        assertIs<SyncResult.LocalStorageError>(result)
+        assertTrue("storage" in backupFailureReason(result))
+        assertFalse("private/path" in backupFailureReason(result))
+        assertTrue(repository.projectsFlow.first().isEmpty())
+    }
+
+    @Test
     fun aRestoreWhoseDownloadFailsPartWayPlacesNothingHalfAndARetryPlacesEachRecordingOnce() = runBlocking<Unit> {
         // T6.42: the real restore, with a failure injected inside its transfer.
         val takes = List(3) { "take $it".toByteArray() }
@@ -2999,6 +3009,18 @@ class BackupServiceTest {
     }
 
     @Test
+    fun aRecoveryWithNothingToDownloadNeedsNoStorageReserve() = runBlocking<Unit> {
+        var free = Long.MAX_VALUE
+        val device = secondDevice("full", usableSpace = { free })
+        val (fresh, freshService) = lostAfterAFreshBackup(device = device)
+        assertEquals(2, recoverOldest(freshService, fresh).recordingsAdded)
+
+        // The phone fills up. Recovering the same revision again downloads nothing, so it needs no room.
+        free = 0L
+        assertEquals(RecoverySummary(songsAdded = 0, recordingsAdded = 0, alreadyHere = 2), recoverOldest(freshService, fresh))
+    }
+
+    @Test
     fun theSameWordsHereWithAnotherTakeDoNotHideTheRecoveredSong() = runBlocking<Unit> {
         val (fresh, freshService) = lostAfterAFreshBackup()
         fresh.saveProjects(listOf(song("mine", lyrics = "lyrics of one").copy(title = "one")))
@@ -3316,5 +3338,121 @@ class BackupServiceTest {
             "Recovered 1 song and 1 recording. 0 already here. 1 could not be placed because an earlier deletion of unknown date names it.",
             com.rhymeai.app.recoveryNotice(summary)
         )
+    }
+
+    @Test
+    fun aTokenThatLapsesMidRunIsForgottenAndRetriedOnce() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        val tokens = ArrayDeque(listOf("stale", "fresh"))
+        val forgotten = mutableListOf<String>()
+        val retryingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization =
+                DriveAuthorization.Granted(tokens.removeFirst())
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val lapsingDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                if (accessToken == "stale") throw DriveAuthException("Drive authorization expired (401)")
+                return drive.listFilesByNamePrefix(accessToken, namePrefix)
+            }
+        }
+        val retryingService = DriveSyncService(filesDir, keys, lapsingDrive, retryingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.Success>(retryingService.backUp(repository))
+        assertEquals(listOf("stale"), forgotten)
+        assertEquals(listOf("here"), result.merged.projects.map { it.id })
+    }
+
+    @Test
+    fun aSecondUnauthorizedResponseFailsWithoutLooping() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        var authorizations = 0
+        val forgotten = mutableListOf<String>()
+        val failingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization {
+                authorizations++
+                return DriveAuthorization.Granted("bad-$authorizations")
+            }
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val alwaysUnauthorizedDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                throw DriveAuthException("Drive authorization expired (401)")
+            }
+        }
+        val failingService = DriveSyncService(filesDir, keys, alwaysUnauthorizedDrive, failingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.NetworkError>(failingService.backUp(repository))
+        assertEquals("Drive authorization expired — tap Back up now to sign in again.", result.message)
+        assertEquals(2, authorizations)
+        assertEquals(listOf("bad-1", "bad-2"), forgotten)
+    }
+
+    @Test
+    fun aRestoreThatAlreadyCommittedLocallyDoesNotRetryAfterUnauthorized() = runBlocking<Unit> {
+        putRemote(SyncBlob(projects = listOf(song("remote"))))
+        var authorizations = 0
+        val forgotten = mutableListOf<String>()
+        val authDouble = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization {
+                authorizations++
+                return DriveAuthorization.Granted("tok-$authorizations")
+            }
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        val restoreService = DriveSyncService(filesDir, keys, drive, authDouble, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.NetworkError>(
+            restoreService.restore(repository) { commit ->
+                commit()
+                throw DriveAuthException("Drive authorization expired (401)")
+            }
+        )
+        assertEquals("Drive authorization expired — tap Back up now to sign in again.", result.message)
+        assertEquals(1, authorizations)
+        assertEquals(listOf("tok-1"), forgotten)
+        assertEquals(listOf("remote"), repository.projectsFlow.first().map { it.id })
+    }
+
+    @Test
+    fun aConflictingReadBackIsPreservedAcrossMidRunTokenRenewal() = runBlocking<Unit> {
+        repository.saveProjects(listOf(song("here")))
+        putRemote(SyncBlob(projects = listOf(song("initial"))))
+        val tokens = ArrayDeque(listOf("stale", "fresh"))
+        val forgotten = mutableListOf<String>()
+        val retryingAuth = object : DriveAuthorizer {
+            override suspend fun authorize(): DriveAuthorization = DriveAuthorization.Granted(tokens.removeFirst())
+            override suspend fun forget(accessToken: String) {
+                forgotten += accessToken
+            }
+        }
+        var injectedConflict = false
+        drive.afterManifestWrite = {
+            // Another writer overwrites Drive before our read-back with song "raced".
+            putRemote(SyncBlob(projects = listOf(song("raced"))))
+            injectedConflict = true
+        }
+        val conflictThenExpireDrive = object : DriveClient by drive {
+            override suspend fun listFilesByNamePrefix(accessToken: String, namePrefix: String): List<DriveFileMetadata> {
+                if (injectedConflict && accessToken == "stale" && namePrefix == BackupManifest.FILE_NAME) {
+                    // Before the renewed retry reads Drive, a third writer replaces Drive with a stale snapshot lacking "raced".
+                    putRemote(SyncBlob(projects = listOf(song("stale-peer"))))
+                    throw DriveAuthException("Drive authorization expired (401)")
+                }
+                return drive.listFilesByNamePrefix(accessToken, namePrefix)
+            }
+        }
+        val retryingService = DriveSyncService(filesDir, keys, conflictThenExpireDrive, retryingAuth, clientId = { "test-device" }, now = { clock })
+
+        val result = assertIs<SyncResult.Success>(retryingService.backUp(repository))
+        assertEquals(listOf("stale"), forgotten)
+        assertEquals(setOf("here", "initial", "raced", "stale-peer"), result.merged.projects.map { it.id }.toSet())
+        assertEquals(setOf("here", "initial", "raced", "stale-peer"), remote().projects.map { it.id }.toSet())
     }
 }

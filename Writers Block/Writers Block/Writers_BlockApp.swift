@@ -222,6 +222,7 @@ struct Writers_BlockApp: App {
                 // A recording activity left by a process that ended has no take behind it.
                 #if os(iOS)
                 if !OneLinerRouter.shared.isRecording { await OneLinerActivityAttributes.endAll() }
+                if !viewModel.voiceMemoService.isRecording { await VoiceMemoActivityAttributes.endAll() }
                 #endif
             }
             .task {
@@ -242,7 +243,22 @@ struct Writers_BlockApp: App {
                 case .active:
                     viewModel.refreshCloudBackupState()
                     persistenceState.refreshCloudSyncStatus()
+                case .inactive:
+                    // The app switcher shows the app as inactive, and a swipe-away from there
+                    // ends it without a move to the background: save the waiting edit now.
+                    viewModel.saveBeforeLeavingForeground()
                 case .background:
+                    // Saved whether or not Drive backup is set up; the backup below only
+                    // runs when it is.
+                    viewModel.saveBeforeLeavingForeground()
+                    #if os(iOS)
+                    // The audio background mode is for a recording voice memo only:
+                    // playback stops here as it did before the app could run in the
+                    // background. A recording memo carries on (One Liners stop their
+                    // own take in their capture view).
+                    viewModel.voiceMemoService.stopPlaybackIfActive()
+                    OneLinerPlayer.stopAll()
+                    #endif
                     // Back up now rather than at the end of a pending countdown.
                     // Ask for run time past the move to the background so the backup
                     // can finish and reconcile the open draft instead of being
@@ -260,6 +276,8 @@ struct Writers_BlockApp: App {
         #if os(macOS)
         .defaultSize(width: 1160, height: 780)
         .commands { MacAppCommands(viewModel: viewModel, workspace: workspace) }
+        #else
+        .commands { EditorCommands(viewModel: viewModel) }
         #endif
 
         #if os(macOS)
@@ -468,5 +486,39 @@ private final class BackgroundTaskAssertion {
     // A Mac app keeps running in the background; there is nothing to request.
     init(name: String) {}
     func end() {}
+    #endif
+}
+
+/// Ink and Paper dissolve into each other as one composited frame on the
+/// 260ms state tier, like laying a fresh sheet over the page, instead of each
+/// surface, UIKit text view and system control recolouring on its own clock.
+/// A switch to or from Graphite applies at once: a cross-fade between light
+/// and dark passes through a mid-grey where ink and page meet (about 1.2:1).
+/// Reduce Motion, and the Mac, always apply at once. Android follows the same rule.
+enum AppearanceCrossfade {
+    static func dissolves(from old: AppAppearanceStyle, to new: AppAppearanceStyle) -> Bool {
+        old.preferredColorScheme == new.preferredColorScheme
+    }
+
+    #if os(iOS)
+    @MainActor
+    static func perform(in window: UIWindow?, dissolves: Bool, _ change: @escaping () -> Void) {
+        guard dissolves,
+              !UIAccessibility.isReduceMotionEnabled,
+              let window
+        else { return change() }
+        UIView.transition(
+            with: window,
+            duration: RhymeAITokens.Motion.stateDuration,
+            // Rapid taps start from what is on screen and converge on the last choice.
+            options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState, .curveEaseInOut],
+            animations: change
+        )
+    }
+    #else
+    @MainActor
+    static func perform(dissolves: Bool, _ change: @escaping () -> Void) {
+        change()
+    }
     #endif
 }

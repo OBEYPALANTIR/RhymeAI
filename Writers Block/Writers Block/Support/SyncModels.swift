@@ -133,31 +133,38 @@ struct SyncSongProject: Codable, Equatable, Sendable {
     var title: String
     var lyrics: String
     var theme: String
+    var tags: [String] = []
+    var noteColor: String?
     var updatedAt: Date
     /// A37: `updatedAt` was established for a missing time (A32), not by an edit.
     var precedenceRepaired = false
 
-    init(id: String, title: String, lyrics: String, theme: String, updatedAt: Date, precedenceRepaired: Bool = false) {
+    init(id: String, title: String, lyrics: String, theme: String, updatedAt: Date,
+         tags: [String] = [], noteColor: String? = nil, precedenceRepaired: Bool = false) {
         self.id = id
         self.title = title
         self.lyrics = lyrics
         self.theme = theme
+        self.tags = tags
+        self.noteColor = noteColor
         self.updatedAt = updatedAt
         self.precedenceRepaired = precedenceRepaired
     }
 
     init(project: SongProject) {
         self.init(id: project.id, title: project.title, lyrics: project.lyrics, theme: project.theme, updatedAt: project.updatedAt,
-                  precedenceRepaired: project.precedenceRepaired)
+                  tags: project.tags, noteColor: project.noteColor, precedenceRepaired: project.precedenceRepaired)
     }
 
     func makeModel() -> SongProject {
         let model = SongProject(id: id, title: title, lyrics: lyrics, theme: theme, updatedAt: updatedAt)
+        model.tags = tags
+        model.noteColor = noteColor
         model.precedenceRepaired = precedenceRepaired
         return model
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, lyrics, theme, updatedAt, precedenceRepaired }
+    enum CodingKeys: String, CodingKey { case id, title, lyrics, theme, tags, noteColor, updatedAt, precedenceRepaired }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -165,6 +172,8 @@ struct SyncSongProject: Codable, Equatable, Sendable {
         title = try container.decode(String.self, forKey: .title)
         lyrics = try container.decode(String.self, forKey: .lyrics)
         theme = try container.decode(String.self, forKey: .theme)
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        noteColor = try container.decodeIfPresent(String.self, forKey: .noteColor)
         updatedAt = try container.decodeEpochMilliseconds(forKey: .updatedAt)
         precedenceRepaired = try container.decodeIfPresent(Bool.self, forKey: .precedenceRepaired) ?? false
     }
@@ -176,6 +185,8 @@ struct SyncSongProject: Codable, Equatable, Sendable {
         try container.encode(title, forKey: .title)
         try container.encode(lyrics, forKey: .lyrics)
         try container.encode(theme, forKey: .theme)
+        if !tags.isEmpty { try container.encode(tags, forKey: .tags) }
+        try container.encodeIfPresent(noteColor, forKey: .noteColor)
         try container.encodeEpochMilliseconds(updatedAt, forKey: .updatedAt)
         if precedenceRepaired { try container.encode(true, forKey: .precedenceRepaired) }
     }
@@ -186,6 +197,8 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
     var title: String
     var lyrics: String
     var theme: String
+    var tags: [String] = []
+    var noteColor: String?
     var updatedAt: Date
     var deletedAt: Date
     var deleteAfter: Date
@@ -195,11 +208,13 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
     var trashedAtRepaired = false
 
     init(id: String, title: String, lyrics: String, theme: String, updatedAt: Date, deletedAt: Date, deleteAfter: Date,
-         precedenceRepaired: Bool = false, trashedAtRepaired: Bool = false) {
+         tags: [String] = [], noteColor: String? = nil, precedenceRepaired: Bool = false, trashedAtRepaired: Bool = false) {
         self.id = id
         self.title = title
         self.lyrics = lyrics
         self.theme = theme
+        self.tags = tags
+        self.noteColor = noteColor
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.deleteAfter = deleteAfter
@@ -216,6 +231,7 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
             updatedAt: trashed.updatedAt,
             deletedAt: trashed.deletedAt,
             deleteAfter: trashed.deleteAfter,
+            tags: trashed.tags, noteColor: trashed.noteColor,
             precedenceRepaired: trashed.precedenceRepaired,
             trashedAtRepaired: trashed.trashedAtRepaired
         )
@@ -223,14 +239,16 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
 
     func makeModel() -> TrashedSongProject {
         let model = TrashedSongProject(id: id, title: title, lyrics: lyrics, theme: theme, updatedAt: updatedAt, deletedAt: deletedAt, deleteAfter: deleteAfter)
+        model.tags = tags
+        model.noteColor = noteColor
         model.precedenceRepaired = precedenceRepaired
         model.trashedAtRepaired = trashedAtRepaired
         return model
     }
 
     enum CodingKeys: String, CodingKey { case project, deletedAt, deleteAfter, trashedAtRepaired }
-    enum ProjectCodingKeys: String, CodingKey { case id, title, lyrics, theme, updatedAt }
-    enum LegacyFlatCodingKeys: String, CodingKey { case id, title, lyrics, theme, updatedAt, deletedAt, deleteAfter }
+    enum ProjectCodingKeys: String, CodingKey { case id, title, lyrics, theme, tags, noteColor, updatedAt }
+    enum LegacyFlatCodingKeys: String, CodingKey { case id, title, lyrics, theme, tags, noteColor, updatedAt, deletedAt, deleteAfter }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -240,6 +258,8 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
             title = project.title
             lyrics = project.lyrics
             theme = project.theme
+            tags = project.tags
+            noteColor = project.noteColor
             updatedAt = project.updatedAt
             precedenceRepaired = project.precedenceRepaired
             deletedAt = try container.decodeEpochMilliseconds(forKey: .deletedAt)
@@ -253,6 +273,8 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
             title = try legacy.decode(String.self, forKey: .title)
             lyrics = try legacy.decode(String.self, forKey: .lyrics)
             theme = try legacy.decode(String.self, forKey: .theme)
+            tags = try legacy.decodeIfPresent([String].self, forKey: .tags) ?? []
+            noteColor = try legacy.decodeIfPresent(String.self, forKey: .noteColor)
             updatedAt = try legacy.decodeEpochMilliseconds(forKey: .updatedAt)
             deletedAt = try legacy.decodeEpochMilliseconds(forKey: .deletedAt)
             deleteAfter = try legacy.decodeEpochMilliseconds(forKey: .deleteAfter)
@@ -261,7 +283,8 @@ struct SyncTrashedSongProject: Codable, Equatable, Sendable {
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        let project = SyncSongProject(id: id, title: title, lyrics: lyrics, theme: theme, updatedAt: updatedAt, precedenceRepaired: precedenceRepaired)
+        let project = SyncSongProject(id: id, title: title, lyrics: lyrics, theme: theme, updatedAt: updatedAt,
+                                      tags: tags, noteColor: noteColor, precedenceRepaired: precedenceRepaired)
         try container.encode(project, forKey: .project)
         try container.encodeEpochMilliseconds(deletedAt, forKey: .deletedAt)
         try container.encodeEpochMilliseconds(deleteAfter, forKey: .deleteAfter)
@@ -433,6 +456,99 @@ enum SyncManifestError: Error, Equatable {
     case newerVersion(Int)
 }
 
+struct SyncOneLiner: Equatable, Sendable {
+    var id: String
+    var text: String
+    var createdAt: Int64
+    var audioDurationMs: Int64
+    var audioFileName: String?
+    var usedInProjectId: String?
+    var audioBytes: Int64?
+    var audioSha256: String?
+    var trashedAt: Int64?
+
+    var driveName: String { "ol_" + id }
+
+    func validate() throws {
+        try SyncIdentity.validateRecordingId(id)
+        if let usedInProjectId { try SyncIdentity.validateProjectId(usedInProjectId) }
+        if let name = audioFileName {
+            guard !name.isEmpty, name.utf8.count <= 240, !name.contains(".."), name != ".",
+                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || "/\\".unicodeScalars.contains($0) }),
+                  !["pending", "deleting"].contains(name.lowercased()) else {
+                throw SyncValidationError.invalidFileName
+            }
+        }
+        guard createdAt >= 0, (trashedAt ?? 0) >= 0, audioDurationMs >= 0, (audioBytes == nil) == (audioSha256 == nil) else { throw SyncManifestError.damaged }
+        if let bytes = audioBytes, let hash = audioSha256 {
+            guard audioFileName != nil, bytes > 0,
+                  hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { throw SyncManifestError.damaged }
+        }
+    }
+
+    var json: JSONValue {
+        var fields: [String: JSONValue] = [
+            "id": .string(id), "text": .string(text), "createdAt": .int(createdAt),
+            "audioDurationMs": .int(audioDurationMs)
+        ]
+        fields["audioFileName"] = audioFileName.map(JSONValue.string)
+        fields["usedInProjectId"] = usedInProjectId.map(JSONValue.string)
+        fields["audioBytes"] = audioBytes.map(JSONValue.int)
+        fields["audioSha256"] = audioSha256.map(JSONValue.string)
+        fields["trashedAt"] = trashedAt.map(JSONValue.int)
+        return .object(fields)
+    }
+
+    static func decode(_ fields: [String: JSONValue], trash: Bool) throws -> [Self] {
+        let key = trash ? "trashedOneLiners" : "oneLiners"
+        guard fields[key] != nil else { return [] }
+        return try fields.array(key).map { row in
+            guard trash == (row["trashedAt"] != nil) else { throw SyncManifestError.damaged }
+            return try Self(id: row.string("id"), text: row.string("text"), createdAt: row.int("createdAt"),
+                            audioDurationMs: row.int("audioDurationMs"),
+                            audioFileName: row["audioFileName"].map { _ in try row.string("audioFileName") },
+                            usedInProjectId: row["usedInProjectId"].map { _ in try row.string("usedInProjectId") },
+                            audioBytes: row["audioBytes"].map { _ in try row.int("audioBytes") },
+                            audioSha256: row["audioSha256"].map { _ in try row.string("audioSha256") },
+                            trashedAt: trash ? row.int("trashedAt") : nil)
+        }
+    }
+
+    // There is no edit clock in v4. The current local row (first input) owns
+    // the words. Take the newest eligible Trash time and carry matching audio.
+    static func merge(_ inputs: [SyncBlob]) -> [Self] {
+        var rows: [String: Self] = [:]
+        // After the local snapshot, Drive supplies history followed by the
+        // accepted files oldest first. Read those files newest first.
+        for input in inputs.prefix(1) + inputs.dropFirst().reversed() {
+            for line in input.oneLiners {
+                if var existing = rows[line.id] {
+                    if let time = line.trashedAt, time > (existing.trashedAt ?? -1) {
+                        existing.trashedAt = time
+                    }
+                    if existing.audioFileName == nil, line.audioSha256 != nil {
+                        existing.audioFileName = line.audioFileName
+                        existing.audioDurationMs = line.audioDurationMs
+                    }
+                    if existing.audioFileName == line.audioFileName, existing.audioBytes == nil {
+                        existing.audioBytes = line.audioBytes
+                        existing.audioSha256 = line.audioSha256
+                    }
+                    rows[line.id] = existing
+                } else {
+                    rows[line.id] = line
+                }
+            }
+        }
+        return rows.values.sorted {
+            let left = $0.trashedAt ?? $0.createdAt
+            let right = $1.trashedAt ?? $1.createdAt
+            return left == right ? $0.id < $1.id : left > right
+        }
+    }
+}
+
 /// The v4 backup manifest (`rhymeai-manifest.json`), identical on Android and
 /// iOS. Unencrypted JSON; `manifestSha256` is the SHA-256 of the canonical form
 /// of the object without that key (see `CanonicalJSON`). Timestamps other than
@@ -444,6 +560,7 @@ struct SyncBlob: Equatable, Sendable {
 
     var projects: [SyncSongProject]
     var trashed: [SyncTrashedSongProject]
+    var oneLiners: [SyncOneLiner]
     var recordings: [SyncRecording]
     var deletions: [SyncDeletion]
     var savedAt: Date
@@ -453,6 +570,7 @@ struct SyncBlob: Equatable, Sendable {
     init(
         projects: [SyncSongProject] = [],
         trashed: [SyncTrashedSongProject] = [],
+        oneLiners: [SyncOneLiner] = [],
         recordings: [SyncRecording] = [],
         deletions: [SyncDeletion] = [],
         savedAt: Date = Date(),
@@ -461,6 +579,7 @@ struct SyncBlob: Equatable, Sendable {
     ) {
         self.projects = projects
         self.trashed = trashed
+        self.oneLiners = oneLiners
         self.recordings = recordings
         self.deletions = deletions
         self.savedAt = savedAt
@@ -469,6 +588,8 @@ struct SyncBlob: Equatable, Sendable {
     }
 
     func validate() throws {
+        guard Set(oneLiners.map(\.id)).count == oneLiners.count else { throw SyncManifestError.damaged }
+        for line in oneLiners { try line.validate() }
         for project in projects { try SyncIdentity.validateProjectId(project.id) }
         for project in trashed { try SyncIdentity.validateProjectId(project.id) }
         for entry in recordings { try entry.validate() }
@@ -479,7 +600,7 @@ struct SyncBlob: Equatable, Sendable {
 
     /// The manifest object without `manifestSha256`.
     var jsonValue: JSONValue {
-        .object([
+        var fields: [String: JSONValue] = [
             "version": .int(Int64(Self.version)),
             "savedAt": .string(Self.formatSavedAt(savedAt)),
             "savedByClientId": .string(savedByClientId),
@@ -491,6 +612,8 @@ struct SyncBlob: Equatable, Sendable {
                     "id": .string(project.id), "title": .string(project.title), "lyrics": .string(project.lyrics),
                     "theme": .string(project.theme), "updatedAt": .int(project.updatedAt.epochMilliseconds),
                 ]
+                if !project.tags.isEmpty { fields["tags"] = .array(project.tags.map(JSONValue.string)) }
+                if let color = project.noteColor { fields["noteColor"] = .string(color) }
                 if project.precedenceRepaired { fields["precedenceRepaired"] = .bool(true) }
                 return .object(fields)
             }),
@@ -500,6 +623,8 @@ struct SyncBlob: Equatable, Sendable {
                     "theme": .string(trash.theme), "updatedAt": .int(trash.updatedAt.epochMilliseconds),
                     "trashedAt": .int(trash.deletedAt.epochMilliseconds),
                 ]
+                if !trash.tags.isEmpty { fields["tags"] = .array(trash.tags.map(JSONValue.string)) }
+                if let color = trash.noteColor { fields["noteColor"] = .string(color) }
                 if trash.precedenceRepaired { fields["precedenceRepaired"] = .bool(true) }
                 if trash.trashedAtRepaired { fields["trashedAtRepaired"] = .bool(true) }
                 return .object(fields)
@@ -523,7 +648,12 @@ struct SyncBlob: Equatable, Sendable {
                 if let recordingId = deletion.recordingId { fields["recordingId"] = .string(recordingId) }
                 return .object(fields)
             }),
-        ])
+        ]
+        let active = oneLiners.filter { $0.trashedAt == nil }
+        let trash = oneLiners.filter { $0.trashedAt != nil }
+        if !active.isEmpty { fields["oneLiners"] = .array(active.map(\.json)) }
+        if !trash.isEmpty { fields["trashedOneLiners"] = .array(trash.map(\.json)) }
+        return .object(fields)
     }
 
     var manifestSha256: String { CanonicalJSON.sha256Hex(jsonValue) }
@@ -559,6 +689,7 @@ struct SyncBlob: Equatable, Sendable {
                         id: try project.string("id"), title: try project.string("title"),
                         lyrics: try project.string("lyrics"), theme: try project.string("theme"),
                         updatedAt: Date(millisecondsSince1970: try project.time("updatedAt")),
+                        tags: try project.songTags(), noteColor: try project["noteColor"].map { _ in try project.string("noteColor") },
                         precedenceRepaired: try project.repairedFlag()
                     )
                 },
@@ -569,10 +700,12 @@ struct SyncBlob: Equatable, Sendable {
                         lyrics: try trash.string("lyrics"), theme: try trash.string("theme"),
                         updatedAt: Date(millisecondsSince1970: try trash.time("updatedAt")),
                         deletedAt: trashedAt, deleteAfter: trashedAt.addingTimeInterval(trashRetentionInterval),
+                        tags: try trash.songTags(), noteColor: try trash["noteColor"].map { _ in try trash.string("noteColor") },
                         precedenceRepaired: try trash.repairedFlag(),
                         trashedAtRepaired: try trash.repairedFlag("trashedAtRepaired")
                     )
                 },
+                oneLiners: try SyncOneLiner.decode(fields, trash: false) + SyncOneLiner.decode(fields, trash: true),
                 recordings: try fields.array("recordings").map { entry in
                     // v4 manifests from before A21 (ef9badf) carry no id: the recording
                     // gets the one every device derives from its song, name and bytes (T3.6).
@@ -695,6 +828,15 @@ nonisolated indirect enum JSONValue: Equatable, Sendable {
 }
 
 private extension Dictionary where Key == String, Value == JSONValue {
+    func songTags() throws -> [String] {
+        guard let tags = self["tags"] else { return [] }
+        guard case .array(let items) = tags else { throw SyncManifestError.damaged }
+        return try items.map {
+            guard case .string(let tag) = $0 else { throw SyncManifestError.damaged }
+            return tag
+        }
+    }
+
     func string(_ key: String) throws -> String {
         guard case .string(let value)? = self[key] else { throw SyncManifestError.damaged }
         return value
@@ -830,6 +972,7 @@ enum SyncMerger {
         return SyncBlob(
             projects: mergeProjects(local: inputs.flatMap(\.projects), remote: []),
             trashed: mergeTrash(local: inputs.flatMap(\.trashed), remote: []),
+            oneLiners: SyncOneLiner.merge(inputs),
             recordings: Array(recordings.values),
             deletions: try mergeDeletions(inputs.flatMap(\.deletions)),
             savedAt: newest?.savedAt ?? Date(),
@@ -879,6 +1022,7 @@ enum SyncMerger {
         return SyncBlob(
             projects: projects.sorted { ($0.title.lowercased(), $0.id) < ($1.title.lowercased(), $1.id) },
             trashed: trashed.sorted { $0.deletedAt == $1.deletedAt ? $0.id < $1.id : $0.deletedAt > $1.deletedAt },
+            oneLiners: gathered.oneLiners,
             recordings: recordings.sorted { ($0.projectId, $0.fileName, $0.id) < ($1.projectId, $1.fileName, $1.id) },
             deletions: deletions,
             savedAt: gathered.savedAt,
@@ -898,6 +1042,32 @@ enum SyncMerger {
         return byIdentity.values.sorted { $0.identity < $1.identity }
     }
 
+    /// Compare NFC-normalized UTF-16 code units so equal-timestamp tie-breaks match Android
+    /// `SyncBlob.winsEdit` identically across NFD/NFC accents and emoji.
+    private static func compareCanonicalUTF16(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let a = lhs.precomposedStringWithCanonicalMapping.utf16
+        let b = rhs.precomposedStringWithCanonicalMapping.utf16
+        if a.lexicographicallyPrecedes(b) { return .orderedAscending }
+        if b.lexicographicallyPrecedes(a) { return .orderedDescending }
+        return .orderedSame
+    }
+
+    private static func compareCanonicalSongText(
+        _ lhs: (title: String, lyrics: String, theme: String, tags: [String], color: String?),
+        _ rhs: (title: String, lyrics: String, theme: String, tags: [String], color: String?)
+    ) -> ComparisonResult {
+        for (a, b) in [(lhs.title, rhs.title), (lhs.lyrics, rhs.lyrics), (lhs.theme, rhs.theme)] {
+            let order = compareCanonicalUTF16(a, b)
+            if order != .orderedSame { return order }
+        }
+        for (a, b) in zip(lhs.tags, rhs.tags) {
+            let order = compareCanonicalUTF16(a, b)
+            if order != .orderedSame { return order }
+        }
+        if lhs.tags.count != rhs.tags.count { return lhs.tags.count < rhs.tags.count ? .orderedAscending : .orderedDescending }
+        return compareCanonicalUTF16(lhs.color ?? "", rhs.color ?? "")
+    }
+
     static func mergeProjects(local: [SyncSongProject], remote: [SyncSongProject]) -> [SyncSongProject] {
         var byId: [String: SyncSongProject] = [:]
         for project in local + remote {
@@ -905,10 +1075,18 @@ enum SyncMerger {
                 // A37: an edit beats a repair; of two repairs the smaller time stands.
                 if existing.precedenceRepaired != project.precedenceRepaired {
                     if !existing.precedenceRepaired { continue }
-                } else if existing.precedenceRepaired {
-                    if (existing.updatedAt, existing.title, existing.lyrics, existing.theme) <= (project.updatedAt, project.title, project.lyrics, project.theme) { continue }
-                } else if (existing.updatedAt, existing.title, existing.lyrics, existing.theme) >= (project.updatedAt, project.title, project.lyrics, project.theme) {
-                    continue
+                } else if existing.updatedAt != project.updatedAt {
+                    if existing.precedenceRepaired ? (existing.updatedAt < project.updatedAt) : (existing.updatedAt > project.updatedAt) {
+                        continue
+                    }
+                } else {
+                    let order = compareCanonicalSongText(
+                        (existing.title, existing.lyrics, existing.theme, existing.tags, existing.noteColor),
+                        (project.title, project.lyrics, project.theme, project.tags, project.noteColor)
+                    )
+                    if existing.precedenceRepaired ? (order != .orderedDescending) : (order != .orderedAscending) {
+                        continue
+                    }
                 }
             }
             byId[project.id] = project
@@ -930,12 +1108,17 @@ enum SyncMerger {
                 merged.trashedAtRepaired = trashed.trashedAtRepaired
             }
             let edit = standingTime((trashed.updatedAt, trashed.precedenceRepaired), over: (merged.updatedAt, merged.precedenceRepaired))
-            if edit == true || (edit == nil && (trashed.title, trashed.lyrics, trashed.theme) > (merged.title, merged.lyrics, merged.theme)) {
+            if edit == true || (edit == nil && compareCanonicalSongText(
+                (trashed.title, trashed.lyrics, trashed.theme, trashed.tags, trashed.noteColor),
+                (merged.title, merged.lyrics, merged.theme, merged.tags, merged.noteColor)
+            ) == .orderedDescending) {
                 merged.updatedAt = trashed.updatedAt
                 merged.precedenceRepaired = trashed.precedenceRepaired
                 merged.title = trashed.title
                 merged.lyrics = trashed.lyrics
                 merged.theme = trashed.theme
+                merged.tags = trashed.tags
+                merged.noteColor = trashed.noteColor
             }
             merged.deleteAfter = merged.deletedAt.addingTimeInterval(trashRetentionInterval)
             byId[trashed.id] = merged

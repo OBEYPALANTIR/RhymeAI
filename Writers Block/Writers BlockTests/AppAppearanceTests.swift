@@ -48,15 +48,15 @@ struct AppAppearanceTests {
         let cache = AppearanceTexturePathCache()
         let phoneSize = CGRect(x: 0, y: 0, width: 393, height: 852)
 
-        _ = cache.path(for: .paper, layer: .paperRules, in: phoneSize)
-        _ = cache.path(for: .paper, layer: .paperRules, in: phoneSize)
+        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
+        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
         #expect(cache.generatedPathCount == 1)
 
-        _ = cache.path(for: .paper, layer: .grain, in: phoneSize)
+        _ = cache.path(for: .ink, layer: .grain, in: phoneSize)
         _ = cache.path(for: .graphite, layer: .grain, in: phoneSize)
         _ = cache.path(
             for: .paper,
-            layer: .paperRules,
+            layer: .grain,
             in: CGRect(x: 0, y: 0, width: 852, height: 393)
         )
         #expect(cache.generatedPathCount == 4)
@@ -94,7 +94,7 @@ struct AppAppearanceTests {
             0xBE185D,
             0x9A3412,
             0x155E75,
-            0x047857,
+            0x056D4E,
             0x7E22CE,
             0x854D0E,
             0x3F6212,
@@ -108,7 +108,17 @@ struct AppAppearanceTests {
         #expect(AppAppearanceStyle.paper.statusWarningHexValue == 0x92400E)
         #expect(AppAppearanceStyle.graphite.statusWarningHexValue == 0xFFB95B)
         #expect(AppAppearanceStyle.ink.statusSuccessHexValue == 0x047857)
+        #expect(AppAppearanceStyle.paper.statusSuccessHexValue == 0x047857)
         #expect(AppAppearanceStyle.graphite.statusSuccessHexValue == 0x6EE7B7)
+        #expect(AppAppearanceStyle.ink.statusOnSuccessHexValue == 0xFFFFFF)
+        #expect(AppAppearanceStyle.paper.statusOnSuccessHexValue == 0xFFFFFF)
+        #expect(AppAppearanceStyle.graphite.statusOnSuccessHexValue == 0x003824)
+        for style in [AppAppearanceStyle.ink, .paper, .graphite] {
+            #expect(Self.hex(style.palette.success) == style.statusSuccessHexValue)
+            #expect(Self.hex(style.palette.onSuccess) == style.statusOnSuccessHexValue)
+            #expect(Self.contrast(style.statusSuccessHexValue, style.statusOnSuccessHexValue) >= 4.5, "\(style) onSuccess on success")
+            #expect(Self.contrast(style.statusSuccessHexValue, Self.hex(style.palette.surface)) >= 3, "\(style) success fill on card surface")
+        }
         #expect(AppAppearanceStyle.ink.statusErrorHexValue == 0xB3261E)
         #expect(AppAppearanceStyle.graphite.statusErrorHexValue == 0xFFB4AB)
     }
@@ -142,6 +152,32 @@ struct AppAppearanceTests {
         // Ink and Paper keep their action-coloured tracks.
         #expect(AppAppearanceStyle.ink.switchTrackHexValue == 0x050505)
         #expect(AppAppearanceStyle.paper.switchTrackHexValue == 0x302E2A)
+    }
+
+    @Test
+    func lightEmeraldAndSelectedLyricsMeetAAContrastAcrossAppearances() {
+        #expect(AppAppearanceStyle.analysisRhymeHexValues(dark: false)[8] == 0x056D4E)
+        #expect(AppAppearanceStyle.analysisSyllableHexValue(for: 1, dark: false) == 0x056D4E)
+        #expect(AppAppearanceStyle.ink.statusSuccessHexValue == 0x047857)
+
+        for style in AppAppearanceStyle.allCases {
+            let canvas = Self.hex(style.palette.canvas)
+            let selection = style.lyricSelectionHexValue
+            let primary = Self.hex(style.palette.primaryInk)
+            let surface = Self.hex(style.palette.surface)
+            let rhymes = style.analysisRhymeHexValues
+            let syllables = style.analysisSyllableHexValues
+            for background in [canvas, selection] {
+                for foreground in [primary] + rhymes + syllables {
+                    let ratio = Self.contrast(foreground, background)
+                    #expect(ratio >= 4.5, "\(style): \(String(foreground, radix: 16)) on \(String(background, radix: 16)) is \(ratio):1")
+                }
+            }
+            let trashErrorRatio = Self.contrast(style.statusErrorHexValue, surface)
+            #expect(trashErrorRatio >= 4.5, "\(style) Delete Forever error on surface is \(trashErrorRatio):1")
+            let trashDisabledRatio = Self.contrast(style.disabledInkHexValue, surface)
+            #expect(trashDisabledRatio >= 3.3, "\(style) Delete Forever disabled on surface is \(trashDisabledRatio):1")
+        }
     }
 
     /// A palette colour back as its sRGB hex value.

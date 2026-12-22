@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,7 +111,13 @@ fun TemplatesDialog(
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
                 ) {
                     Icon(Icons.Default.GridView, null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text("Choose a Template", fontWeight = FontWeight.Medium, fontSize = 18.sp, color = colorScheme.onSurface)
+                    Text(
+                        "Song Templates",
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 18.sp,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
+                    )
                 }
                 IconButton(onClick = { closeSheet() }) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)

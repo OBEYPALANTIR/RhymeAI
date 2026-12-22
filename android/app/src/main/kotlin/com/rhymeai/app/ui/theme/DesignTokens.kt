@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -14,6 +15,7 @@ object DesignTokens {
         const val inverse = 0.6180339f
         const val major = ratio
         const val minor = inverse
+        const val complement = 1f - inverse
     }
 
     object Spacing {
@@ -51,6 +53,8 @@ object DesignTokens {
 
     object Editor {
         val horizontalPadding = Rhythm.standard
+        // Tablets: the title and lyrics column (gutters included) stops here, centred; phones fill the width.
+        val maxColumnWidth = 740.dp
         val bottomRest = 300.dp
         val keyboardOffset = 72.dp
         val estimatedCharacterWidth = 8.5.dp
@@ -74,23 +78,22 @@ object DesignTokens {
 
     object EditorChrome {
         val saveStatusStrokeWidth = 2.dp
-        val fabSize = Rhythm.primary
-        val micRecordingWidth = 216.dp
-        val micRecordingRestWidth = fabSize
+        val fabSize = 56.dp
         val unBlockExtendedWidth = 144.dp
         val unBlockScribbleWidth = 68.dp
         val unBlockHorizontalPadding = Rhythm.standard
-        val recordingContentGap = 8.dp
-        val recordingContentStartPadding = 16.dp
-        val recordingMeterHeight = 24.dp
-        val recordingMinBarHeight = 2.dp
         val recordingIconSize = 24.dp
-        val recordingElapsedFontSize = 12.sp
+
+        /**
+         * While a take records, the UnBlock wordmark dissolves into the rainbow: a soft
+         * fade with a slight scale and blur, within the 500 ms cap. Matches Apple’s `EditorUnBlockButton`.
+         */
+        const val unBlockDissolveMillis = Motion.settleMillis
+        const val unBlockDissolveScale = 0.92f
+        val unBlockDissolveBlur = 6.dp
+
         val unBlockIconSize = 18.dp
         val unBlockWordmarkGap = 8.dp
-        const val recordingBarCount = 22
-        const val recordingBarsFadeStart = 0.55f
-        const val recordingBarsFadeDistance = 0.30f
     }
 
     object Sheet {
@@ -100,9 +103,12 @@ object DesignTokens {
     }
 
     object Drawer {
-        val compactWidth = 304.dp
         val width = 360.dp
         val expandedWidth = 584.dp
+
+        internal fun panelWidth(windowWidth: Dp): Dp =
+            if (windowWidth < width * 2) windowWidth else maxOf(width, windowWidth * Phi.complement)
+
         // Secondary text on the selected song row: onPrimaryContainer at this alpha clears 5.0:1 on
         // primaryContainer in every appearance (Paper's muted ink there was 4.30:1).
         const val selectedRowSecondaryAlpha = 0.8f
@@ -111,7 +117,7 @@ object DesignTokens {
     /** Surface scale: page (flat), raised (tonal slab), floating (hairline + soft ink shadow). */
     object Elevation {
         val hairline = 1.dp
-        // outlineVariant is the strong outline in every appearance; at full ink it reads as a box.
+        // Keep the resting border subdued on floating surfaces.
         const val hairlineAlpha = 0.35f
         val floatingShadow = 3.dp
         // Visible shadow strength; Surfaces.kt compensates for the platform's shadow alpha.
@@ -144,8 +150,8 @@ object DesignTokens {
         const val feedbackMillis = 160
         const val pageFadeMillis = 140
         const val dismissMillis = 160
-        const val disclosureMillis = 200
         const val standardMillis = 260
+        const val settleMillis = 420
         const val sheetPresentMillis = 260
         const val drawerPresentMillis = 260
 

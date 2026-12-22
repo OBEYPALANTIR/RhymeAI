@@ -19,6 +19,29 @@ class SyncMergerTest {
         )
 
     @Test
+    fun tiedEditsCompareTitleThenLyricsThenThemeInBothDirections() {
+        for (repaired in listOf(true, false)) {
+            val lower = project("p", "line", 100L).copy(precedenceRepaired = repaired)
+            for (higher in listOf(
+                lower.copy(title = "q", lyrics = "a"),
+                lower.copy(lyrics = "next"),
+                lower.copy(theme = "blue")
+            )) {
+                for ((a, b) in listOf(lower to higher, higher to lower)) {
+                    val active = SyncMerger.merge(SyncBlob(projects = listOf(a)), SyncBlob(projects = listOf(b)))
+                    assertEquals(if (repaired) lower else higher, active.projects.single())
+                    val trash = SyncMerger.merge(
+                        SyncBlob(trashed = listOf(TrashedSongProject(a, deletedAt = 300L))),
+                        SyncBlob(trashed = listOf(TrashedSongProject(b, deletedAt = 200L)))
+                    ).trashed.single()
+                    assertEquals(higher, trash.project)
+                    assertEquals(300L, trash.deletedAt)
+                }
+            }
+        }
+    }
+
+    @Test
     fun lastWriterWinsKeepsHigherUpdatedAtVersion() {
         val local = SyncBlob(projects = listOf(project("a", "old lyrics", updatedAt = 100L)))
         val remote = SyncBlob(projects = listOf(project("a", "new lyrics", updatedAt = 200L)))
@@ -267,5 +290,22 @@ class SyncMergerTest {
         val repairedSong = newerSong.copy(project = newerSong.project.copy(updatedAt = 900L, precedenceRepaired = true, lyrics = "repaired"))
         val merged = SyncMerger.merge(SyncBlob(trashed = listOf(repairedSong)), SyncBlob(trashed = listOf(laterTrash))).trashed.single()
         assertEquals(500L to "old", merged.deletedAt to merged.project.lyrics)
+    }
+
+    @Test
+    fun equalTimeMergeConvergesAcrossCanonicalUnicodeNormalization() {
+        val decomposed = SongProject(id = "s", title = "Cafe\u0301", lyrics = "Zulu", theme = "", updatedAt = 500L)
+        val precomposed = SongProject(id = "s", title = "Caf\u00e9", lyrics = "Alpha", theme = "", updatedAt = 500L)
+        val ab = SyncMerger.merge(SyncBlob(projects = listOf(decomposed)), SyncBlob(projects = listOf(precomposed))).projects.single()
+        val ba = SyncMerger.merge(SyncBlob(projects = listOf(precomposed)), SyncBlob(projects = listOf(decomposed))).projects.single()
+        assertEquals("Zulu", ab.lyrics)
+        assertEquals("Zulu", ba.lyrics)
+
+        // UTF-16 ordering places supplementary-plane emoji (0xD83C...) below high-BMP 0xFF01,
+        // matching Apple SyncMerger.compareCanonicalUTF16.
+        val emoji = SongProject(id = "u", title = "\uD83C\uDFB5", lyrics = "Emoji", theme = "", updatedAt = 500L)
+        val highBmp = SongProject(id = "u", title = "\uFF01", lyrics = "Fullwidth", theme = "", updatedAt = 500L)
+        assertEquals("Fullwidth", SyncMerger.merge(SyncBlob(projects = listOf(emoji)), SyncBlob(projects = listOf(highBmp))).projects.single().lyrics)
+        assertEquals("Fullwidth", SyncMerger.merge(SyncBlob(projects = listOf(highBmp)), SyncBlob(projects = listOf(emoji))).projects.single().lyrics)
     }
 }

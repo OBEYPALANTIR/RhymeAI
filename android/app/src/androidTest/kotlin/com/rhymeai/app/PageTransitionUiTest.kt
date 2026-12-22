@@ -2,19 +2,27 @@ package com.rhymeai.app
 
 import android.graphics.Rect
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rhymeai.app.data.model.SONG_TEMPLATES
+import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.components.TemplateSheetOffsetPx
 import org.junit.After
@@ -54,7 +62,7 @@ class PageTransitionUiTest {
     private fun sheetSample(): SheetSample {
         val surface = composeRule.onNodeWithTag("templatesSheetSurface").fetchSemanticsNode()
         val root = generateSequence(surface) { it.parent }.last()
-        val heading = composeRule.onNodeWithText("Choose a Template").fetchSemanticsNode()
+        val heading = composeRule.onNode(hasText("Song Templates") and isHeading()).fetchSemanticsNode()
         val offset = surface.config[TemplateSheetOffsetPx]
         assertTrue("Sheet offset must be laid out", offset.isFinite())
         return SheetSample(
@@ -85,7 +93,7 @@ class PageTransitionUiTest {
 
     @Test
     fun settingsRemainsStationaryAndDismissesAfterFade() {
-        composeRule.onNodeWithText("New Song").performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithContentDescription("Song actions").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("Song actions").performClick()
@@ -106,16 +114,54 @@ class PageTransitionUiTest {
     }
 
     @Test
-    fun templatesRiseFromBottomWithStableContentAndCloseBackToWelcome() {
-        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
+    fun settingsProviderChoiceAppliesAtOnceWithoutAKeyPrompt() {
+        composeRule.openNewSongFromLibrary()
+        composeRule.onNodeWithContentDescription("Song actions").performClick()
+        composeRule.onNodeWithText("Settings").performClick()
+        val aiRow = composeRule.onNodeWithTag("settingsHubAiRow")
+        val saveKey = composeRule.onNodeWithTag("applyAISettings")
+        val discard = composeRule.onNodeWithTag("discardAISettings")
+        val oldSubtitle = aiRow.fetchSemanticsNode().config[SemanticsProperties.Text].last().text
+        aiRow.performScrollTo().performClick()
+        // Provider and model apply as they change (iOS); only typed keys wait for Save Key.
+        saveKey.assertDoesNotExist()
+        discard.assertDoesNotExist()
+
+        val oldProvider = AIProvider.entries.first { oldSubtitle.startsWith("${it.displayName} ·") || oldSubtitle.startsWith(it.displayName) }
+        val provider = if (oldProvider == AIProvider.GEMINI) AIProvider.OPENAI else AIProvider.GEMINI
+        composeRule.onNode(hasText(provider.displayName) and hasClickAction()).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        saveKey.assertDoesNotExist()
+        discard.assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        aiRow.assertTextContains(provider.displayName, substring = true)
+        // Closing asks nothing: there is no unsaved key.
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.onNodeWithText("Unsaved API key").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Song actions").performClick()
+        composeRule.onNodeWithText("Settings").performClick()
+        aiRow.performScrollTo().performClick()
+        composeRule.onNode(hasText(oldProvider.displayName) and hasClickAction()).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        aiRow.assertTextContains(oldSubtitle)
+    }
+
+    @Test
+    fun templatesRiseFromBottomWithStableContentAndCloseBackToSongLibrary() {
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
         val activityWindow = Rect()
         scenario!!.onActivity {
             activityWindow.set(it.windowManager.currentWindowMetrics.bounds)
         }
         val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
         val tolerancePx = density * 0.5f
+        composeRule.onNodeWithContentDescription("New").performClick()
+        val template = composeRule.onNodeWithContentDescription("Template").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("Song Templates").performClick()
+        template.performClick()
         val entrySamples = mutableListOf<SheetSample>()
         var settledFrames = 0
         // A bounded 2 s observation, not a specified native animation duration.
@@ -179,16 +225,16 @@ class PageTransitionUiTest {
         assertTrue("Sheet did not finish hiding within the test timeout: $exitSamples", removed)
         assertTrue("Sheet did not move toward the bottom: $exitSamples", exitSamples.any { it.offsetPx > settled.offsetPx + tolerancePx })
         assertTrue("Sheet exit reversed its native travel: $exitSamples", exitSamples.zipWithNext().all { (a, b) -> b.offsetPx >= a.offsetPx - tolerancePx })
-        composeRule.onNodeWithText("Choose a Template").assertDoesNotExist()
-        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
+        composeRule.onNode(hasText("Song Templates") and isHeading()).assertDoesNotExist()
+        composeRule.onNodeWithText("Song Library").assertIsDisplayed()
         composeRule.mainClock.autoAdvance = true
-        composeRule.onNodeWithText("Song Templates").performClick()
-        composeRule.onNodeWithText("Choose a Template").assertIsDisplayed()
+        composeRule.chooseLibraryAction("Template")
+        composeRule.onNode(hasText("Song Templates") and isHeading()).assertIsDisplayed()
     }
 
     @Test
     fun templateSelectionOpensEditorWithSelectedContent() {
-        composeRule.onNodeWithText("Song Templates").performClick()
+        composeRule.chooseLibraryAction("Template")
         composeRule.onNodeWithText("Pop Song").performClick()
         var viewModel: MainViewModel? = null
         scenario!!.onActivity { viewModel = ViewModelProvider(it)[MainViewModel::class.java] }

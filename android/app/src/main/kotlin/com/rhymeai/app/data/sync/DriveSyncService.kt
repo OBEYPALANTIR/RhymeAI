@@ -17,6 +17,7 @@ import com.rhymeai.app.data.repository.SecureKeyStore
 import com.rhymeai.app.data.recording.RecordingCatalog
 import com.rhymeai.app.data.recording.RecordingFiles
 import com.rhymeai.app.data.recording.RecordingTransitions
+import com.rhymeai.app.data.repository.OneLinersStore
 import com.rhymeai.app.service.VoiceMemoService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +98,8 @@ sealed class SyncResult {
 
     /** Any recoverable network / HTTP failure. */
     data class NetworkError(val message: String) : SyncResult()
+
+    data object LocalStorageError : SyncResult()
 
     /** The manifest failed its hash or shape checks; it was neither merged nor overwritten. */
     data object CorruptRemote : SyncResult()
@@ -454,11 +457,9 @@ class RealDriveClient internal constructor(
                     putJsonObject("appProperties") { appProperties.forEach { (key, value) -> put(key, value) } }
                 }
             }.toString()
-            val body = buildMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
             val conn = openMultipart("$uploadBase/files?uploadType=multipart&fields=id", "POST", accessToken)
-            conn.doOutput = true
-            conn.outputStream.use { it.write(body) }
             try {
+                conn.writeMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     throwHttpFailure("Drive upload", code, conn.errorBody())
@@ -486,11 +487,9 @@ class RealDriveClient internal constructor(
                     putJsonObject("appProperties") { appProperties.forEach { (key, value) -> put(key, value) } }
                 }
             }.toString()
-            val body = buildMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
             val conn = openMultipart("$uploadBase/files/$fileId?uploadType=multipart", "PATCH", accessToken)
-            conn.doOutput = true
-            conn.outputStream.use { it.write(body) }
             try {
+                conn.writeMultipart(metadata.toByteArray(Charsets.UTF_8), mimeType, content)
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     throwHttpFailure("Drive update", code, conn.errorBody())
@@ -625,13 +624,16 @@ class RealDriveClient internal constructor(
         return conn
     }
 
-    private fun buildMultipart(metadataBytes: ByteArray, mimeType: String, contentBytes: ByteArray): ByteArray {
+    private fun HttpURLConnection.writeMultipart(metadataBytes: ByteArray, mimeType: String, contentBytes: ByteArray) {
         val nl = "\r\n"
         val prefix = "--$MULTIPART_BOUNDARY${nl}Content-Type: application/json; charset=UTF-8$nl$nl".toByteArray(Charsets.UTF_8)
         val middle = "$nl--$MULTIPART_BOUNDARY$nl".toByteArray(Charsets.UTF_8)
         val contentHeader = "Content-Type: $mimeType$nl$nl".toByteArray(Charsets.UTF_8)
         val suffix = "$nl--$MULTIPART_BOUNDARY--$nl".toByteArray(Charsets.UTF_8)
-        return prefix + metadataBytes + middle + contentHeader + contentBytes + suffix
+        val parts = arrayOf(prefix, metadataBytes, middle, contentHeader, contentBytes, suffix)
+        doOutput = true
+        setFixedLengthStreamingMode(parts.sumOf { it.size.toLong() })
+        outputStream.use { stream -> parts.forEach { stream.write(it) } }
     }
 
     private fun parseDriveFiles(body: kotlinx.serialization.json.JsonObject): List<DriveFileMetadata> {
@@ -1064,7 +1066,9 @@ class DriveSyncService(
     private val authorizer: DriveAuthorizer,
     private val clientId: () -> String,
     private val now: () -> Long = System::currentTimeMillis,
-    private val usableSpace: (File) -> Long = File::getUsableSpace
+    private val usableSpace: (File) -> Long = File::getUsableSpace,
+    /** The One Liners pool backed up beside the songs (A42); null leaves Drive's One Liners as they are. */
+    private val oneLiners: () -> OneLinersStore? = { null }
 ) {
     companion object {
         /** SecureKeyStore entry of the pre-v4 passphrase; only read to migrate, then removed. */
@@ -1224,8 +1228,9 @@ class DriveSyncService(
         val skippedLarge = takes.count { !it.first.isTransferable }
         val transferable = takes.filter { it.first.isTransferable }
         // Peak storage is the staged downloads: publishing moves each staged file into place, never copies it.
+        // With nothing to download (lyrics only, or every take already here) no reserve is needed, as in Restore.
         val needed = requireTransferableRecordings(transferable.map { it.first })
-        if (usableSpace(filesDir) < needed + MIN_FREE_AFTER_RECORDING_RESTORE_BYTES) {
+        if (transferable.isNotEmpty() && usableSpace(filesDir) < needed + MIN_FREE_AFTER_RECORDING_RESTORE_BYTES) {
             throw DriveNetworkException("Not enough storage to recover recordings safely")
         }
         val rawByName = driveClient.listFilesByNamePrefix(token, BackupManifest.RECORDING_PREFIX).groupBy { it.name }
@@ -1385,79 +1390,130 @@ class DriveSyncService(
     ): SyncResult =
         withContext(Dispatchers.IO) {
             guarded({ it }) {
-                val token = when (val auth = authorizer.authorize()) {
-                    is DriveAuthorization.Granted -> auth.accessToken
-                    is DriveAuthorization.NeedsConsent -> return@guarded SyncResult.AuthorizationRequired(auth.pendingIntent)
-                    DriveAuthorization.Unavailable -> return@guarded SyncResult.NotConfigured
-                    is DriveAuthorization.Failed -> return@guarded SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
-                }
-                // Only Restore may touch local recordings, so only it finishes an interrupted restore.
-                if (mode == Mode.RESTORE) RecordingFileStore.recoverInterruptedRestores(filesDir)
-                val legacyFile = unmigratedLegacyFile(token)
-                val storedPassphrase = secureKeyStore.getKey(LEGACY_PASSPHRASE_KEY)
-                val passphrase = typedPassphrase ?: storedPassphrase.takeIf { it.isNotEmpty() }?.toCharArray()
-                var legacy: SyncBlob? = null
-                var move: LegacyMove? = null
-                when (decideLegacyBackupAction(legacyFile != null, passphrase != null)) {
-                    LegacyBackupAction.MIGRATE -> {
-                        legacy = openLegacyManifest(token, legacyFile!!, passphrase!!)
-                        if (legacy == null && typedPassphrase != null) return@guarded SyncResult.WrongPassphrase
-                        if (legacy != null) move = moveLegacyRecordings(token, legacy, passphrase)
+                var committedLocally = false
+                var carriedSeen: SyncBlob? = null
+                val trackedAroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? =
+                    if (mode == Mode.RESTORE) {
+                        { commit ->
+                            val markAndCommit: suspend () -> Unit = {
+                                commit()
+                                committedLocally = true
+                            }
+                            if (aroundCommit != null) aroundCommit(markAndCommit) else markAndCommit()
+                        }
+                    } else {
+                        aroundCommit
                     }
-                    LegacyBackupAction.FORGET_PASSPHRASE -> if (storedPassphrase.isNotEmpty()) {
-                        secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+                suspend fun attempt(): SyncResult {
+                    val token = when (val auth = authorizer.authorize()) {
+                        is DriveAuthorization.Granted -> auth.accessToken
+                        is DriveAuthorization.NeedsConsent -> return SyncResult.AuthorizationRequired(auth.pendingIntent)
+                        DriveAuthorization.Unavailable -> return SyncResult.NotConfigured
+                        is DriveAuthorization.Failed -> return SyncResult.AuthorizationFailed(auth.reason, auth.retryable)
                     }
-                    LegacyBackupAction.OFFER_MIGRATION, LegacyBackupAction.NONE -> Unit
-                }
-
-                val setAsideBefore = repository.recoveredSongs().size
-                // Migration merges into Drive only; this device changes only on Restore.
-                val outcome = pushMerge(
-                    token = token,
-                    repository = repository,
-                    applyLocally = mode == Mode.RESTORE,
-                    // Every older recording, with its original time, joins the gathered inputs so
-                    // tombstones resolve against all of them at once.
-                    extraRemote = legacy?.let(::legacyInputs),
-                    requireRemote = mode == Mode.RESTORE,
-                    unlistable = legacy?.recordings.orEmpty().map { it.identityKey }.filterNot { it in move?.moved.orEmpty() }.toSet(),
-                    aroundCommit = aroundCommit
-                ) ?: return@guarded SyncResult.NoBackup
-
-                var migrated = false
-                var unmovedSongs = 0
-                var unmovedRecordings = 0
-                if (legacy != null && move != null) {
-                    // Checked against the older backup with its times established exactly as the merge saw them.
-                    val established = repository.establishPrecedence(listOf(legacyInputs(legacy)), now()).single()
-                    unmovedSongs = unpreservedLegacySongs(established, outcome.written)
-                    unmovedRecordings = unverifiedLegacyRecordings(token, established, outcome.written)
-                    if (unmovedSongs == 0 && unmovedRecordings == 0) {
-                        // The older backup's files are never deleted: another older device may still
-                        // write to them. This device remembers which version it moved and stops
-                        // offering it; a newer version is offered again.
-                        secureKeyStore.setKey(LEGACY_MIGRATED_KEY, legacyVersionKey(legacyFile!!))
-                        secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
-                        migrated = true
+                    return try {
+                        runWithToken(
+                            token = token,
+                            repository = repository,
+                            mode = mode,
+                            typedPassphrase = typedPassphrase,
+                            aroundCommit = trackedAroundCommit,
+                            initialSeen = carriedSeen,
+                            onSeen = { carriedSeen = it }
+                        )
+                    } catch (expired: DriveAuthException) {
+                        authorizer.forget(token)
+                        throw expired
                     }
                 }
-                SyncResult.Success(
-                    merged = outcome.committed,
-                    skippedLargeRecordings = outcome.skippedLarge,
-                    damagedRecordings = outcome.damaged + (move?.damaged ?: 0),
-                    legacyBackupPresent = legacyFile != null && !migrated,
-                    migratedLegacyBackup = migrated,
-                    unmovedLegacySongs = unmovedSongs,
-                    unmovedLegacyRecordings = unmovedRecordings,
-                    unmigratedRecordings = outcome.notMigrated,
-                    conflictingRecordings = outcome.conflicting,
-                    songsSetAside = repository.recoveredSongs().size - setAsideBefore,
-                    deletedRecordingsKeptInDrive = outcome.keptDeleted,
-                    missingRecordings = outcome.missing,
-                    restoredRecordings = outcome.restored
-                )
+                try {
+                    attempt()
+                } catch (expired: DriveAuthException) {
+                    // A token can lapse partway through a sync: retry once with a renewed token
+                    // while carrying forward every merge input already seen, unless Restore committed.
+                    if (committedLocally) throw expired
+                    attempt()
+                }
             }
         }
+
+    private suspend fun runWithToken(
+        token: String,
+        repository: ProjectRepository,
+        mode: Mode,
+        typedPassphrase: CharArray?,
+        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)?,
+        initialSeen: SyncBlob?,
+        onSeen: (SyncBlob) -> Unit
+    ): SyncResult {
+        // Only Restore may touch local recordings, so only it finishes an interrupted restore.
+        if (mode == Mode.RESTORE) RecordingFileStore.recoverInterruptedRestores(filesDir)
+        val legacyFile = unmigratedLegacyFile(token)
+        val storedPassphrase = secureKeyStore.getKey(LEGACY_PASSPHRASE_KEY)
+        val passphrase = typedPassphrase ?: storedPassphrase.takeIf { it.isNotEmpty() }?.toCharArray()
+        var legacy: SyncBlob? = null
+        var move: LegacyMove? = null
+        when (decideLegacyBackupAction(legacyFile != null, passphrase != null)) {
+            LegacyBackupAction.MIGRATE -> {
+                legacy = openLegacyManifest(token, legacyFile!!, passphrase!!)
+                if (legacy == null && typedPassphrase != null) return SyncResult.WrongPassphrase
+                if (legacy != null) move = moveLegacyRecordings(token, legacy, passphrase)
+            }
+            LegacyBackupAction.FORGET_PASSPHRASE -> if (storedPassphrase.isNotEmpty()) {
+                secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+            }
+            LegacyBackupAction.OFFER_MIGRATION, LegacyBackupAction.NONE -> Unit
+        }
+
+        val setAsideBefore = repository.recoveredSongs().size
+        // Migration merges into Drive only; this device changes only on Restore.
+        val outcome = pushMerge(
+            token = token,
+            repository = repository,
+            applyLocally = mode == Mode.RESTORE,
+            // Every older recording, with its original time, joins the gathered inputs so
+            // tombstones resolve against all of them at once.
+            extraRemote = legacy?.let(::legacyInputs),
+            requireRemote = mode == Mode.RESTORE,
+            unlistable = legacy?.recordings.orEmpty().map { it.identityKey }.filterNot { it in move?.moved.orEmpty() }.toSet(),
+            aroundCommit = aroundCommit,
+            initialSeen = initialSeen,
+            onSeen = onSeen
+        ) ?: return SyncResult.NoBackup
+
+        var migrated = false
+        var unmovedSongs = 0
+        var unmovedRecordings = 0
+        if (legacy != null && move != null) {
+            // Checked against the older backup with its times established exactly as the merge saw them.
+            val established = repository.establishPrecedence(listOf(legacyInputs(legacy)), now()).single()
+            unmovedSongs = unpreservedLegacySongs(established, outcome.written)
+            unmovedRecordings = unverifiedLegacyRecordings(token, established, outcome.written)
+            if (unmovedSongs == 0 && unmovedRecordings == 0) {
+                // The older backup's files are never deleted: another older device may still
+                // write to them. This device remembers which version it moved and stops
+                // offering it; a newer version is offered again.
+                secureKeyStore.setKey(LEGACY_MIGRATED_KEY, legacyVersionKey(legacyFile!!))
+                secureKeyStore.removeKey(LEGACY_PASSPHRASE_KEY)
+                migrated = true
+            }
+        }
+        return SyncResult.Success(
+            merged = outcome.committed,
+            skippedLargeRecordings = outcome.skippedLarge,
+            damagedRecordings = outcome.damaged + (move?.damaged ?: 0),
+            legacyBackupPresent = legacyFile != null && !migrated,
+            migratedLegacyBackup = migrated,
+            unmovedLegacySongs = unmovedSongs,
+            unmovedLegacyRecordings = unmovedRecordings,
+            unmigratedRecordings = outcome.notMigrated,
+            conflictingRecordings = outcome.conflicting,
+            songsSetAside = repository.recoveredSongs().size - setAsideBefore,
+            deletedRecordingsKeptInDrive = outcome.keptDeleted,
+            missingRecordings = outcome.missing,
+            restoredRecordings = outcome.restored
+        )
+    }
 
     private suspend fun <T> guarded(onFailure: (SyncResult) -> T, block: suspend () -> T): T =
         try {
@@ -1473,7 +1529,7 @@ class DriveSyncService(
         } catch (e: DriveNetworkException) {
             onFailure(SyncResult.NetworkError(e.message ?: "Drive request failed — check your connection."))
         } catch (_: IOException) {
-            onFailure(SyncResult.NetworkError("Drive backup failed — check your connection."))
+            onFailure(SyncResult.LocalStorageError)
         } catch (e: Exception) {
             onFailure(SyncResult.UnknownError(e))
         }
@@ -1503,11 +1559,13 @@ class DriveSyncService(
         extraRemote: SyncBlob?,
         requireRemote: Boolean,
         unlistable: Set<String> = emptySet(),
-        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? = null
+        aroundCommit: (suspend (commit: suspend () -> Unit) -> Unit)? = null,
+        initialSeen: SyncBlob? = null,
+        onSeen: (SyncBlob) -> Unit = {}
     ): PushOutcome? {
         // Every input seen by an earlier attempt (its local, remote and any conflicting
-        // read-back) is carried forward unresolved, so nothing seen once is dropped.
-        var seen: SyncBlob? = null
+        // read-back) is carried forward unresolved, including across a mid-run token renewal.
+        var seen: SyncBlob? = initialSeen
         repeat(MAX_MANIFEST_WRITE_ATTEMPTS) {
             val base = repository.snapshotLocalSyncBase()
             // A17: Back up never moves a file; one still awaiting its A36 rename is left out and reported.
@@ -1515,7 +1573,12 @@ class DriveSyncService(
             val scannedFiles = snapshotLocalRecordings(repository, filesDir, base.pendingIds, moveFiles = applyLocally, notListed = notMigrated)
             // Live, Trash and oversized recordings all join the inputs (unfiltered by
             // tombstones); resolution decides once, with every input present.
-            val local = base.blob.copy(recordings = scannedFiles.map { it.entry }, savedByClientId = clientId())
+            // A42: this device's One Liners, with the audio each file holds now.
+            val oneLinerState = oneLiners()?.syncSnapshot()
+            val local = base.blob.copy(
+                recordings = scannedFiles.map { it.entry }, savedByClientId = clientId(),
+                oneLiners = oneLinerState?.active.orEmpty(), trashedOneLiners = oneLinerState?.trashed.orEmpty()
+            )
             val remote = readRemote(token, repository)
             if (requireRemote && remote.blob == null && extraRemote == null) return null
 
@@ -1526,7 +1589,10 @@ class DriveSyncService(
             val localFiles = scannedFiles.map { file -> established[file.entry.id]?.let { file.copy(entry = it) } ?: file }
             val liveFiles = localFiles.filterNot { it.inTrash }
             val gathered = SyncMerger.gather(*inputs.toTypedArray())
+            onSeen(gathered)
             var merged = SyncMerger.resolve(gathered).copy(savedByClientId = clientId())
+            // A42: One Liners are settled with this device's restore and Delete forever times.
+            merged = OneLinerMerger.resolve(merged, oneLinerState?.ledger ?: OneLinerLedger(), now(), oneLinerState?.trashedIds.orEmpty())
             // A41: a song from any input whose repaired time lost to a tombstone is kept aside on
             // this device before the manifest that held it is overwritten.
             // Back up leaves this device's lists as they are, so a version they hold by content needs
@@ -1598,6 +1664,35 @@ class DriveSyncService(
                 val bytes = RecordingFileStore.readForUpload(file, entry)
                 uploaded[name] = driveClient.uploadNewFile(token, name, BackupManifest.RECORDING_MIME_TYPE, bytes, recordingAppProperties(entry))
             }
+            // A42: One Liner audio as raw `ol_<id>` objects, uploaded only from this device's own file
+            // with the listed digest, and never over an object already under that name.
+            val oneLinerObjects = if (merged.oneLiners.isEmpty() && merged.trashedOneLiners.isEmpty() && oneLinerState?.ledger?.deletedAt.isNullOrEmpty()) {
+                emptyMap()
+            } else {
+                driveClient.listFilesByNamePrefix(token, OneLinerMerger.DRIVE_PREFIX).groupBy { it.name }
+            }
+            fun oneLinerIntact(file: DriveFileMetadata, entry: SyncOneLiner) =
+                file.appProperties["sha256"] == entry.audioSha256 && file.appProperties["bytes"] == entry.audioBytes.toString()
+            for (entry in merged.oneLiners + merged.trashedOneLiners) {
+                if (!entry.hasBackedUpAudio) continue
+                val state = oneLinerState ?: continue
+                val held = state.audioFiles[entry.id] ?: continue
+                val mine = (state.active + state.trashed).firstOrNull { it.id == entry.id } ?: continue
+                if (mine.audioSha256 != entry.audioSha256 || mine.line.audioFileName != entry.line.audioFileName) continue
+                val name = OneLinerMerger.driveName(entry.id)
+                val existing = oneLinerObjects[name].orEmpty()
+                if (existing.any { oneLinerIntact(it, entry) }) continue
+                if (existing.isNotEmpty()) {
+                    conflicting++
+                    continue
+                }
+                val bytes = withContext(Dispatchers.IO) { held.readBytes() }
+                if (bytes.size.toLong() != entry.audioBytes || BackupManifest.sha256Hex(bytes) != entry.audioSha256) continue
+                driveClient.uploadNewFile(
+                    token, name, BackupManifest.RECORDING_MIME_TYPE, bytes,
+                    mapOf("id" to entry.id, "sha256" to entry.audioSha256!!, "bytes" to entry.audioBytes.toString(), "kind" to "oneLiner")
+                )
+            }
 
             val writtenAt = now()
             // A32: every entry keeps the precedence time fixed when it was gathered; a write never stamps one.
@@ -1615,7 +1710,9 @@ class DriveSyncService(
             // Read back: another device may have written between our read and our write.
             val readBack = driveClient.downloadFile(token, manifestId, MAX_SYNC_BLOB_BYTES)
             if (BackupManifest.hashOf(readBack) != BackupManifest.hashOf(bytes)) {
-                seen = SyncMerger.gather(*repository.establishPrecedence(listOf(gathered, BackupManifest.decode(readBack)), now()).toTypedArray())
+                val combined = SyncMerger.gather(*repository.establishPrecedence(listOf(gathered, BackupManifest.decode(readBack)), now()).toTypedArray())
+                seen = combined
+                onSeen(combined)
                 return@repeat
             }
             // Duplicate manifests are kept, never deleted: another device may write one after our
@@ -1644,6 +1741,15 @@ class DriveSyncService(
                 }
             }
 
+            // A42: the audio of a line deleted forever here goes from Drive once no listed line names it.
+            val listedOneLiners = (merged.oneLiners + merged.trashedOneLiners).mapTo(HashSet()) { it.id }
+            for (id in oneLinerState?.ledger?.deletedAt?.keys.orEmpty()) {
+                if (id in listedOneLiners) continue
+                oneLinerObjects[OneLinerMerger.driveName(id)].orEmpty()
+                    .filter { it.appProperties["id"] == id }
+                    .forEach { driveClient.deleteFile(token, it.id) }
+            }
+
             var damaged = 0
             var missing = 0
             var restored = 0
@@ -1670,15 +1776,22 @@ class DriveSyncService(
                     entry.id to driveFiles[BackupManifest.recordingDriveName(entry.id)].orEmpty()
                         .sortedBy { if (intact(it, entry)) 0 else 1 }.map { it.id }
                 }
-                damaged = restoreRemoteRecordings(token, repository, merged.recordings, filesById + uploaded, localFiles, candidates, merged.deletions)
+                damaged += restoreRemoteRecordings(token, repository, merged.recordings, filesById + uploaded, localFiles, candidates, merged.deletions)
                 val heldHere = localFiles.mapTo(HashSet()) { it.entry.id }
-                missing = merged.recordings.count { it.isTransferable && it.id !in heldHere && driveFileFor(it) == null }
+                missing += merged.recordings.count { it.isTransferable && it.id !in heldHere && driveFileFor(it) == null }
+                // A42: One Liner audio this device lacks is placed before the rows that name it.
+                oneLiners()?.let { store ->
+                    val (oneLinerDamaged, oneLinerMissing) = restoreOneLinerAudio(token, store, merged, oneLinerObjects)
+                    damaged += oneLinerDamaged
+                    missing += oneLinerMissing
+                }
                 // The unresolved inputs go to the transactional apply, which resolves them
                 // once more together with what this device holds at commit time.
                 // The apply needs the last reconciliation to still hold (it throws otherwise).
                 val commit: suspend () -> Unit = {
                     RecordingTransitions.reconcile(repository, filesDir)
                     committed = repository.applySyncResult(gathered, base)
+                    oneLiners()?.applySync(merged.oneLiners, merged.trashedOneLiners, now())
                 }
                 if (aroundCommit != null) aroundCommit(commit) else commit()
                 quarantineDeletedRecordings(repository, filesDir)
@@ -1699,6 +1812,45 @@ class DriveSyncService(
             return PushOutcome(merged, committed, skipped, damaged, notMigrated.size, conflicting, keptDeleted, missing, restored)
         }
         throw DriveNetworkException(CONFLICT_MESSAGE)
+    }
+
+    /**
+     * A42: downloads the audio of each listed One Liner whose file is not here, verified by
+     * size and digest before it is placed; nothing here is replaced. Returns how many did not
+     * match their digest and how many Drive does not hold.
+     */
+    private suspend fun restoreOneLinerAudio(
+        token: String,
+        store: OneLinersStore,
+        merged: SyncBlob,
+        objects: Map<String, List<DriveFileMetadata>>
+    ): Pair<Int, Int> {
+        var damaged = 0
+        var missing = 0
+        val placed = HashSet<String>()
+        for (entry in merged.oneLiners + merged.trashedOneLiners) {
+            val fileName = entry.line.audioFileName ?: continue
+            if (!entry.hasBackedUpAudio || fileName in placed || store.hasAudio(fileName)) continue
+            if (entry.audioBytes!! > RecordingManifestEntry.MAX_SYNC_RECORDING_BYTES) continue
+            val candidates = objects[OneLinerMerger.driveName(entry.id)].orEmpty()
+                .sortedBy { if (it.appProperties["sha256"] == entry.audioSha256) 0 else 1 }
+            if (candidates.isEmpty()) {
+                missing++
+                continue
+            }
+            val bytes = candidates.firstNotNullOfOrNull { file ->
+                runCatching { driveClient.downloadFile(token, file.id, entry.audioBytes) }
+                    // A copy too large for its listing, or one gone since the listing, is not this take's audio.
+                    .getOrElse { if (it is DriveDownloadTooLargeException || (it is DriveHttpException && it.statusCode == 404)) null else throw it }
+                    ?.takeIf { it.size.toLong() == entry.audioBytes && BackupManifest.sha256Hex(it) == entry.audioSha256 }
+            }
+            if (bytes == null) {
+                damaged++
+                continue
+            }
+            if (store.placeAudio(fileName, bytes, entry.audioSha256!!)) placed += fileName
+        }
+        return damaged to missing
     }
 
     /**

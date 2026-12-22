@@ -48,13 +48,10 @@ enum RhymeAITokens {
         static let md: CGFloat = 12
         static let lg: CGFloat = 16
         static let xl: CGFloat = 22
-        static let xxl: CGFloat = 32
         static let pill: CGFloat = 52
     }
 
     enum Layout {
-        static let drawerMinWidth: CGFloat = 300
-        static let drawerMaxWidth: CGFloat = 360
         static let assistantColumnWidth: CGFloat = 380
         static let assistantReadableWidth: CGFloat = 420
         static let assistantSheetHandleArea: CGFloat = Touch.minimum
@@ -62,6 +59,15 @@ enum RhymeAITokens {
         static let assistantSheetHandleHeight: CGFloat = 4
         static let editorMaxWidth: CGFloat = 740
         static let editorBottomRest: CGFloat = 200
+
+        /// The bars that share the slot under the writing column (rewrite chips,
+        /// rewrite review, "Line added") swap in place, so they share one width
+        /// and one shape: a pill on one line, the 22pt card radius once they wrap.
+        static let accessoryBarMaxWidth: CGFloat = assistantReadableWidth
+
+        static func accessoryBarRadius(wraps: Bool) -> CGFloat {
+            wraps ? Radius.xl : Radius.pill
+        }
 
         /// Regular-width side columns (the inline assistant, the songs drawer)
         /// take the minor golden share (38.2%) of the window, never under 380pt.
@@ -117,7 +123,12 @@ struct RhymeAIPressButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(reduceMotion ? nil : RhymeAITokens.Motion.feedback, value: configuration.isPressed)
+            // Down on the 160ms feedback tier, as ink meets paper; back up on the
+            // presentation spring, so the release settles instead of snapping.
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? RhymeAITokens.Motion.feedback : RhymeAITokens.Motion.presentation),
+                value: configuration.isPressed
+            )
             .onChange(of: configuration.isPressed) { _, isPressed in
                 onPressingChanged?(isPressed)
             }
@@ -156,11 +167,11 @@ func withRhymeAnimation<Result>(_ animation: Animation?, reduceMotion: Bool, _ b
 }
 
 
-private struct LiquidGlassSurfaceModifier: ViewModifier {
+private struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    let cornerRadius: CGFloat
+    let shape: S
     let tint: Color?
     let interactive: Bool
     let fallbackOpacity: Double
@@ -173,20 +184,16 @@ private struct LiquidGlassSurfaceModifier: ViewModifier {
         let surface = interactive ? palette.raisedSurface : palette.surface
 
         content
-            .background(
-                surface,
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
+            .background(surface, in: shape)
             .overlay {
                 if let tint {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    shape
                         .fill(tint.opacity(fallbackOpacity))
                         .allowsHitTesting(false)
                 }
             }
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(border, lineWidth: 1)
+                shape.strokeBorder(border, lineWidth: 1)
             )
     }
 }
@@ -278,6 +285,337 @@ private struct ChromeShadowModifier: ViewModifier {
     }
 }
 
+/// Toasts (undo, recording-elsewhere) float over content: one soft shadow in
+/// the palette's shadow ink, so Graphite never casts a cream glow. Increase
+/// Contrast keeps it tight, since the toast's outline already carries the edge.
+private struct ToastShadowModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let ink = appearance.palette.shadowInk
+        content.shadow(
+            color: ink.opacity(colorSchemeContrast == .increased ? 0.12 : 0.18),
+            radius: colorSchemeContrast == .increased ? 2 : 14,
+            y: colorSchemeContrast == .increased ? 1 : 4
+        )
+    }
+}
+
+/// The outline of a custom interactive control: the light outline normally,
+/// the strong one under Increase Contrast.
+enum OutlineBorderPolicy {
+    static func usesStrongOutline(colorSchemeContrast: ColorSchemeContrast) -> Bool {
+        colorSchemeContrast == .increased
+    }
+}
+
+private struct OutlineBorderModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let shape: S
+    let lineWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        let palette = appearance.palette
+        content.overlay {
+            shape.strokeBorder(
+                OutlineBorderPolicy.usesStrongOutline(colorSchemeContrast: colorSchemeContrast) ? palette.outlineStrong : palette.outline,
+                lineWidth: lineWidth
+            )
+        }
+    }
+}
+
+/// One empty state for every list: glyph and text in secondary ink at 100%
+/// (not the system grey), a sentence-case title, and a caption naming the next
+/// step. `compact` is the quieter no-matches variant under an active search.
+struct EmptyStateView: View {
+    @Environment(\.appAppearanceStyle) private var appearance
+
+    let systemImage: String
+    let title: String
+    var caption: String? = nil
+    var compact = false
+
+    var body: some View {
+        VStack(spacing: compact ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.sm) {
+            Image(systemName: systemImage)
+                .font(compact ? .body : .title2)
+                .accessibilityHidden(true)
+            VStack(spacing: RhymeAITokens.Spacing.xxs) {
+                Text(title)
+                    .font(.subheadline)
+                    .lineLimit(nil)
+                if let caption {
+                    Text(caption)
+                        .font(.caption)
+                        .lineLimit(nil)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(appearance.palette.secondaryInk)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, compact ? RhymeAITokens.Spacing.md : RhymeAITokens.Touch.minimum)
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+    }
+}
+
+/// Policy for frosted bars and floating chrome pills over scrolled content.
+enum FrostedBarSurfacePolicy {
+    static func usesSolidFallback(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
+        reduceTransparency || increasedContrast
+    }
+
+    /// The solid fallback is also where a frosted edge loses its blur, so the
+    /// hairline steps up to the strong outline there.
+    static func usesStrongBorder(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
+        usesSolidFallback(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast)
+    }
+
+    /// The appearance veil over the material: lighter on Graphite, where the
+    /// material already darkens toward the canvas.
+    static func tintOpacity(for appearance: AppAppearanceStyle) -> Double {
+        appearance == .graphite ? 0.35 : 0.40
+    }
+
+    /// Popover veil (Quick Capture in the menu bar): strong enough that Paper
+    /// and Ink keep their authored tone over dark or colorful desktop wallpaper.
+    static func popoverTintOpacity(for appearance: AppAppearanceStyle) -> Double {
+        appearance == .graphite ? 0.76 : 0.78
+    }
+}
+
+enum FrostedBarEdge: Equatable {
+    case top, bottom
+
+    var dividerAlignment: Alignment { self == .top ? .bottom : .top }
+    var ignoredSafeAreaEdges: Edge.Set { self == .top ? .top : .bottom }
+}
+
+/// The frosted fill every frosted surface shares: `.ultraThinMaterial` under
+/// the appearance veil. On macOS 27 SwiftUI's material samples the window's own
+/// content (a backdrop layer, never the desktop), and blurs scrolled text where
+/// an `NSVisualEffectView` blending within the window drew nearly opaque.
+private struct FrostedFill<S: Shape>: View {
+    let shape: S
+    let veil: Color
+    let veilOpacity: Double
+
+    var body: some View {
+        shape
+            .fill(.ultraThinMaterial)
+            .overlay(shape.fill(veil.opacity(veilOpacity)))
+    }
+}
+
+private struct FrostedBarSurfaceModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let edge: FrostedBarEdge
+    let tint: Color?
+    let showsDivider: Bool
+    let ignoresSafeArea: Bool
+
+    func body(content: Content) -> some View {
+        let increasedContrast = colorSchemeContrast == .increased
+        let solid = FrostedBarSurfacePolicy.usesSolidFallback(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast
+        )
+        let veil = tint ?? appearance.palette.canvas
+
+        content
+            .background {
+                Group {
+                    if solid {
+                        veil
+                    } else {
+                        FrostedFill(
+                            shape: Rectangle(),
+                            veil: veil,
+                            veilOpacity: FrostedBarSurfacePolicy.tintOpacity(for: appearance)
+                        )
+                    }
+                }
+                .ignoresSafeArea(edges: ignoresSafeArea ? edge.ignoredSafeAreaEdges : [])
+            }
+            .overlay(alignment: edge.dividerAlignment) {
+                if showsDivider {
+                    divider(strong: FrostedBarSurfacePolicy.usesStrongBorder(
+                        reduceTransparency: reduceTransparency,
+                        increasedContrast: increasedContrast
+                    ))
+                }
+            }
+    }
+
+    /// The Mac's system separator is a cool grey that seams on Paper, so the
+    /// Mac draws the palette's hairline; iOS keeps the system divider.
+    @ViewBuilder
+    private func divider(strong: Bool) -> some View {
+        #if os(macOS)
+        Rectangle()
+            .fill(strong ? appearance.palette.outlineStrong : appearance.palette.outline)
+            .frame(height: RhymeAITokens.Spacing.hairline)
+            .allowsHitTesting(false)
+        #else
+        Divider()
+        #endif
+    }
+}
+
+/// Floating chrome (the rewrite chips, rewrite review and "Line added" bars):
+/// frosted under the appearance veil with a hairline and the chrome shadow.
+/// Reduce Transparency and Increase Contrast make it a solid slab with the strong outline.
+private struct FrostedChromeSurfaceModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let shape: S
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        let palette = appearance.palette
+        let increasedContrast = colorSchemeContrast == .increased
+        let solid = FrostedBarSurfacePolicy.usesSolidFallback(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast
+        )
+        let strong = FrostedBarSurfacePolicy.usesStrongBorder(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast
+        )
+
+        content
+            .background {
+                Group {
+                    if solid {
+                        shape.fill(isEnabled ? palette.surfaceHigh : palette.raisedSurface)
+                    } else {
+                        FrostedFill(
+                            shape: shape,
+                            veil: isEnabled ? palette.canvas : palette.raisedSurface,
+                            veilOpacity: FrostedBarSurfacePolicy.tintOpacity(for: appearance)
+                        )
+                    }
+                }
+                .chromeShadow()
+            }
+            .overlay {
+                shape.strokeBorder(strong ? palette.outlineStrong : palette.outline, lineWidth: RhymeAITokens.Spacing.hairline)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+#if os(macOS)
+/// The window toolbar over a page: the system's own toolbar background is
+/// hidden (on macOS 27 its colour fill still drew a bright band, FEF5E4 over
+/// Paper's F3EEDF) and a frosted strip fills the top safe
+/// area instead, so scrolled lyrics and cards blur under the toolbar in the
+/// page's own tone. Reduce Transparency and Increase Contrast get the canvas.
+private struct MacFrostedWindowToolbarModifier: ViewModifier {
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let solid = FrostedBarSurfacePolicy.usesSolidFallback(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: colorSchemeContrast == .increased
+        )
+
+        content
+            .toolbarBackground(.hidden, for: .windowToolbar)
+            // With the inspector open, macOS 27 still draws a near-white titlebar
+            // band (FEFDFA over Paper) despite the hidden toolbar background; a
+            // transparent titlebar lets the frosted strip below show through, and
+            // syncing window.appearance keeps toolbar text dark on Ink/Paper even
+            // when macOS itself is in Dark Mode.
+            .background {
+                TransparentTitlebar(appearance: appearance)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .top) {
+                // A zero-height anchor on the safe area's top edge; its
+                // background grows up through the toolbar's inset only.
+                Color.clear
+                    .frame(height: 0)
+                    .background {
+                        Group {
+                            if solid {
+                                appearance.palette.canvas
+                            } else {
+                                FrostedFill(
+                                    shape: Rectangle(),
+                                    veil: appearance.palette.canvas,
+                                    veilOpacity: FrostedBarSurfacePolicy.tintOpacity(for: appearance)
+                                )
+                            }
+                        }
+                        .ignoresSafeArea(edges: .top)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+/// Makes the hosting window's titlebar transparent and syncs its NSAppearance
+/// and backgroundColor to the user's chosen Writers Block appearance so both
+/// full-size split windows and `.preference` Settings windows match without seams.
+/// Diff-guarded so SwiftUI updates never mutate the window needlessly.
+private struct TransparentTitlebar: NSViewRepresentable {
+    let appearance: AppAppearanceStyle
+
+    final class Probe: NSView {
+        var appearanceStyle: AppAppearanceStyle = .ink
+        private var appliedStyle: AppAppearanceStyle?
+        private weak var appliedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            syncWindow()
+        }
+
+        func syncWindow() {
+            guard let window else { return }
+            if !window.titlebarAppearsTransparent {
+                window.titlebarAppearsTransparent = true
+            }
+            let targetName: NSAppearance.Name = appearanceStyle.preferredColorScheme == .dark ? .darkAqua : .aqua
+            if window.appearance?.name != targetName {
+                window.appearance = NSAppearance(named: targetName)
+            }
+            if appliedWindow !== window || appliedStyle != appearanceStyle {
+                appliedWindow = window
+                appliedStyle = appearanceStyle
+                window.backgroundColor = NSColor(appearanceStyle.palette.canvas)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.appearanceStyle = appearance
+        return probe
+    }
+
+    func updateNSView(_ nsView: Probe, context: Context) {
+        nsView.appearanceStyle = appearance
+        nsView.syncWindow()
+    }
+}
+#endif
+
 extension View {
     func surfaceLevel<S: InsettableShape>(_ level: SurfaceLevel, shape: S) -> some View {
         modifier(SurfaceLevelModifier(level: level, shape: shape))
@@ -291,19 +629,46 @@ extension View {
         modifier(ChromeShadowModifier())
     }
 
-    func liquidGlassSurface(
-        cornerRadius: CGFloat,
+    func toastShadow() -> some View {
+        modifier(ToastShadowModifier())
+    }
+
+    /// A custom control's outline that turns strong under Increase Contrast.
+    func outlineBorder<S: InsettableShape>(_ shape: S, lineWidth: CGFloat = 1) -> some View {
+        modifier(OutlineBorderModifier(shape: shape, lineWidth: lineWidth))
+    }
+
+    func outlineBorder(cornerRadius: CGFloat, lineWidth: CGFloat = 1) -> some View {
+        outlineBorder(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), lineWidth: lineWidth)
+    }
+
+    func liquidGlassSurface<S: InsettableShape>(
+        shape: S,
         tint: Color? = nil,
         interactive: Bool = false,
         fallbackOpacity: Double = 0.05
     ) -> some View {
         modifier(
             LiquidGlassSurfaceModifier(
-                cornerRadius: cornerRadius,
+                shape: shape,
                 tint: tint,
                 interactive: interactive,
                 fallbackOpacity: fallbackOpacity
             )
+        )
+    }
+
+    func liquidGlassSurface(
+        cornerRadius: CGFloat,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        fallbackOpacity: Double = 0.05
+    ) -> some View {
+        liquidGlassSurface(
+            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            tint: tint,
+            interactive: interactive,
+            fallbackOpacity: fallbackOpacity
         )
     }
 
@@ -317,4 +682,54 @@ extension View {
     func liquidGlassGroup(spacing: CGFloat = 16) -> some View {
         self
     }
+
+    func frostedBarSurface(
+        edge: FrostedBarEdge = .top,
+        tint: Color? = nil,
+        showsDivider: Bool = true,
+        ignoresSafeArea: Bool = true
+    ) -> some View {
+        modifier(FrostedBarSurfaceModifier(
+            edge: edge,
+            tint: tint,
+            showsDivider: showsDivider,
+            ignoresSafeArea: ignoresSafeArea
+        ))
+    }
+
+    /// Frosted floating chrome in a circular capsule (avoids continuous-capsule tangent ticks). `isEnabled` false veils it in the raised surface.
+    func frostedChromePill(isEnabled: Bool = true) -> some View {
+        modifier(FrostedChromeSurfaceModifier(shape: Capsule(style: .circular), isEnabled: isEnabled))
+    }
+
+    /// Frosted floating chrome in a continuous rounded rectangle or custom shape.
+    func frostedChromeSurface<S: InsettableShape>(shape: S, isEnabled: Bool = true) -> some View {
+        modifier(FrostedChromeSurfaceModifier(shape: shape, isEnabled: isEnabled))
+    }
+
+    func frostedChromeSurface(cornerRadius: CGFloat, isEnabled: Bool = true) -> some View {
+        frostedChromeSurface(
+            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            isEnabled: isEnabled
+        )
+    }
+
+    #if os(macOS)
+    /// The window toolbar frosted in the page's tone over scrolled content.
+    func macFrostedWindowToolbar() -> some View {
+        modifier(MacFrostedWindowToolbarModifier())
+    }
+    #endif
+}
+
+extension VerticalAlignment {
+    private enum UpperGolden: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat {
+            d.height * (1 - RhymeAITokens.inversePhi)
+        }
+    }
+
+    /// The upper golden line (38.2% down). As a frame's alignment it splits a
+    /// container's spare height 38.2% above the content and 61.8% below.
+    static let upperGolden = VerticalAlignment(UpperGolden.self)
 }

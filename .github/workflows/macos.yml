@@ -40,7 +40,7 @@ jobs:
       # ("Connection invalid"). The iOS workflow still runs both.
       - name: Unit tests
         run: |
-          xcodebuild test \
+          xcodebuild test -onlyUsePackageVersionsFromResolvedFile \
             -project "Writers Block/Writers Block.xcodeproj" \
             -scheme "Writers Block macOS Tests" \
             -destination "platform=macOS" \

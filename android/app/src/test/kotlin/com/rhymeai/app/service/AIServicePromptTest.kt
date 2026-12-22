@@ -24,6 +24,44 @@ import kotlin.test.assertTrue
 
 class AIServicePromptTest {
     @Test
+    fun localRewriteAnchorsContextAtSelectionEndAndExcludesRejectedPassages() {
+        val service = AIService()
+        val selected = "draft one\ndraft two"
+        val song = "Opening stanza\n\n[Verse]\n$selected\nLater private line"
+        for (wholeSong in listOf(false, true)) {
+            val prompt = service.buildLocalRewritePrompt(RewriteAction.REPHRASE, song, selected,
+                selectionStart = song.indexOf(selected), useWholeSongContext = wholeSong,
+                rejectedCandidates = setOf("Rejected\npreview"))
+            assertEquals(wholeSong, prompt.contains("Opening stanza"))
+            assertContains(prompt, "[Verse]\n$selected")
+            assertFalse(prompt.contains("Later private line"))
+            assertFalse(prompt.contains("Line containing the selected word:"))
+            assertContains(prompt, "Do not repeat any of these rejected rewrites: Rejected preview.")
+        }
+    }
+
+    @Test
+    fun internalHarderRhymeStopsBeforeModelLookupAndLineEndingPromptNamesTheAnchor() = runBlocking {
+        val service = AIService()
+        val error = kotlin.test.assertFailsWith<RuntimeException> {
+            service.getRewrite(AIProvider.LOCAL, "", "", RewriteAction.HARDER_RHYME,
+                "night falls", "night", selectionStart = 0)
+        }
+        assertEquals("No safe rhyme. Select the line.", error.message)
+        val prompt = service.buildLocalRewritePrompt(RewriteAction.HARDER_RHYME, "night falls", "falls",
+            selectionStart = 6, rejectedCandidates = setOf("CAN'T", "cant", "can-t"))
+        assertContains(prompt, "keeps the rhyme sound of \"falls\"")
+        assertContains(prompt, "rejected words: cant, falls.")
+    }
+
+    @Test
+    fun synonymWindowKeepsLateWordOccurrence() {
+        val line = "old ".repeat(70) + "a promise in the dark"
+        val prompt = AIService().buildLocalSynonymsPrompt("promise", line, 6)
+        assertContains(prompt, "a promise in the dark\"")
+    }
+
+    @Test
     fun reducedPayloadsExcludePrivateLyricsForEveryCloudProvider() {
         val service = AIService()
         val privateText = "PRIVATE_VERSE_SENTINEL"
@@ -561,5 +599,30 @@ class AIServicePromptTest {
         assertNotNull(hookLine, "Expected at least one isHook=true suggestion when end word matches chorus")
         assertEquals(listOf("The window glowed"), results.map { it.text })
         assertEquals(2, hookLine.rhymeTier)
+    }
+
+    @Test
+    fun synonymWindowMatchesWholeWordInsteadOfEarlierSubstring() {
+        val service = AIService()
+        val line = "we start the long road " + "down the quiet lane ".repeat(11) + "and keep the art alive tonight"
+        assertTrue(line.length > 180)
+        val prompt = service.buildLocalSynonymsPrompt("art", line, 8)
+        assertContains(prompt, "and keep the art alive tonight")
+        assertFalse(prompt.contains("we start the long road"))
+    }
+
+    @Test
+    fun rewriteContextTrailingNewlineDoesNotIncludeFollowingLine() {
+        val service = AIService()
+        val lyrics = "[Verse]\nfirst line here\nsecond line here\n\n[Chorus]\nlater line"
+        val start = lyrics.indexOf("first")
+        assertEquals(
+            "[Verse]\nfirst line here",
+            service.localRewriteLyricsContext(lyrics, start, "first line here\n", useWholeSongContext = false)
+        )
+        assertEquals(
+            "[Verse]\nfirst line here",
+            service.localRewriteLyricsContext(lyrics, start, "first line here\r\n", useWholeSongContext = true)
+        )
     }
 }

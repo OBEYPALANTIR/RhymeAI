@@ -4,7 +4,6 @@ import SwiftUI
 /// The pool of stray lines, newest first. Nothing here belongs to a song until
 /// the writer sends it to one.
 struct OneLinersView: View {
-    var onDismiss: () -> Void
     /// This screen was opened from outside the app and opens the captures shortcuts and widgets ask for.
     var takesRequests = false
 
@@ -24,6 +23,7 @@ struct OneLinersView: View {
     @Query(sort: \SongProject.updatedAt, order: .reverse) private var projects: [SongProject]
     @State private var searchText = ""
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
+    @AppStorage(OneLinerInstantAction.storageKey) private var instantActionRawValue = OneLinerInstantAction.keyboard.rawValue
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var searchFocused: Bool
     @State private var capture: OneLinerCaptureMode?
@@ -57,31 +57,77 @@ struct OneLinersView: View {
         ZStack {
             AppWritingBackground()
 
+            #if os(macOS)
+            if pageScrolls {
+                list
+                    .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                    .overlay(alignment: .bottom) {
+                        if let toast {
+                            macToast(toast)
+                                .padding(.bottom, RhymeAITokens.Rhythm.standard)
+                        }
+                    }
+            } else {
+                list
+                    .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        header
+                            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+                            .padding(.top, Self.headerTopInset)
+                            .padding(.bottom, RhymeAITokens.Rhythm.related)
+                            .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                            .frame(maxWidth: .infinity)
+                            .frostedBarSurface(edge: .top, ignoresSafeArea: false)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        footer
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+                            .padding(.vertical, RhymeAITokens.Rhythm.related)
+                            .frame(maxWidth: RhymeAITokens.Layout.editorMaxWidth)
+                            .frame(maxWidth: .infinity)
+                            .frostedBarSurface(edge: .bottom)
+                            .overlay(alignment: .top) {
+                                if let toast {
+                                    macToast(toast)
+                                        .alignmentGuide(.top) { $0[.bottom] + RhymeAITokens.Rhythm.related }
+                                }
+                            }
+                    }
+            }
+            #else
             VStack(alignment: .leading, spacing: 0) {
-                #if !os(macOS)
-                // On the Mac the window's sidebar leads back to the songs.
-                topBar
-                #endif
                 if !pageScrolls {
                     header
                         .padding(.horizontal, RhymeAITokens.Rhythm.standard)
-                        .padding(.top, RhymeAITokens.Rhythm.standard)
+                        .padding(.top, Self.headerTopInset)
                 }
 
-                #if os(macOS)
-                // Record and Type sit in the header row on the Mac.
-                list
-                #else
                 if pageScrolls {
                     // Below the list, not over it, so no row or caption sits under the actions at rest.
                     list
+                        .overlay(alignment: .bottom) {
+                            if let toast {
+                                toastBanner(toast)
+                                    .padding(.bottom, RhymeAITokens.Rhythm.related)
+                            }
+                        }
                     floatingActions
                         .frame(maxWidth: .infinity, alignment: dominantHand.clusterAlignment(in: layoutDirection))
                 } else {
                     list
-                        .overlay(alignment: dominantHand.clusterAlignment(in: layoutDirection)) { floatingActions }
+                        .overlay(alignment: .bottom) {
+                            VStack(spacing: RhymeAITokens.Rhythm.related) {
+                                if let toast {
+                                    toastBanner(toast)
+                                }
+                                floatingActions
+                                    .frame(maxWidth: .infinity, alignment: dominantHand.clusterAlignment(in: layoutDirection))
+                            }
+                        }
                 }
-                #endif
 
                 if !pageScrolls {
                     footer
@@ -91,18 +137,9 @@ struct OneLinersView: View {
             }
             .frame(maxWidth: isRegularWidth ? RhymeAITokens.Layout.editorMaxWidth : .infinity)
 
-            if let toast {
-                toastView(toast)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.horizontal, RhymeAITokens.Spacing.lg)
-                    // Clear the floating Record and Type actions (in the header on the Mac).
-                    .padding(.bottom, Self.toastBottomInset)
-                    .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
-                    .zIndex(1)
-            }
+            #endif
         }
-        // The background opts out of hit testing; without a shape, taps on
-        // blank parts of the screen reach the songs drawer underneath.
+        // The background opts out of hit testing; the shape keeps blank areas part of this view.
         .contentShape(Rectangle())
         .foregroundStyle(palette.primaryInk)
         .onAppear { try? store.purgeExpired() }
@@ -129,41 +166,16 @@ struct OneLinersView: View {
                 }
             }
             .environment(\.appAppearanceStyle, appearance)
+            .macSheetFrame(.oneLinerCapture)
         }
         .sheet(item: $sendingLine) { line in
             songPicker(for: line)
                 .environment(\.appAppearanceStyle, appearance)
+                .macSheetFrame(.sendToSong)
         }
     }
 
     // MARK: - Header
-
-    private var topBar: some View {
-        ZStack {
-            Text("One Liners")
-                .font(.headline)
-                .accessibilityHidden(true)
-            HStack {
-                Button(action: onDismiss) {
-                    HStack(spacing: RhymeAITokens.Spacing.xxs) {
-                        Image(systemName: "chevron.left")
-                            .font(.body.weight(.semibold))
-                        // At accessibility sizes the label ran into the centred title.
-                        if !dynamicTypeSize.isAccessibilitySize {
-                            Text("Songs")
-                        }
-                    }
-                    .foregroundStyle(palette.secondaryInk)
-                    .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
-                }
-                .buttonStyle(.rhymePress)
-                .accessibilityLabel("Back to songs")
-                Spacer()
-            }
-        }
-        .padding(.horizontal, RhymeAITokens.Spacing.sm)
-        .padding(.top, RhymeAITokens.Spacing.xs)
-    }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
@@ -172,7 +184,6 @@ struct OneLinersView: View {
                 title
                 Spacer(minLength: RhymeAITokens.Spacing.sm)
                 macCaptureButton("Record", systemImage: "mic.fill", label: "Record a one liner") {
-                    viewModel.voiceMemoService.stopPlayback()
                     openCapture(.record)
                 }
                 macCaptureButton("Type", systemImage: "keyboard", label: "Type a one liner") {
@@ -197,11 +208,18 @@ struct OneLinersView: View {
             .font(.largeTitle.weight(.bold))
             .fontDesign(.serif)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("oneLinersTitle")
     }
 
     #if os(macOS)
-    private static let toastBottomInset = RhymeAITokens.Rhythm.standard
+    private static let headerTopInset = RhymeAITokens.Rhythm.standard
     private static let listBottomInset: CGFloat = 0
+
+    private func macToast(_ toast: Toast) -> some View {
+        toastView(toast)
+            .padding(.horizontal, RhymeAITokens.Spacing.lg)
+            .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
+    }
 
     /// A standard Mac push button: no floating chrome, the 28pt Mac target.
     private func macCaptureButton(_ title: String, systemImage: String, label: String, action: @escaping () -> Void) -> some View {
@@ -214,19 +232,25 @@ struct OneLinersView: View {
         .accessibilityLabel(label)
     }
     #else
-    private static let toastBottomInset = RhymeAITokens.Rhythm.primary + RhymeAITokens.Rhythm.section + RhymeAITokens.Rhythm.standard
+    // The sheet's safe-area padding (ContentView) already clears the drag indicator.
+    private static let headerTopInset: CGFloat = 0
     private static let listBottomInset = RhymeAITokens.Rhythm.primary + RhymeAITokens.Rhythm.section
     #endif
 
+    @ViewBuilder
     private var footer: some View {
         #if os(macOS)
         Text("Right-click a line to send it to a song or move it to Trash. Used lines stay.")
             .font(.caption)
             .foregroundStyle(palette.secondaryInk)
         #else
-        Text("Swipe right to send to a song, left to trash. Used lines stay.")
+        // Beside the floating actions, so it hugs the same physical edge.
+        let edge = dominantHand.textEdge(in: layoutDirection)
+        Text(Self.swipeHint(layoutDirection: layoutDirection))
             .font(.caption)
             .foregroundStyle(palette.secondaryInk)
+            .multilineTextAlignment(edge == .leading ? .leading : .trailing)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))
         #endif
     }
 
@@ -298,12 +322,12 @@ struct OneLinersView: View {
     @ViewBuilder
     private var listRows: some View {
         if pageScrolls {
-            pageRow(header, top: RhymeAITokens.Rhythm.standard, bottom: 0)
+            pageRow(header, top: Self.headerTopInset, bottom: 0)
         }
         if lines.isEmpty {
-            emptyState(title: "No one liners yet.", caption: "\(PlatformWording.tap) Record or Type to catch a line before it slips away.")
+            emptyState(EmptyStateView(systemImage: "text.quote", title: "No one liners yet.", caption: "\(PlatformWording.tap) Record or Type to catch a line before it slips away."))
         } else if filteredLines.isEmpty {
-            emptyState(title: "No one liners match your search.", caption: nil)
+            emptyState(EmptyStateView(systemImage: "magnifyingglass", title: "No one liners match your search.", compact: true))
         } else {
             ForEach(filteredLines, id: \.id) { line in
                 row(line)
@@ -328,7 +352,7 @@ struct OneLinersView: View {
                             searchFocused = false
                             sendingLine = line
                         } label: {
-                            Label("Send to song", systemImage: "arrow.turn.down.right")
+                            Label("Send to Song", systemImage: "arrow.turn.down.right")
                         }
                         .tint(palette.action)
                         // An audio-only line has no words to send yet.
@@ -343,6 +367,8 @@ struct OneLinersView: View {
                     }
                     #if os(macOS)
                     .contextMenu {
+                        Button("Edit…") { openCapture(.edit(line)) }
+                        Divider()
                         Button("Send to Song…") { sendingLine = line }
                             .disabled(line.text.isEmpty)
                         Button("Move to Trash", role: .destructive) { trash(line) }
@@ -362,7 +388,11 @@ struct OneLinersView: View {
             .scrollDismissesKeyboard(.immediately)
             // Room under the last row for the floating Record and Type actions.
             .contentMargins(.bottom, pageScrolls ? 0 : Self.listBottomInset, for: .scrollContent)
-            .padding(.top, RhymeAITokens.Rhythm.related)
+            #if os(macOS)
+            .padding(.top, pageScrolls ? RhymeAITokens.Rhythm.related : 0)
+            #else
+            .padding(.top, pageScrolls ? 0 : RhymeAITokens.Rhythm.related)
+            #endif
             .rhymeAnimation(RhymeAITokens.Motion.state, value: lines.isEmpty)
     }
 
@@ -387,8 +417,8 @@ struct OneLinersView: View {
 
                 if isVoiceOnly {
                     let editHint = availability == .missing
-                        ? "\(PlatformWording.tap) to type the words."
-                        : "Transcribe or type the words first. \(PlatformWording.tap) to add them."
+                        ? "\(Self.editGesture) to type the words."
+                        : "Transcribe or type the words first. \(Self.editGesture) to add them."
                     Text(editHint)
                         .font(.caption)
                         .foregroundStyle(palette.secondaryInk)
@@ -423,7 +453,13 @@ struct OneLinersView: View {
                 .foregroundStyle(palette.secondaryInk)
             }
             .contentShape(Rectangle())
+            #if os(macOS)
+            // A click selects the row, for Delete and the menus, as Mac lists do; a
+            // double-click edits. Simultaneous, so the list still gets the first click.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { openCapture(.edit(line)) })
+            #else
             .onTapGesture { openCapture(.edit(line)) }
+            #endif
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Edits the words")
@@ -467,34 +503,44 @@ struct OneLinersView: View {
                 .font(.body.weight(.medium))
                 .foregroundStyle(isPlaying ? palette.recording : palette.secondaryInk)
                 .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
-                .overlay(Circle().strokeBorder(palette.outline, lineWidth: 1))
+                .outlineBorder(Circle())
         }
         // Borderless: in a List a plain button would take taps for the whole row.
         .buttonStyle(.borderless)
         .accessibilityLabel(isPlaying ? "Stop take" : "Play take")
     }
 
-    private func emptyState(title: String, caption: String?) -> some View {
-        VStack(spacing: RhymeAITokens.Spacing.xs) {
-            Image(systemName: "text.quote")
-                .font(.title2)
-                .foregroundStyle(palette.secondaryInk)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(palette.secondaryInk)
-            if let caption {
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, RhymeAITokens.Touch.minimum)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .transition(.opacity)
+    private func emptyState(_ view: EmptyStateView) -> some View {
+        view
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .transition(.opacity)
+    }
+
+    /// The swipe directions in words: Send is the leading action and Trash the
+    /// trailing one, so right-to-left layouts swap which way each swipe goes.
+    static func swipeHint(layoutDirection: LayoutDirection) -> String {
+        let rightToLeft = layoutDirection == .rightToLeft
+        return "Swipe \(rightToLeft ? "left" : "right") to send to a song, swipe \(rightToLeft ? "right" : "left") to trash. Used lines stay."
+    }
+
+    /// How a row opens for editing: a tap on iOS, a double-click in the Mac's list,
+    /// where a single click selects the row.
+    static var editGesture: String {
+        #if os(macOS)
+        "Double-click"
+        #else
+        PlatformWording.tap
+        #endif
+    }
+
+    /// The Mac picks songs from its sidebar; iOS from the songs drawer.
+    static var noSongsToSendText: String {
+        #if os(macOS)
+        "No songs yet. Create one from the songs sidebar first."
+        #else
+        "No songs yet. Create one from the songs drawer first."
+        #endif
     }
 
     // MARK: - Floating actions
@@ -521,6 +567,13 @@ struct OneLinersView: View {
         .dynamicTypeSize(pageScrolls ? .large : dynamicTypeSize)
     }
 
+    private func toastBanner(_ toast: Toast) -> some View {
+        toastView(toast)
+            .padding(.horizontal, RhymeAITokens.Spacing.lg)
+            .transition(reduceMotion ? .opacity : .offset(y: RhymeAITokens.Spacing.lg).combined(with: .opacity))
+            .zIndex(1)
+    }
+
     private var typeButton: some View {
         Button {
             openCapture(.type)
@@ -530,7 +583,7 @@ struct OneLinersView: View {
                 .foregroundStyle(palette.primaryInk)
                 .frame(width: RhymeAITokens.Touch.comfortable, height: RhymeAITokens.Touch.comfortable)
                 .background(palette.surface, in: Circle())
-                .overlay(Circle().strokeBorder(palette.outline, lineWidth: 1))
+                .outlineBorder(Circle())
                 .chromeShadow()
         }
         .buttonStyle(.rhymePress)
@@ -539,7 +592,6 @@ struct OneLinersView: View {
 
     private var recordButton: some View {
         Button {
-            viewModel.voiceMemoService.stopPlayback()
             openCapture(.record)
         } label: {
             HStack(spacing: RhymeAITokens.Spacing.xs) {
@@ -566,18 +618,22 @@ struct OneLinersView: View {
               let action = router.take([.record, .type, .open]) else { return }
         switch action {
         case .record:
-            viewModel.voiceMemoService.stopPlayback()
             openCapture(.record)
         case .type:
             openCapture(.type)
-        case .open, .stopRecording:
+        case .open:
+            // Opening the screen starts the writer's instant capture; the list stays underneath.
+            openCapture(OneLinerInstantAction.resolve(instantActionRawValue).captureMode)
+        case .stopRecording:
             break
         }
     }
 
-    /// A take playing would reach the microphone, so playback stops before any capture opens.
+    /// A take or voice memo playing would reach the microphone, so playback stops before any
+    /// capture opens, Type included: its mic starts a take too. Android `openCapture` does the same.
     private func openCapture(_ mode: OneLinerCaptureMode) {
         player.stop()
+        viewModel.voiceMemoService.stopPlayback()
         capture = mode
     }
 
@@ -587,7 +643,7 @@ struct OneLinersView: View {
         NavigationStack {
             List {
                 if projects.isEmpty {
-                    Text("No songs yet. Create one from the songs drawer first.")
+                    Text(Self.noSongsToSendText)
                         .font(.subheadline)
                         .foregroundStyle(palette.secondaryInk)
                         .listRowBackground(Color.clear)
@@ -601,7 +657,7 @@ struct OneLinersView: View {
                                 .font(.headline)
                                 .fontDesign(.serif)
                                 .foregroundStyle(palette.primaryInk)
-                            Text(project.id == viewModel.currentProjectId ? "Open now · goes in at the cursor" : "Goes in as the last line")
+                            Text(viewModel.isEditingSong(project) ? "Open now · goes in at the cursor" : "Goes in as the last line")
                                 .font(.caption)
                                 .foregroundStyle(palette.secondaryInk)
                         }
@@ -615,7 +671,7 @@ struct OneLinersView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(palette.surface)
-            .navigationTitle("Send to song")
+            .navigationTitle("Send to Song")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -691,7 +747,7 @@ struct OneLinersView: View {
         .frame(minHeight: RhymeAITokens.Touch.minimum)
         .frame(maxWidth: RhymeAITokens.Layout.assistantReadableWidth)
         .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.lg)
-        .shadow(color: palette.primaryInk.opacity(0.3), radius: 14, y: 4)
+        .toastShadow()
         .accessibilityElement(children: .combine)
         .task(id: toast.id) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)

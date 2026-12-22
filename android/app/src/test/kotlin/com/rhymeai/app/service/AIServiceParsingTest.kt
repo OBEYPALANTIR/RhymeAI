@@ -15,6 +15,68 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AIServiceParsingTest {
+    @Test
+    fun claudeErrorsBeforeTheSuggestionCapFailTheStream() = runBlocking<Unit> {
+        val payload = """{"type":"content_block_delta","delta":{"text":"We bend like branches\nLight from the kitchen\n"}}"""
+        val failure = """{"type":"error","error":{"type":"overloaded_error","message":"private provider detail"}}"""
+        val received = mutableListOf<SuggestedLine>()
+        val error = assertFailsWith<IllegalStateException> {
+            AIService().claudeSuggestionsFromPayloads(flowOf(payload, failure)).toList(received)
+        }
+        assertEquals(2, received.size)
+        assertEquals("Claude could not finish the response. Try again.", error.message)
+    }
+
+    @Test
+    fun claudeRateLimitMidStreamMapsToRateLimitMessage() = runBlocking<Unit> {
+        val failure = """{"type":"error","error":{"type":"rate_limit_error","message":"private rate detail"}}"""
+        val error = assertFailsWith<RuntimeException> {
+            AIService().claudeSuggestionsFromPayloads(flowOf(failure)).toList()
+        }
+        assertEquals("Provider rate limit reached — wait a moment and retry.", error.message)
+    }
+
+    @Test
+    fun suggestionStreamDropsAssistantPreamblesWithoutDroppingRealLyricOpeners() {
+        val raw = """
+            Sure, here you go
+            Sure here you go
+            Here are six lines
+            Here are three suggestions:
+            Here are my suggestions:
+            Here are twelve lines
+            Here are the next-line suggestions:
+            I can't help with that
+            I can’t help with that
+            I can't know the exact melody, but:
+            I cannot do that
+            As an AI, I write
+            Return only the lines
+            Do not number them
+            Do not resolve or conclude the song, do not sum it up, and no grand statements.
+            Do not copy any existing lyric line.
+            Do not apologize, explain limitations, or restate the rules.
+            I can't let go of yesterday
+            I cannot sleep tonight
+            Do not fade away
+            Sure as the sun will rise
+            Here are scars we carry
+            Sure! Here they are
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                "I can't let go of yesterday",
+                "I cannot sleep tonight",
+                "Do not fade away",
+                "Sure as the sun will rise",
+                "Here are scars we carry",
+                "Sure! Here they are"
+            ),
+            streamedLines(raw)
+        )
+    }
+
     private val dictionary = PronunciationDictionary.fromLines(
         sequenceOf(
             "glow\tG L OW1",
@@ -137,6 +199,43 @@ class AIServiceParsingTest {
         assertTrue(service.cleanLocalRewrite("First changed line\nSecond changed line\nThird line", selection).isBlank())
         assertTrue(service.cleanLocalRewrite(selection, selection).isBlank())
         assertTrue(service.cleanLocalRewrite("<end_of_turn>\nFirst changed line\n\nSecond changed line", selection).isBlank())
+    }
+
+    @Test
+    fun rewritePromptAndValidatorUseTheSameInnerPassageForLfAndCrlf() {
+        val service = AIService()
+        for (newline in listOf("\n", "\r\n")) {
+            val selection = "${newline}First source line$newline${newline}Second source line$newline"
+            val prompt = service.buildLocalRewriteUserPrompt(RewriteAction.REPHRASE, selection, selection)
+            assertContains(prompt, "Return exactly 3 lines.")
+            assertEquals(
+                "First changed line$newline${newline}Second changed line",
+                service.cleanLocalRewrite("First changed line\n\nSecond changed line", selection)
+            )
+            assertEquals("", service.cleanLocalRewrite("First changed line${newline}Second changed line", selection))
+        }
+        val paddedSelection = "   \nFirst source line\n   "
+        assertContains(
+            service.buildLocalRewriteUserPrompt(RewriteAction.REPHRASE, paddedSelection, paddedSelection),
+            "Return exactly 1 line."
+        )
+        assertEquals("First changed line", service.cleanLocalRewrite("First changed line", paddedSelection))
+    }
+
+    @Test
+    fun cloudRewriteAcceptsDifferentLineCountAndPreservesCrlf() {
+        val service = AIService()
+        assertEquals(
+            "Single concise line",
+            service.normalizeCloudRewrite("""{"rewrite":"Single concise line"}""", "First line\nSecond line")
+        )
+        assertEquals(
+            "Line one\r\nLine two\r\nLine three",
+            service.normalizeCloudRewrite(
+                """{"rewrite":"Line one\nLine two\nLine three\n"}""",
+                "Original one\r\nOriginal two"
+            )
+        )
     }
 
     @Test

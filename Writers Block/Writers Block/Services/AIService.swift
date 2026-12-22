@@ -85,13 +85,25 @@ struct AIService {
         var emitted = 0
     }
     private static let localRewriteAttempts = 2
-    /// On-device whole-song context budget, shared with Android
-    /// `localLyricsContext` (see PARITY.md): text up to head + tail characters
-    /// is sent as is; longer songs keep the opening `head` and closing `tail`
-    /// characters cut to whole lines.
-    static let localWholeSongHeadChars = 900
-    static let localWholeSongTailChars = 2200
+    /// On-device lyric budgets in UTF-16 units, shared with Android and the eval
+    /// `localLyricsContext` (see PARITY.md). Only lyrics up to the cursor are sent:
+    /// whole-song mode keeps up to head + tail units, off mode the cursor's stanza
+    /// within `localRecentContextChars`.
+    static let localRecentContextChars = 1200
+    static let localWholeSongHeadChars = 450
+    static let localWholeSongTailChars = 1350
     static let localTrimMarker = "[Lyrics trimmed for on-device speed]"
+    /// Second-chorus lines quoted in an on-device prompt: at most this many lines and characters.
+    static let localChorusLineLimit = 6
+    static let localChorusCharLimit = 320
+    /// Per-request GGUF output caps (tokens). The prompt is shrunk until it fits
+    /// `GGUFModelService.contextLength` minus the request's cap.
+    static let suggestionMaxTokens = 384
+    static let passageRewriteMaxTokens = 256
+    static let singleWordRewriteMaxTokens = 64
+    static let synonymMaxTokens = 128
+    /// Shrink levels `fitGGUFPrompt` tries; level 0 is the exact trained prompt.
+    static let localPromptFitLevels = 5
     /// Next-line intent sentence, byte-identical to Android.
     static let localSuggestionIntent =
         "The writer is stuck on the next line and wants ideas to pick from, not a finished verse."
@@ -166,27 +178,40 @@ struct AIService {
                 await Task.detached(priority: .userInitiated) { RhymeIndex.shared.warmUp() }.value
                 do {
                     if provider == .local {
-                        let prompt = buildLocalPrompt(
-                            theme: theme,
-                            lyrics: lyrics,
-                            stanzaLines: stanzaLines,
-                            targetRhymeLine: targetRhymeLine,
-                            rhymeType: rhymeType,
-                            rhymeScheme: rhymeScheme,
-                            currentLetter: currentLetter,
-                            currentSection: currentSection,
-                            sectionOrdinal: sectionOrdinal,
-                            firstChorusLines: firstChorusLines,
-                            complexity: complexity,
-                            useWholeSongContext: useWholeSongContext,
-                            cursorLineIndex: cursorLineIndex
-                        )
+                        let buildPrompt = { (fitLevel: Int) in
+                            buildLocalPrompt(
+                                theme: theme,
+                                lyrics: lyrics,
+                                stanzaLines: stanzaLines,
+                                targetRhymeLine: targetRhymeLine,
+                                rhymeType: rhymeType,
+                                rhymeScheme: rhymeScheme,
+                                currentLetter: currentLetter,
+                                currentSection: currentSection,
+                                sectionOrdinal: sectionOrdinal,
+                                firstChorusLines: firstChorusLines,
+                                complexity: complexity,
+                                useWholeSongContext: useWholeSongContext,
+                                cursorLineIndex: cursorLineIndex,
+                                fitLevel: fitLevel
+                            )
+                        }
                         let makeTokens: () -> AsyncThrowingStream<String, Error>
+                        var retryAllowed: () -> Bool = { true }
                         if Self.shouldUseGemma(), let path = Self.firstGGUFPath() {
-                            makeTokens = { Self.streamGGUFChunks(prompt: prompt, filePath: path, runner: Self.ggufRunner) }
+                            let runner = Self.ggufRunner
+                            let prompt = try await Self.fitGGUFPrompt(
+                                maxTokens: Self.suggestionMaxTokens, runner: runner, filePath: path, build: buildPrompt
+                            )
+                            makeTokens = {
+                                Self.streamGGUFChunks(prompt: prompt, filePath: path, runner: runner, maxTokens: Self.suggestionMaxTokens)
+                            }
+                            // Greedy decoding repeats the same output for the same prompt.
+                            retryAllowed = { !runner.usesGreedySampling }
                         } else if Self.gemmaChoiceCleared() {
                             throw AIServiceError.localModelUnavailable(reason: Self.noGGUFModelReason)
                         } else if #available(iOS 26.0, macOS 26.0, *) {
+                            let prompt = buildPrompt(0)
                             makeTokens = { streamAppleLocalChunks(prompt: prompt) }
                         } else {
                             throw AIServiceError.localModelUnavailable(reason: Self.suggestionsRequireIOS26Reason)
@@ -196,7 +221,8 @@ struct AIService {
                             into: continuation,
                             lyrics: lyrics,
                             targetRhymeLine: targetRhymeLine,
-                            rhymeType: rhymeType
+                            rhymeType: rhymeType,
+                            retryAllowed: retryAllowed
                         )
                         continuation.finish()
                         return
@@ -227,11 +253,13 @@ struct AIService {
                         prompt: prompt
                     )
 
+                    var state = LineStreamState()
                     try await emitLines(
                         from: tokens,
                         into: continuation,
                         filter: RhymeLineFilter(targetLine: targetRhymeLine, rhymeType: rhymeType),
-                        rhymeType: rhymeType
+                        rhymeType: rhymeType,
+                        state: &state
                     )
                     continuation.finish()
                 } catch let error as URLError where error.code == .cancelled {
@@ -248,32 +276,45 @@ struct AIService {
         }
     }
 
-    /// Local streaming rule: `tokens` is invoked once more for the retry pass.
+    /// Local streaming rule: `tokens` is invoked once more for the retry pass, unless
+    /// `retryAllowed` (read after the first pass) says the retry would repeat it.
     private func emitLocalLines(
         tokens makeTokens: () -> AsyncThrowingStream<String, Error>,
         into continuation: AsyncThrowingStream<String, Error>.Continuation,
         lyrics: String,
         targetRhymeLine: String?,
-        rhymeType: RhymeType
+        rhymeType: RhymeType,
+        retryAllowed: () -> Bool = { true }
     ) async throws {
         let filter = RhymeLineFilter(targetLine: targetRhymeLine, rhymeType: rhymeType)
         let excludedKeys = existingSuggestionKeys(in: lyrics)
-        var state = try await emitLines(
-            from: makeTokens(), into: continuation, filter: filter, rhymeType: rhymeType,
-            excludedKeys: excludedKeys, rejectsLocalArtifacts: true
-        )
+        var state = LineStreamState()
+        // A malformed first pass keeps the lines it already showed; the retry can still fill the set.
+        var firstPassError: Error?
+        do {
+            try await emitLines(
+                from: makeTokens(), into: continuation, filter: filter, rhymeType: rhymeType,
+                excludedKeys: excludedKeys, rejectsLocalArtifacts: true, state: &state
+            )
+        } catch AIServiceError.decodingError {
+            firstPassError = AIServiceError.decodingError
+        } catch let error as AIServiceError {
+            guard case .incompleteResponse = error else { throw error }
+            firstPassError = error
+        }
         // Retry once: GGUFModelService draws a fresh random seed per generate call.
-        if state.emitted < Self.suggestionCount {
+        if state.emitted < Self.suggestionCount, retryAllowed() {
             do {
-                state = try await emitLines(
+                try await emitLines(
                     from: makeTokens(), into: continuation, filter: filter, rhymeType: rhymeType,
-                    excludedKeys: excludedKeys, rejectsLocalArtifacts: true, state: state
+                    excludedKeys: excludedKeys, rejectsLocalArtifacts: true, state: &state
                 )
             } catch {
                 // A failed optional retry keeps the first pass once it already met the minimum.
                 if error is CancellationError || Task.isCancelled || state.emitted < Self.minimumSuggestionCount { throw error }
             }
         }
+        if let firstPassError, state.emitted < Self.minimumSuggestionCount { throw firstPassError }
         try Self.requireMinimumLocalSuggestions(survivors: state.emitted, accepted: state.accepted, filter: filter, rhymeType: rhymeType)
     }
 
@@ -285,9 +326,9 @@ struct AIService {
         throw AIServiceError.incompleteResponse(expected: suggestionCount, actual: survivors)
     }
 
-    /// Local (`rejectsLocalArtifacts`) streams return their state for the retry pass and
-    /// leave the count rule to `emitLocalLines`; cloud streams fail here when nothing matched.
-    @discardableResult
+    /// Local (`rejectsLocalArtifacts`) streams keep `state` for the retry pass, also when
+    /// they throw, and leave the count rule to `emitLocalLines`; cloud streams fail here
+    /// when nothing matched.
     private func emitLines(
         from tokens: AsyncThrowingStream<String, Error>,
         into continuation: AsyncThrowingStream<String, Error>.Continuation,
@@ -295,10 +336,9 @@ struct AIService {
         rhymeType: RhymeType? = nil,
         excludedKeys: Set<String> = [],
         rejectsLocalArtifacts: Bool = false,
-        state: LineStreamState = LineStreamState()
-    ) async throws -> LineStreamState {
+        state: inout LineStreamState
+    ) async throws {
         var buffer = ""
-        var state = state
         let rawLimit = filter == nil ? Self.suggestionCount : Self.suggestionCount * 2
         // The raw-line budget is per generation; a retry pass gets a fresh one.
         var passAccepted = 0
@@ -306,9 +346,12 @@ struct AIService {
         streamLoop: for try await chunk in tokens {
             try Task.checkCancellation()
             buffer += chunk
-            while passAccepted < rawLimit, let newlineIdx = buffer.firstIndex(of: "\n") {
-                let rawLine = String(buffer[..<newlineIdx])
-                buffer = String(buffer[buffer.index(after: newlineIdx)...])
+            // "\r\n" is one Character, so look for the LF scalar; a CR left at the end of a
+            // chunk joins the next chunk's LF and is trimmed with the line.
+            while passAccepted < rawLimit, let newlineIdx = buffer.unicodeScalars.firstIndex(of: "\n") {
+                var rawLine = String(buffer.unicodeScalars[..<newlineIdx])
+                if rawLine.unicodeScalars.last == "\r" { rawLine.unicodeScalars.removeLast() }
+                buffer = String(buffer.unicodeScalars[buffer.unicodeScalars.index(after: newlineIdx)...])
                 if rejectsLocalArtifacts, SynonymSanitizer.containsMarkupOrControl(rawLine) {
                     throw AIServiceError.decodingError
                 }
@@ -349,7 +392,6 @@ struct AIService {
         if !rejectsLocalArtifacts, filter != nil, state.accepted > 0, state.emitted == 0, let rhymeType {
             throw AIServiceError.noMatchingRhymes(rhymeType: rhymeType.shortName)
         }
-        return state
     }
 
     private func streamCloudTokens(
@@ -374,7 +416,7 @@ struct AIService {
                         body: request.body
                     )
                     for try await payload in payloads {
-                        if let text = Self.streamText(provider: provider, payload: payload) {
+                        if let text = try Self.streamText(provider: provider, payload: payload) {
                             continuation.yield(text)
                         }
                     }
@@ -434,7 +476,13 @@ struct AIService {
         }
     }
 
-    private func cleanSuggestionLine(_ line: String) -> String? {
+    /// One cloud suggestion line cleaned, or nil when it is not a lyric line.
+    /// Shared prompt-echo and assistant-preamble filter aligned with Android `promptEchoPattern`.
+    /// Phrases that can begin real lyrics (`Do not`, `Sure `, `Here are`, `I can't`) require
+    /// assistant-preamble context so real lyric lines are not stripped.
+    private static let promptEchoPattern = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not (?:number|include|repeat|add|use|output|explain|write|mention|return|resolve|copy|apologize)\b|keep each|you are rhymeai|sure(?:,|\s+here\b)|here are (?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|some|a few|my|your)\b|.*:\s*$)|i can(?:not|['’]t) (?:(?:help|do that|assist|fulfill|provide|generate|write|comply|complete)\b|.*:\s*$)|as an ai)"#
+
+    func cleanSuggestionLine(_ line: String) -> String? {
         var cleaned = stripLocalModelArtifacts(line)
         if cleaned.hasPrefix("```json") { cleaned = String(cleaned.dropFirst(7)) }
         if cleaned.hasPrefix("```") { cleaned = String(cleaned.dropFirst(3)) }
@@ -457,8 +505,8 @@ struct AIService {
             cleaned = String(cleaned.dropFirst().dropLast())
         }
         cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|one suggestion|no numbering|keep each|you are rhymeai)"#
-        if cleaned.range(of: promptEcho, options: [.regularExpression, .caseInsensitive]) != nil {
+        // Prompt echoes and assistant preambles, aligned with Android `promptEchoPattern`.
+        if cleaned.range(of: Self.promptEchoPattern, options: [.regularExpression, .caseInsensitive]) != nil {
             return nil
         }
         if containsLocalControlMarker(cleaned) {
@@ -717,20 +765,24 @@ struct AIService {
         )
         guard !candidates.isEmpty else { return nil }
 
-        // Chorus 2nd+: prepend first-chorus end words so they rank highest.
-        // Hooks are not filtered through the complexity level and levelEndWords is
-        // not reapplied after the merge: chorus consistency wins over the level (a
-        // hook must stay allowed, which is why the Simple hint only prefers
-        // one-syllable endings), and reapplying the Complex partition would demote a
-        // one-syllable hook. Android promotes only rhyme-compatible hooks; this
-        // unconditional prepend is the pre-existing iOS behaviour.
+        // Chorus 2nd+: first-chorus end words in the requested rhyme relation to the
+        // target go first (Android `suggestionRhymeConstraint`, eval
+        // `suggestion_rhyme_constraint`), deduplicated, and the merged list is cut
+        // back to the limit. Hooks are not filtered through the complexity level and
+        // levelEndWords is not reapplied after the merge: chorus consistency wins
+        // over the level (which is why the Simple hint only prefers one-syllable
+        // endings), and reapplying the Complex partition would demote a one-syllable hook.
         // Verse/Bridge: exclude first-chorus end words to diversify rhyme sounds.
         if let chorusWords = firstChorusEndWords, !chorusWords.isEmpty {
             switch currentSection {
             case .chorus:
-                // Inject hook end-words at the front; remove any duplicates from the tail.
-                let hookSet = Set(chorusWords)
-                candidates = chorusWords + candidates.filter { !hookSet.contains($0) }
+                var promoted: [String] = []
+                for word in chorusWords where word != targetWord && !promoted.contains(word)
+                    && ProsodyAnalyzer.rhymeRelation(candidateWord: word, targetWord: targetWord) == rhymeType {
+                    promoted.append(word)
+                }
+                candidates = Array((promoted + candidates.filter { !promoted.contains($0) })
+                    .prefix(RhymeConstraint.candidateLimit))
             case .verse, .bridge:
                 // Strip chorus end-words unless doing so would empty the list.
                 let filtered = candidates.filter { !chorusWords.contains($0) }
@@ -975,7 +1027,7 @@ struct AIService {
         return text
     }
 
-    private static func streamText(provider: AIProvider, payload: String) -> String? {
+    private static func streamText(provider: AIProvider, payload: String) throws -> String? {
         guard let chunk = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else {
             return nil
         }
@@ -996,6 +1048,12 @@ struct AIService {
             }
             return content
         case .claude:
+            // A mid-stream error event ends the reply; its message is not shown, as with HTTP errors.
+            if chunk["type"] as? String == "error" {
+                let errorType = (chunk["error"] as? [String: Any])?["type"] as? String
+                let status = errorType == "rate_limit_error" ? 429 : 500
+                throw AIServiceError.apiError(statusCode: status, message: userFacingStatusMessage(for: status))
+            }
             guard chunk["type"] as? String == "content_block_delta",
                   let delta = chunk["delta"] as? [String: Any],
                   let text = delta["text"] as? String else {
@@ -1022,7 +1080,8 @@ struct AIService {
         firstChorusLines: [String]? = nil,
         complexity: RhymeComplexity,
         useWholeSongContext: Bool,
-        cursorLineIndex: Int? = nil
+        cursorLineIndex: Int? = nil,
+        fitLevel: Int = 0
     ) -> String {
         let permittedChorusLines = useWholeSongContext ? firstChorusLines : nil
         let constraint = Self.rhymeConstraintWords(
@@ -1037,7 +1096,7 @@ struct AIService {
 
         var rhymeHint: String
         if let targetRhymeLine {
-            rhymeHint = "Each line must rhyme (\(rhymeType.displayName)) with: \"\(targetRhymeLine)\""
+            rhymeHint = "End every suggestion with a \(rhymeType.displayName.lowercased()) for: \"\(targetRhymeLine)\"."
         } else {
             rhymeHint = "Start a new rhyme sound for letter \"\(currentLetter)\"."
         }
@@ -1048,26 +1107,24 @@ struct AIService {
         let sectionInstanceHint = Self.sectionInstanceSentence(
             section: currentSection,
             ordinal: sectionOrdinal,
-            firstChorusLines: permittedChorusLines
+            firstChorusLines: permittedChorusLines.map {
+                Self.localChorusQuote($0, charLimit: Self.localChorusCharLimit >> fitLevel)
+            }
         )
-        let sectionLabelHint = useWholeSongContext ? Self.sectionLabelDirective(
-            Self.explicitSectionLabelForSection(
-                in: lyrics,
-                section: currentSection,
-                ordinal: sectionOrdinal
-            )
-        ) : nil
 
         let songContextInstruction = useWholeSongContext
-            ? "Use the full song for story arc, recurring images, hook language, speaker perspective, tone, and vocabulary."
+            ? "Use the whole-song context for story arc, recurring images, hook language, speaker perspective, tone, and vocabulary."
             : "Use the immediate stanza, rhyme target, and theme first."
-        let trimmedTheme = theme.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmedTheme = theme.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Fit levels past 0 cut a long theme too; level 0 is the trained prompt as is.
+        if fitLevel > 0 { trimmedTheme = String(trimmedTheme.prefix(480 >> fitLevel)) }
         let effectiveTheme = trimmedTheme.isEmpty ? "Infer from the lyrics." : trimmedTheme
-        let lyricsContext = localLyricsContext(
+        let lyricsContext = Self.localLyricsContext(
             lyrics: lyrics,
             stanzaLines: stanzaLines,
             useWholeSongContext: useWholeSongContext,
-            cursorLineIndex: cursorLineIndex
+            cursorLineIndex: cursorLineIndex,
+            fitLevel: fitLevel
         )
 
         var prompt = """
@@ -1079,9 +1136,6 @@ struct AIService {
         Current song section: \(currentSection.displayName).
         \(currentSection.promptHint)
         """
-        if let sectionLabelHint {
-            prompt += "\n" + sectionLabelHint
-        }
         if let sectionInstanceHint, !sectionInstanceHint.isEmpty {
             prompt += "\n" + sectionInstanceHint
         }
@@ -1116,100 +1170,180 @@ struct AIService {
         return prompt
     }
 
-    private func localLyricsContext(
+    /// The lyrics an on-device prompt quotes: only the lines up to the cursor line
+    /// (nil means the last line), never the lines after it. Whole-song mode windows
+    /// that prefix within head + tail units; off mode sends the cursor's stanza (from
+    /// the blank line or section header above it) within `localRecentContextChars`.
+    /// Byte-identical to Android `localLyricsContext` and the eval
+    /// `local_lyrics_context` (shared/fixtures/local-lyric-window-v1.json).
+    /// `fitLevel` halves every budget once per level, for a prompt that must shrink
+    /// to fit the model's context; level 0 is the shared rule.
+    static func localLyricsContext(
         lyrics: String,
-        stanzaLines: [String]?,
+        stanzaLines: [String]? = nil,
         useWholeSongContext: Bool,
-        cursorLineIndex: Int?
+        cursorLineIndex: Int?,
+        fitLevel: Int = 0
     ) -> String {
+        // A caller without the song text (tests) passes only the cursor's stanza.
+        let source = lyrics.isEmpty ? (stanzaLines ?? []).joined(separator: "\n") : lyrics
+        let lines = source.components(separatedBy: "\n")
+        let c = min(max(cursorLineIndex ?? lines.count - 1, 0), lines.count - 1)
+        let prefix = Array(lines[0...c])
         if useWholeSongContext {
-            return Self.localLyricWindow(
-                lyrics,
-                cursorLine: cursorLineIndex,
-                budget: Self.localWholeSongHeadChars + Self.localWholeSongTailChars,
-                headBudget: Self.localWholeSongHeadChars
+            return localLyricWindow(
+                prefix.joined(separator: "\n"),
+                cursorLine: c,
+                budget: (localWholeSongHeadChars + localWholeSongTailChars) >> fitLevel,
+                headBudget: localWholeSongHeadChars >> fitLevel
             )
         }
-        // The cursor's stanza is kept whole (localPromptRetainsLongStanzaAndWholeSongPolicy).
-        let stanza = (stanzaLines ?? []).joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return stanza
+        let start = stanzaStart(in: prefix, cursor: c)
+        return localLyricWindow(
+            prefix[start...c].joined(separator: "\n"),
+            cursorLine: c - start,
+            budget: localRecentContextChars >> fitLevel,
+            headBudget: 0
+        )
     }
 
-    /// Lyrics over `budget` UTF-16 units keep, in order: the cursor's
-    /// blank-line-delimited stanza plus the lines either side of the cursor;
-    /// the opening lines up to `headBudget`; then the lines nearest that
-    /// window, one above then one below, until the budget is spent. Each
-    /// skipped run that holds a lyric becomes one marker line, and room for two
-    /// markers is reserved, so the result never exceeds `budget`. A stanza too
-    /// long for the budget keeps only the cursor's neighbours before the
-    /// nearest-line fill, and if those are still too long, only the cursor
-    /// line. A cursor line longer than the budget keeps its end (where the next
-    /// line is inserted) after a marker; the cut never starts on a low surrogate. `cursorLine` is `NextLinePlacement.cursorLineIndex`;
-    /// nil means the last line. Byte-identical to Android
-    /// `AIService.localLyricWindow` (shared/fixtures/local-lyric-window-v1.json).
+    /// Rewrite context anchored at the selection's last line, so the lyrics quoted
+    /// are those up to and including the selected passage.
+    static func localRewriteLyricsContext(
+        lyrics: String,
+        selectionStart: Int?,
+        selection: String,
+        useWholeSongContext: Bool,
+        fitLevel: Int = 0
+    ) -> String {
+        // `selectionStart` counts Characters; "\r\n" is one Character, so count UTF-16 newlines.
+        // Trailing line endings on a full-line selection do not select the following line.
+        func newlines<S: StringProtocol>(_ text: S) -> Int { text.utf16.reduce(0) { $1 == 10 ? $0 + 1 : $0 } }
+        var selectionUTF16 = selection.utf16[...]
+        while let last = selectionUTF16.last, last == 10 || last == 13 {
+            selectionUTF16 = selectionUTF16.dropLast()
+        }
+        let selectionNewlines = selectionUTF16.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+        let anchorEndLine = selectionStart.map { newlines(lyrics.prefix(max($0, 0))) + selectionNewlines }
+        return localLyricsContext(
+            lyrics: lyrics,
+            useWholeSongContext: useWholeSongContext,
+            cursorLineIndex: anchorEndLine,
+            fitLevel: fitLevel
+        )
+    }
+
+    /// Lines up to `cursorLine` (nil means the last line) over `budget` UTF-16 units
+    /// keep, in order: the cursor's stanza (from the blank line or section header
+    /// above it; if too long, the line before the cursor and the cursor line; if
+    /// still too long, the cursor line); the opening lines up to `headBudget`; then
+    /// the lines above that window, nearest first, until the budget is spent. A
+    /// skipped run holding a lyric becomes one marker line (room for two markers is
+    /// reserved), so the result never exceeds `budget`. A cursor line longer than
+    /// the budget keeps its end (where the next line goes) after a marker; the cut
+    /// never starts on a low surrogate. Lines after the cursor are never included.
+    /// Byte-identical to Android `AIService.localLyricWindow` and the eval
+    /// `local_lyric_window`.
     static func localLyricWindow(_ lyrics: String, cursorLine: Int?, budget: Int, headBudget: Int) -> String {
-        let trimmed = lyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.utf16.count <= budget { return trimmed }
-        let lines = lyrics.components(separatedBy: "\n")
-        let last = lines.count - 1
-        let c = min(max(cursorLine ?? last, 0), last)
-        let lineBudget = budget - 2 * (localTrimMarker.utf16.count + 1)
+        let all = lyrics.components(separatedBy: "\n")
+        let c = min(max(cursorLine ?? all.count - 1, 0), all.count - 1)
+        let lines = Array(all[0...c])
+        let prefixText = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if prefixText.utf16.count <= budget { return prefixText }
+        let lineBudget = max(budget - 2 * (localTrimMarker.utf16.count + 1), 1)
         func cost(_ i: Int) -> Int { lines[i].utf16.count + 1 }
-        func blank(_ i: Int) -> Bool { lines[i].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         func cost(_ range: ClosedRange<Int>) -> Int { range.reduce(0) { $0 + cost($1) } }
 
-        let blockStart = stride(from: c - 1, through: 0, by: -1).first(where: blank).map { $0 + 1 } ?? 0
-        let blockEnd = blank(c) ? c : ((c + 1)..<lines.count).first(where: blank).map { $0 - 1 } ?? last
-        var lo = min(blockStart, max(c - 1, 0))
-        var hi = max(blockEnd, min(c + 1, last))
-        if cost(lo...hi) > lineBudget {
-            lo = max(c - 1, 0)
-            hi = min(c + 1, last)
-        }
-        if cost(lo...hi) > lineBudget {
-            lo = c
-            hi = c
-        }
+        var lo = stanzaStart(in: lines, cursor: c)
+        if cost(lo...c) > lineBudget { lo = max(c - 1, 0) }
+        if cost(lo...c) > lineBudget { lo = c }
         var cut: String?
-        var used = cost(lo...hi)
+        var headCount = 0
         if cost(c) > lineBudget {
             let units = Array(lines[c].utf16)
             var start = units.count - (lineBudget - 1)
-            if UTF16.isTrailSurrogate(units[start]) { start += 1 }
+            if start < units.count, UTF16.isTrailSurrogate(units[start]) { start += 1 }
             cut = String(decoding: units[start...], as: UTF16.self)
-            used = lineBudget
-        }
-
-        var headCount = 0
-        var headUsed = 0
-        while headCount < lo, headUsed + cost(headCount) <= headBudget, used + cost(headCount) <= lineBudget {
-            headUsed += cost(headCount)
-            used += cost(headCount)
-            headCount += 1
-        }
-
-        while true {
-            var grew = false
-            if lo - 1 >= headCount, used + cost(lo - 1) <= lineBudget {
+        } else {
+            var used = cost(lo...c)
+            var headUsed = 0
+            while headCount < lo, headUsed + cost(headCount) <= headBudget, used + cost(headCount) <= lineBudget {
+                headUsed += cost(headCount)
+                used += cost(headCount)
+                headCount += 1
+            }
+            while lo - 1 >= headCount, used + cost(lo - 1) <= lineBudget {
                 lo -= 1
                 used += cost(lo)
-                grew = true
             }
-            if hi + 1 <= last, used + cost(hi + 1) <= lineBudget {
-                hi += 1
-                used += cost(hi)
-                grew = true
-            }
-            if !grew { break }
         }
 
-        func hasLyric(_ from: Int, _ until: Int) -> Bool { (from..<max(from, until)).contains { !blank($0) } }
         var out = Array(lines[0..<headCount])
-        if hasLyric(headCount, lo) || cut != nil { out.append(localTrimMarker) }
-        out += (lo...hi).map { $0 == c ? (cut ?? lines[$0]) : lines[$0] }
-        if hasLyric(hi + 1, last + 1) { out.append(localTrimMarker) }
+        if cut != nil || lines[headCount..<lo].contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            out.append(localTrimMarker)
+        }
+        out += cut.map { [$0] } ?? Array(lines[lo...c])
         return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// First line of the cursor's stanza: the line after the nearest blank line
+    /// above the cursor, or the nearest section header at or above it (kept).
+    static func stanzaStart(in lines: [String], cursor c: Int) -> Int {
+        for i in stride(from: c, through: 0, by: -1) {
+            if i < c, lines[i].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return i + 1 }
+            if isSectionHeader(lines[i]) { return i }
+        }
+        return 0
+    }
+
+    /// Bracketed (`[Verse 2]`, non-blank inside) or bare (`Chorus`, `Pre-chorus`,
+    /// `Verse 2`, `Refrain`) section header: Android `SectionMap.headerTitle` and the
+    /// eval's `_is_header_line`.
+    static func isSectionHeader(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count > 2, trimmed.hasPrefix("["), trimmed.hasSuffix("]") {
+            return !trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return trimmed.range(
+            of: #"^(verse|chorus|hook|bridge|pre[- ]?chorus|intro|outro|refrain|interlude)(\s+\d+)?$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
+    /// The first chorus as a later chorus's on-device prompt quotes it: its first
+    /// `localChorusLineLimit` lines, joined and cut to `charLimit` UTF-16 units
+    /// (never splitting a surrogate pair), as Android and the eval cut it.
+    static func localChorusQuote(_ lines: [String], charLimit: Int) -> [String] {
+        let quote = utf16Prefix(lines.prefix(localChorusLineLimit).joined(separator: "\n"), charLimit)
+        return quote.isEmpty ? [] : quote.components(separatedBy: "\n")
+    }
+
+    /// The first `limit` UTF-16 units of `text`, one fewer when the cut would split a
+    /// surrogate pair (Android `takeUtf16CodeUnits`).
+    static func utf16Prefix(_ text: String, _ limit: Int) -> String {
+        let units = Array(text.utf16)
+        var end = min(units.count, max(limit, 0))
+        if end > 0, end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+        return String(decoding: units[..<end], as: UTF16.self)
+    }
+
+    /// The first of `build(level)` for levels 0..<`localPromptFitLevels` whose
+    /// rendered tokens leave `maxTokens` of the model's context for output (the last
+    /// level when none does). A runner that cannot count tokens gets level 0.
+    static func fitGGUFPrompt(
+        maxTokens: Int,
+        runner: LocalGGUFRunner,
+        filePath: String,
+        build: (Int) -> String
+    ) async throws -> String {
+        let limit = Int(GGUFModelService.contextLength) - maxTokens
+        var prompt = build(0)
+        for level in 0..<localPromptFitLevels {
+            if level > 0 { prompt = build(level) }
+            guard let count = try await runner.tokenCount(for: prompt, loading: filePath) else { return prompt }
+            if count <= limit { return prompt }
+        }
+        return prompt
     }
 
     static func localSnapshotDelta(previous: String, current: String) throws -> String {
@@ -1292,6 +1426,7 @@ struct AIService {
 
     static func unloadGGUFRunner() async {
         await ggufRunner.unload()
+        await LocalInferenceStatus.shared.runnerDidChange()
     }
 
     /// The Gemma engine is chosen but the user deleted its model and has not picked another:
@@ -1322,7 +1457,8 @@ struct AIService {
     /// generate(prompt:) and return the raw output.
     private func callGGUF(
         prompt: String,
-        route capturedRoute: SynonymGGUFRoute? = nil
+        route capturedRoute: SynonymGGUFRoute? = nil,
+        maxTokens: Int? = nil
     ) async throws -> String {
         let route: SynonymGGUFRoute
         if let capturedRoute {
@@ -1332,13 +1468,14 @@ struct AIService {
         } else {
             throw AIServiceError.localModelUnavailable(reason: Self.noGGUFModelReason)
         }
-        return try await route.generate(prompt: prompt, runner: Self.ggufRunner)
+        return try await route.generate(prompt: prompt, runner: Self.ggufRunner, maxTokens: maxTokens)
     }
 
     static func streamGGUFChunks(
         prompt: String,
         filePath: String,
-        runner: LocalGGUFRunner
+        runner: LocalGGUFRunner,
+        maxTokens: Int? = nil
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -1346,6 +1483,7 @@ struct AIService {
                     _ = try await runner.generate(
                         prompt: prompt,
                         loading: filePath,
+                        maxTokens: maxTokens,
                         onChunk: { continuation.yield($0) }
                     )
                     continuation.finish()
@@ -1363,97 +1501,172 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
-        useWholeSongContext: Bool
+        rejectedCandidates: [String],
+        useWholeSongContext: Bool,
+        runner: LocalGGUFRunner = AIService.ggufRunner,
+        filePath: String? = AIService.firstGGUFPath()
     ) async throws -> String {
-        // Build the same local prompt used for Apple Intelligence — Gemma
-        // understands it, and the output is cleaned the same way.
-        // IMPORTANT: Gemma must use the raw action.instruction for punchUp —
-        // do NOT soften it (no localRewriteInstruction(for:)); Apple's guardrails
-        // don't apply here.
-        let prompt = buildGemmaRewritePrompt(
-            action: action,
-            lyrics: lyrics,
-            selection: selection,
-            currentSection: currentSection,
-            selectionStart: selectionStart,
-            rejectedCandidates: rejectedCandidates,
-            useWholeSongContext: useWholeSongContext
-        )
-
         let singleWord = isSingleWordSelection(selection)
-        let raw = try await callGGUF(prompt: prompt)
-        try Task.checkCancellation()
-        if !singleWord { return try validatedLocalPassage(raw, selection: selection) }
-        let parsed = try validatedLocalWord(raw)
+        let context = singleWord
+            ? singleWordRewriteContext(lyrics: lyrics, selection: selection, selectionStart: selectionStart)
+            : nil
+        // A word inside a line has no rhyme position to strengthen; fail before inference.
+        if singleWord, action == .harderRhyme, let context, !context.isLineEnding {
+            throw AIServiceError.noSafeSingleWordRhyme
+        }
+        guard let filePath else {
+            throw AIServiceError.localModelUnavailable(reason: Self.noGGUFModelReason)
+        }
+        let maxTokens = singleWord ? Self.singleWordRewriteMaxTokens : Self.passageRewriteMaxTokens
+        var rejectKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
+        func generate(rejected: [String]) async throws -> String {
+            let prompt = try await Self.fitGGUFPrompt(maxTokens: maxTokens, runner: runner, filePath: filePath) { level in
+                buildGemmaRewritePrompt(
+                    action: action,
+                    lyrics: lyrics,
+                    selection: selection,
+                    currentSection: currentSection,
+                    selectionStart: selectionStart,
+                    rejectedCandidates: rejected,
+                    useWholeSongContext: useWholeSongContext,
+                    fitLevel: level
+                )
+            }
+            let raw = try await runner.generate(prompt: prompt, loading: filePath, maxTokens: maxTokens, onChunk: { _ in })
+            try Task.checkCancellation()
+            // Leaked control or markup fails the response; cleaning only strips harmless wrapping.
+            guard !SynonymSanitizer.containsMarkupOrControl(raw) else { throw AIServiceError.decodingError }
+            if singleWord {
+                return cleanLocalRewrite(raw, selection: selection)
+            }
+            var passage = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (passage.hasPrefix("\"") && passage.hasSuffix("\"")) ||
+                (passage.hasPrefix("'") && passage.hasSuffix("'")),
+                passage.count >= 2 {
+                passage = String(passage.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return passage
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "" : $0 }
+                .joined(separator: "\n")
+        }
 
-        let context = singleWordRewriteContext(lyrics: lyrics, selection: selection, selectionStart: selectionStart)
-        let rejectKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
-        let accepted = acceptLocalSingleWordRewrite(
-            candidate: parsed,
-            selection: selection,
-            action: action,
-            context: context,
-            rejectedCandidates: rejectKeys
-        )
-        if !accepted.isEmpty, isKnownLexicalWord(accepted) { return accepted }
+        if !singleWord {
+            let passage = try validatedLocalPassage(try await generate(rejected: rejectedCandidates), selection: selection)
+            guard !rejectKeys.contains(normalizeSuggestionKey(passage)) else { throw AIServiceError.decodingError }
+            return passage
+        }
 
+        for _ in 0..<Self.localRewriteAttempts {
+            let cleaned = try await generate(rejected: rejectKeys)
+            let parsed = (try? validatedLocalWord(cleaned)) ?? ""
+            let accepted = acceptLocalSingleWordRewrite(
+                candidate: parsed,
+                selection: selection,
+                action: action,
+                context: context,
+                rejectedCandidates: rejectKeys
+            )
+            if !accepted.isEmpty { return accepted }
+            let rejectedKey = normalizeSuggestionKey(parsed.isEmpty ? cleaned : parsed)
+            if !rejectedKey.isEmpty { rejectKeys.append(rejectedKey) }
+        }
         if action == .harderRhyme { throw AIServiceError.noSafeSingleWordRhyme }
         throw AIServiceError.decodingError
     }
 
-    /// Builds the rewrite prompt for Gemma. Same structure as buildLocalRewritePrompt
-    /// but uses the raw action.instruction (no softening) for punchUp.
+    /// The on-device GGUF rewrite prompt, byte-identical to Android
+    /// `buildLocalRewriteUserPrompt` and the eval `build_rewrite_prompt`. Gemma gets
+    /// the raw `action.instruction` (Apple's guardrail softening does not apply), and
+    /// the lyrics context is anchored at the selection (`localRewriteLyricsContext`).
     private func buildGemmaRewritePrompt(
         action: RewriteAction,
         lyrics: String,
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
-        useWholeSongContext: Bool = true
+        rejectedCandidates: [String] = [],
+        useWholeSongContext: Bool = true,
+        fitLevel: Int = 0
     ) -> String {
-        let sectionLabelHint = useWholeSongContext ? Self.sectionLabelDirective(
-            Self.explicitSectionLabelAtOffset(in: lyrics, characterOffset: selectionStart)
-        ) ?? "" : ""
         let singleWord = isSingleWordSelection(selection)
         let selectedLine = selectionStart.flatMap { lyricLine(at: $0, in: lyrics) }
-        let lyricsContext = useWholeSongContext ? lyrics : (selectedLine ?? selection)
-        let rejectedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
-        let rejectedRule = singleWord && !rejectedKeys.isEmpty
-            ? "Do not return any of these rejected words: \(rejectedKeys.sorted().joined(separator: ", "))."
-            : ""
+        let lyricsContext = Self.localRewriteLyricsContext(
+            lyrics: lyrics,
+            selectionStart: selectionStart,
+            selection: selection,
+            useWholeSongContext: useWholeSongContext,
+            fitLevel: fitLevel
+        )
         let taskLine = singleWord
-            ? "Replace the selected word with a different word that fits the song."
-            : "Rewrite the selected passage from this song."
-        let outputRules = singleWord
-            ? """
-            Return exactly one replacement word.
-            The replacement must be different from the selected word.
-            Do not return "\(selection)".
+            ? "Task: replace the selected word with a different word that fits the song."
+            : "Task: rewrite the selected passage from the user's song."
+        let instruction = singleWord && action == .harderRhyme
+            ? "Replace this line-ending word with a stronger, fresher rhyming word that keeps the rhyme sound of \"\(selection)\" and fits the line's meaning and meter."
+            : action.instruction
+        let outputRules: String
+        if singleWord {
+            let orderedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
+            let rejectedRule = orderedKeys.isEmpty
+                ? ""
+                : "- Do not return any of these rejected words: \(orderedKeys.joined(separator: ", "))."
+            outputRules = """
+            - Return exactly one replacement word.
+            - The replacement must be different from the selected word.
+            - Do not return "\(selection)".
             \(rejectedRule)
-            No quotes, no labels, no commentary.
+            - No quotes, no markdown, no labels, no commentary.
             """
-            : """
-            Reply with the rewritten passage only.
-            Preserve line breaks if the selection has multiple lines.
-            No quotes, no labels, no commentary.
-            """
-        // Gemma: use full action.instruction — no guardrail softening needed.
+        } else {
+            let lineCount = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n").count
+            // The editor always rejects the selection itself; only an earlier rewrite adds the
+            // rule (Android `rejectedPassages`): up to four, whitespace collapsed, 96 units each.
+            let rejectedPassages = Set(rejectedCandidates)
+                .filter { $0 != selection && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .sorted().suffix(4)
+                .map { passage -> String in
+                    let collapsed = passage.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    return Self.utf16Prefix(collapsed, 96)
+                }
+            var rules = [
+                "- Output the rewritten passage only.",
+                "- Return exactly \(lineCount) \(lineCount == 1 ? "line" : "lines").",
+                "- Preserve line breaks if the selection has multiple lines."
+            ]
+            if !rejectedPassages.isEmpty {
+                rules.append("- Do not repeat any of these rejected rewrites: \(rejectedPassages.joined(separator: " | ")).")
+            }
+            rules.append("- No quotes, no markdown, no labels, no commentary.")
+            outputRules = rules.joined(separator: "\n")
+        }
+        let selectedLineBlock = singleWord
+            ? selectedLine.map { "Line containing the selected word:\n\"\"\"\n\($0)\n\"\"\"\n" } ?? ""
+            : ""
         return """
+        You are RhymeAI's on-device songwriting assistant.
+
         \(taskLine)
         Current song section: \(currentSection.displayName).
         \(currentSection.promptHint)
-        \(sectionLabelHint)
         Action: \(action.label).
-        Instruction: \(action.instruction)
+        Instruction: \(instruction)
 
-        Lyrics so far:
+        Lyrics context:
+        \"""
         \(lyricsContext)
+        \"""
 
-        \(selectedLine.map { "Line containing the selected word:\n\($0)\n" } ?? "")
-        Selected passage:
+        \(selectedLineBlock)
+        Selected passage to rewrite:
+        \"""
         \(selection)
+        \"""
 
         Rules:
         \(outputRules)
@@ -1469,7 +1682,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool = true
     ) -> String {
         buildGemmaRewritePrompt(
@@ -1480,6 +1693,28 @@ struct AIService {
             selectionStart: selectionStart,
             rejectedCandidates: rejectedCandidates,
             useWholeSongContext: useWholeSongContext
+        )
+    }
+
+    func ggufRewriteForTest(
+        action: RewriteAction,
+        lyrics: String,
+        selection: String,
+        selectionStart: Int?,
+        rejectedCandidates: [String] = [],
+        useWholeSongContext: Bool = true,
+        runner: LocalGGUFRunner
+    ) async throws -> String {
+        try await callGGUFRewrite(
+            action: action,
+            lyrics: lyrics,
+            selection: selection,
+            currentSection: .verse,
+            selectionStart: selectionStart,
+            rejectedCandidates: rejectedCandidates,
+            useWholeSongContext: useWholeSongContext,
+            runner: runner,
+            filePath: "/models/test.gguf"
         )
     }
 
@@ -1542,6 +1777,7 @@ struct AIService {
         lyrics: String,
         targetRhymeLine: String? = nil,
         rhymeType: RhymeType = .perfect,
+        retryAllowed: Bool = true,
         retryCalls: ((Int) -> Void)? = nil
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
@@ -1562,7 +1798,8 @@ struct AIService {
                         into: continuation,
                         lyrics: lyrics,
                         targetRhymeLine: targetRhymeLine,
-                        rhymeType: rhymeType
+                        rhymeType: rhymeType,
+                        retryAllowed: { retryAllowed }
                     )
                     retryCalls?(calls)
                     continuation.finish()
@@ -1610,7 +1847,7 @@ struct AIService {
             )
             if provider == .local {
                 if let ggufRoute {
-                    return try await callGGUF(prompt: prompt, route: ggufRoute)
+                    return try await callGGUF(prompt: prompt, route: ggufRoute, maxTokens: Self.synonymMaxTokens)
                 }
                 if Self.gemmaChoiceCleared() {
                     throw AIServiceError.localModelUnavailable(reason: Self.noGGUFModelReason)
@@ -1714,7 +1951,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true
     ) async throws -> String {
         guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1830,7 +2067,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection = .unknown,
         selectionStart: Int? = nil,
-        rejectedCandidates: Set<String> = [],
+        rejectedCandidates: [String] = [],
         useWholeSongContext: Bool = true
     ) -> String {
         let sectionLabelHint = useWholeSongContext ? Self.sectionLabelDirective(
@@ -1841,7 +2078,7 @@ struct AIService {
         let lyricsContext = useWholeSongContext ? lyrics : (selectedLine ?? selection)
         let rejectedKeys = rewriteRejectKeys(selection: selection, rejectedCandidates: rejectedCandidates)
         let rejectedRule = singleWord && !rejectedKeys.isEmpty
-            ? "Do not return any of these rejected words: \(rejectedKeys.sorted().joined(separator: ", "))."
+            ? "Do not return any of these rejected words: \(rejectedKeys.joined(separator: ", "))."
             : ""
         let taskLine = singleWord
             ? "Replace the selected word with a different word that fits the song."
@@ -1920,7 +2157,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool
     ) async throws -> String {
         let model = SystemLanguageModel.default
@@ -1988,7 +2225,7 @@ struct AIService {
             }
             let parsedKey = normalizeSuggestionKey(parsed)
             if !parsedKey.isEmpty {
-                rejectedKeys.insert(parsedKey)
+                rejectedKeys.append(parsedKey)
             }
         }
 
@@ -2064,7 +2301,7 @@ struct AIService {
         selection: String,
         action: RewriteAction,
         context: SingleWordRewriteContext?,
-        rejectedCandidates: Set<String>
+        rejectedCandidates: [String]
     ) -> String {
         let word = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSingleWordSelection(word) else { return "" }
@@ -2090,7 +2327,7 @@ struct AIService {
         selection: String,
         action: RewriteAction,
         context: SingleWordRewriteContext? = nil,
-        rejectedCandidates: Set<String> = []
+        rejectedCandidates: [String] = []
     ) -> String {
         let originalKey = normalizeSuggestionKey(selection)
         guard !originalKey.isEmpty else { return "" }
@@ -2125,11 +2362,15 @@ struct AIService {
               let startIndex = lyrics.index(lyrics.startIndex, offsetBy: selectionStart, limitedBy: lyrics.endIndex) else {
             return nil
         }
-        let lineStart = lyrics[..<startIndex].lastIndex(of: "\n").map { lyrics.index(after: $0) } ?? lyrics.startIndex
-        let lineEnd = lyrics[startIndex...].firstIndex(of: "\n") ?? lyrics.endIndex
-        let line = String(lyrics[lineStart..<lineEnd])
-        let relativeStart = lyrics.distance(from: lineStart, to: startIndex)
-        let relativeEnd = relativeStart + selection.count
+        // Scalars, not Characters: "\r\n" is one Character that equals neither "\n" nor "\r".
+        let scalars = lyrics.unicodeScalars
+        let isBreak: (Unicode.Scalar) -> Bool = { $0 == "\n" || $0 == "\r" }
+        let lineStart = scalars[..<startIndex].lastIndex(where: isBreak).map { scalars.index(after: $0) } ?? scalars.startIndex
+        let lineEnd = scalars[startIndex...].firstIndex(where: isBreak) ?? scalars.endIndex
+        let line = String(scalars[lineStart..<lineEnd])
+        // UTF-16, the unit of the NSRegularExpression ranges below.
+        let relativeStart = lyrics.utf16.distance(from: lineStart, to: startIndex)
+        let relativeEnd = relativeStart + selection.utf16.count
         let regex = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'-]+"#)
         let nsLine = line as NSString
         let matches = regex?.matches(in: line, range: NSRange(location: 0, length: nsLine.length)) ?? []
@@ -2209,8 +2450,11 @@ struct AIService {
         return line.isEmpty ? nil : line
     }
 
-    private func rewriteRejectKeys(selection: String, rejectedCandidates: Set<String>) -> Set<String> {
-        Set(rejectedCandidates.union([selection]).map(normalizeSuggestionKey).filter { !$0.isEmpty })
+    private func rewriteRejectKeys(selection: String, rejectedCandidates: [String]) -> [String] {
+        var seen = Set<String>()
+        return (rejectedCandidates + [selection]).map(normalizeSuggestionKey).filter {
+            !$0.isEmpty && seen.insert($0).inserted
+        }
     }
 
     private func isKnownLexicalWord(_ word: String) -> Bool {
@@ -2323,8 +2567,7 @@ struct AIService {
         guard !cleaned.isEmpty else { return nil }
         let markerOnly = #"^(?:_?response>|_?model_response>|assistant_response>|model_response>|<?/?(?:start|end)_?(?:of_?)?turn>?\w*|<[^>]+>|user|model|assistant)\s*$"#
         guard cleaned.range(of: markerOnly, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
-        let promptEcho = #"^(?:task:|theme:|rhyme scheme:|lyrics context:|rules:|return exactly|return only|one suggestion|no numbering|do not|keep each|you are rhymeai|sure[, ]|here are|i can(?:not|'t)|as an ai)"#
-        guard cleaned.range(of: promptEcho, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        guard cleaned.range(of: Self.promptEchoPattern, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
         guard !containsLocalControlMarker(cleaned), cleaned.count <= maxLength else { return nil }
         return cleaned
     }
@@ -2377,8 +2620,13 @@ struct AIService {
     func validatedLocalPassage(_ raw: String, selection: String) throws -> String {
         guard !SynonymSanitizer.containsMarkupOrControl(raw) else { throw AIServiceError.decodingError }
         let passage = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = passage.components(separatedBy: .newlines)
-        let expected = selection.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).count
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = passage.components(separatedBy: "\n")
+        let normalizedSelection = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let expected = normalizedSelection.components(separatedBy: "\n").count
         guard lines.count == expected else {
             throw AIServiceError.incompleteResponse(expected: expected, actual: lines.count)
         }
@@ -2494,7 +2742,7 @@ struct AIService {
         selection: String,
         currentSection: SongSection,
         selectionStart: Int?,
-        rejectedCandidates: Set<String>,
+        rejectedCandidates: [String],
         useWholeSongContext: Bool
     ) -> String {
         buildLocalRewritePrompt(

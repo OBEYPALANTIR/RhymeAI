@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -51,11 +52,11 @@ class ModelDeleteUiTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
         composeRule.waitUntil(10_000) { vm.appearanceLoaded && vm.aiSettingsLoaded }
-        composeRule.onNodeWithText("New Song").performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.runOnIdle { vm.selectedProvider = AIProvider.LOCAL }
         composeRule.onNodeWithContentDescription("Song actions").performClick()
         composeRule.onNodeWithText("Settings", substring = false).performClick()
-        composeRule.onNodeWithText("AI setup").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settingsHubAiRow").performScrollTo().performClick()
     }
 
     @After fun cleanUp() {

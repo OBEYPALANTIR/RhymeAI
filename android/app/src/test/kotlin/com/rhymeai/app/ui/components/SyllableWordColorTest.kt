@@ -7,12 +7,7 @@ import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.ui.theme.SyllableBlue
 import com.rhymeai.app.ui.theme.SyllableBlueOnLight
 import com.rhymeai.app.ui.theme.rhymePalette
-import com.rhymeai.app.ui.theme.SyllableEmerald
 import com.rhymeai.app.ui.theme.SyllableEmeraldOnLight
-import com.rhymeai.app.ui.theme.SyllableRose
-import com.rhymeai.app.ui.theme.SyllableRoseOnLight
-import com.rhymeai.app.ui.theme.editorSyllableCountColor
-import com.rhymeai.app.ui.theme.editorWordCountColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +20,7 @@ class SyllableWordColorTest {
         "Beautiful" to 3, "and" to 1, "unforgettable" to 5, "tonight" to 2
     )
     private val lightPalette = listOf(
-        Color(0xFF047857), Color(0xFF0369A1), Color(0xFF7E22CE), Color(0xFFB91C1C)
+        Color(0xFF056D4E), Color(0xFF0369A1), Color(0xFF7E22CE), Color(0xFFB91C1C)
     )
     private val graphitePalette = listOf(
         Color(0xFF6EE7B7), Color(0xFF93C5FD), Color(0xFFD8B4FE), Color(0xFFFDA4AF)
@@ -39,14 +34,6 @@ class SyllableWordColorTest {
         rhymeEnabled = rhymeEnabled,
         syllablesEnabled = true
     )
-
-    @Test
-    fun editorCountersUseGreenForWordsAndRedForSyllables() {
-        assertEquals(SyllableEmeraldOnLight, editorWordCountColor(isDark = false))
-        assertEquals(SyllableEmerald, editorWordCountColor(isDark = true))
-        assertEquals(SyllableRoseOnLight, editorSyllableCountColor(isDark = false))
-        assertEquals(SyllableRose, editorSyllableCountColor(isDark = true))
-    }
 
     @Test
     fun editorTintsEachWordBySyllableCountInEveryAppearance() {

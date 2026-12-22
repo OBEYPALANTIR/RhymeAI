@@ -53,6 +53,30 @@ struct BackupCoreTests {
     // MARK: Google sign-in
 
     @MainActor
+    @Test func recordingPropertiesLeaveOutANameDriveWouldRefuse() {
+        let sha = RecordingBackupManifest.sha256Hex(Data([1, 2, 3]))
+        // 124 bytes of name alone: with its key it is over Drive's per-property cap.
+        // A real UUID id: the test initializer would derive one from the long name.
+        var long = SyncRecording(projectId: "song-a", fileName: String(repeating: "歌", count: 40) + ".m4a", bytes: 3, sha256: sha)
+        long.id = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+
+        let properties = BackupService.recordingAppProperties(long)
+
+        #expect(properties["fileName"] == nil)
+        #expect(properties["id"] == long.id)
+        #expect(properties["projectId"] == "song-a")
+        #expect(properties["sha256"] == sha)
+        #expect(properties["bytes"] == "3")
+        #expect(properties.allSatisfy { ($0.key + $0.value).utf8.count <= 124 })
+        let short = SyncRecording(projectId: "song-a", fileName: "late.m4a", bytes: 3, sha256: sha)
+        #expect(BackupService.recordingAppProperties(short)["fileName"] == "late.m4a")
+        // Deleting the Drive object by tombstone needs its id, so a long valid id is never dropped.
+        var longId = short
+        longId.id = String(repeating: "a", count: 128)
+        #expect(BackupService.recordingAppProperties(longId)["id"] == longId.id)
+    }
+
+    @MainActor
     @Test func oauthWithoutClientIdThrowsNotConfigured() async throws {
         let service = GoogleDriveOAuthService(
             configuration: .init(clientID: nil, redirectScheme: nil),
@@ -138,6 +162,22 @@ struct BackupCoreTests {
     }
 
     // MARK: v4 backup and restore
+
+    private final class ManifestFixtureToken {}
+
+    @Test func oneLinersMatchTheSharedManifest() throws {
+        let url = try #require(Bundle(for: ManifestFixtureToken.self)
+            .url(forResource: "sync-manifest-v4-one-liners", withExtension: "json"))
+        let uploaded = try Data(contentsOf: url)
+        let blob = try SyncBlob.decodeManifest(uploaded)
+        let project = try #require(blob.projects.first)
+        #expect(blob.oneLiners.map(\.text) == ["Café lights", "Say \"stay\"", "Last train"])
+        #expect(blob.oneLiners.map(\.audioFileName) == [nil, "take.m4a", nil])
+        #expect(blob.oneLiners.map(\.usedInProjectId) == [nil, project.id, nil])
+        #expect(blob.oneLiners.map(\.trashedAt) == [nil, nil, 1_792_702_800_456])
+        #expect(blob.manifestSha256 == "eb499be02f4ae6d5782c44e35988b733aaef8d33b3e35cb14a6737109c7da4db")
+        #expect(try blob.encodedManifest() == uploaded)
+    }
 
     @MainActor
     @Test func backupUploadsRawRecordingsAndAHashedManifestWithoutAPIKeys() async throws {
@@ -4682,6 +4722,117 @@ struct BackupCoreTests {
         #expect(viewModel.cloudBackupStatusText == "Disconnected from Google Drive.")
     }
 
+    @Test @MainActor func oneLinersRoundTripDriveAndZip() async throws {
+        let source = try await makeHarness()
+        let root = source.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let audio = Data("voice".utf8)
+        try audio.write(to: root.appendingPathComponent("take.m4a"))
+        let line = OneLiner(text: "Light tonight", audioFileName: "take.m4a", audioDuration: 1.2346, usedInProjectId: "song")
+        source.context.insert(line)
+        source.context.insert(TrashedOneLiner(oneLiner: OneLiner(text: "saved")))
+        try source.context.save()
+        let zip = try source.service.exportArchive(modelContext: source.context).data
+        let files = try BackupArchive.unzip(zip)
+        #expect(files["one-liners/take.m4a"] == audio)
+        let manifest = try SyncBlob.decodeManifest(#require(files["manifest.json"]))
+        let row = try #require(manifest.oneLiners.first { $0.id == line.id })
+        #expect(row.audioDurationMs == 1235)
+        #expect(row.usedInProjectId == "song")
+        #expect(row.audioSha256 == RecordingBackupManifest.sha256Hex(audio))
+        try await source.service.backupNow(modelContext: source.context)
+        #expect(source.drive.contents(named: "ol_" + line.id) == [audio])
+        let target = try await makeHarness(oauthProvider: FakeOAuthProvider(), drive: source.drive)
+        try await target.service.restoreNow(modelContext: target.context)
+        let restored = try #require(try target.context.fetch(FetchDescriptor<OneLiner>()).first)
+        #expect(restored.syllableCount == line.syllableCount && restored.syllableCount > 0)
+        #expect(try target.context.fetch(FetchDescriptor<TrashedOneLiner>()).count == 1)
+        let url = target.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners/take.m4a")
+        #expect(try Data(contentsOf: url) == audio)
+        try FileManager.default.removeItem(at: url)
+        restored.text = "newer local edit"
+        try target.context.save()
+        try await target.service.importArchive(zip, modelContext: target.context)
+        #expect(try Data(contentsOf: url) == audio)
+        #expect(restored.text == "newer local edit")
+    }
+
+    @Test @MainActor func earlierArchivesRespectRestoresAndPermanentDeletion() async throws {
+        let device = try await makeHarness()
+        let store = OneLinersStore(context: device.context, snapshotURL: nil, defaults: device.defaults)
+        let line = try store.add(text: "Somewhere tonight")
+        let active = try device.service.exportArchive(modelContext: device.context).data
+        let trash = try store.trash(line, now: Date().addingTimeInterval(-60))
+        let old = try device.service.exportArchive(modelContext: device.context).data
+        let restored = try store.restore(trash)
+        try store.updateText(restored, to: "A new light")
+        try await device.service.importArchive(old, modelContext: device.context)
+        #expect(try store.all().map(\.text) == ["A new light"])
+        try store.permanentlyDelete(store.trash(restored))
+        try await device.service.importArchive(active, modelContext: device.context)
+        try await device.service.importArchive(old, modelContext: device.context)
+        #expect(try store.all().isEmpty)
+        #expect(try device.context.fetch(FetchDescriptor<TrashedOneLiner>()).isEmpty)
+    }
+
+    @Test @MainActor func corruptOneLinerAudioNeverBecomesPlayableOrMarksRestoreSuccessful() async throws {
+        let device = try await makeHarness()
+        let bytes = Data([1, 2])
+        let line = SyncOneLiner(id: "line", text: "Hello", createdAt: 123, audioDurationMs: 52,
+                                audioFileName: "voice.m4a", audioBytes: 2, audioSha256: RecordingBackupManifest.sha256Hex(bytes))
+        let manifest = try SyncBlob(oneLiners: [line]).encodedManifest()
+        device.drive.seed(name: SyncBlob.driveFileName, content: manifest)
+        await #expect(throws: BackupError.missingRemoteRecordings(["voice.m4a"])) {
+            try await device.service.backupNow(modelContext: device.context)
+        }
+        #expect(device.service.lastBackupAt == nil)
+        device.drive.seed(name: "ol_line", content: Data([3, 4]))
+        await #expect(throws: BackupError.damagedRemoteRecordings(["voice.m4a"])) {
+            try await device.service.restoreNow(modelContext: device.context)
+        }
+        #expect(device.service.lastBackupAt == nil)
+        let url = device.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners/voice.m4a")
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test @MainActor func oversizedOneLinerLeavesTheWordsAndOtherBackupsAvailable() async throws {
+        let device = try await makeHarness()
+        let folder = device.memosRoot.deletingLastPathComponent().appendingPathComponent("one-liners")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("long.m4a")
+        try Data(repeating: 1, count: Int(SyncRecording.maxBytes) + 1).write(to: file)
+        device.context.insert(OneLiner(text: "Still here", audioFileName: "long.m4a"))
+        try device.context.save()
+        try await device.service.backupNow(modelContext: device.context)
+        #expect(device.service.lastReport?.leftOutRecordings == ["long.m4a"])
+        let archive = try device.service.exportArchive(modelContext: device.context)
+        let files = try BackupArchive.unzip(archive.data)
+        let manifest = try SyncBlob.decodeManifest(#require(files["manifest.json"]))
+        let row = try #require(manifest.oneLiners.first)
+        #expect(row.text == "Still here")
+        #expect(row.audioBytes == nil && row.audioSha256 == nil)
+        #expect(files["one-liners/long.m4a"] == nil)
+        #expect(device.service.lastReport?.leftOutRecordings == ["long.m4a"])
+        try await device.service.restoreNow(modelContext: device.context)
+        #expect(try RecordingFiles.facts(file).size == SyncRecording.maxBytes + 1)
+    }
+
+    @Test func newestDriveLineWinsOnlyWhenTheDeviceHasNoCopy() {
+        func blob(_ text: String) -> SyncBlob {
+            SyncBlob(oneLiners: [SyncOneLiner(id: "line", text: text, createdAt: 1, audioDurationMs: 0)])
+        }
+        let remote = [blob("earlier"), blob("newer")]
+        #expect(SyncOneLiner.merge([SyncBlob()] + remote).first?.text == "newer")
+        #expect(SyncOneLiner.merge([blob("local edit")] + remote).first?.text == "local edit")
+    }
+
+    @Test func oneLinerPathsAreBasenamesOnly() {
+        for name in ["../bad", "a/b", "a\\b", "a..b", "pending"] {
+            let row = SyncOneLiner(id: "id", text: "", createdAt: 0, audioDurationMs: 0, audioFileName: name)
+            #expect(throws: (any Error).self) { try row.validate() }
+        }
+    }
+
     @MainActor
     func makeHarness() async throws -> BackupHarness {
         try await makeHarness(oauthProvider: FakeOAuthProvider())
@@ -4723,7 +4874,7 @@ struct BackupHarness {
 
     var context: ModelContext { container.mainContext }
 
-    static let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
+    static let schema = Schema([OneLiner.self, TrashedOneLiner.self, SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
     static func configuration(_ scratch: URL) -> ModelConfiguration {
         ModelConfiguration(schema: schema, url: scratch.appendingPathComponent("library.store"), cloudKitDatabase: .none)
     }

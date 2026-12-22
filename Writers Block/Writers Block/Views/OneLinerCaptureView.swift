@@ -1,5 +1,7 @@
 import SwiftUI
-#if canImport(UIKit)
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
 import UIKit
 #endif
 
@@ -86,6 +88,15 @@ struct OneLinerCaptureView: View {
         )
     }
 
+    #if os(macOS)
+    private var pendingCapture: MacOneLinerQuitGuard.PendingCapture? {
+        if recorder.isStarting || recorder.isRecording { return .recording }
+        if recorder.fileURL != nil { return .draft }
+        if case .edit(let line) = mode { return text == line.text ? nil : .draft }
+        return trimmedText.isEmpty ? nil : .draft
+    }
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.standard) {
             VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xxs) {
@@ -135,6 +146,9 @@ struct OneLinerCaptureView: View {
         .padding(.bottom, RhymeAITokens.Rhythm.related)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(palette.surface)
+        #if os(macOS)
+        .background(MacSheetEscapeHandler(onCancel: cancel))
+        #endif
         .presentationDetents([.fraction(0.62), .large])
         .presentationDragIndicator(.visible)
         .onChange(of: recorder.transcript) { _, transcript in
@@ -152,7 +166,6 @@ struct OneLinerCaptureView: View {
             recorder.notice = "Recording stopped when Writers Block went to the background. The take so far is kept."
         }
         .task {
-            if case .edit(let line) = mode { text = line.text }
             if case .record = mode, !microphoneBusy {
                 await startTake()
             } else {
@@ -163,12 +176,19 @@ struct OneLinerCaptureView: View {
             }
         }
         .onAppear {
+            if case .edit(let line) = mode { text = line.text }
             OneLinerRouter.shared.captureAppeared(captureID)
+            #if os(macOS)
+            MacOneLinerQuitGuard.shared.register(captureID, pending: { pendingCapture }, discard: recorder.discard)
+            #endif
             takeRequest()
         }
         .onChange(of: OneLinerRouter.shared.pending) { _, _ in takeRequest() }
         .onDisappear {
             OneLinerRouter.shared.captureDisappeared(captureID)
+            #if os(macOS)
+            MacOneLinerQuitGuard.shared.unregister(captureID)
+            #endif
             // Closed without saving: the take is not kept.
             if !saved { recorder.discard() }
         }
@@ -232,6 +252,7 @@ struct OneLinerCaptureView: View {
 
     private var actionRow: some View {
         HStack(spacing: RhymeAITokens.Rhythm.related) {
+            #if !os(macOS)
             Button {
                 fieldFocused.toggle()
             } label: {
@@ -239,6 +260,7 @@ struct OneLinerCaptureView: View {
             }
             .buttonStyle(.rhymePress)
             .accessibilityLabel(fieldFocused ? "Hide keyboard" : "Switch to keyboard")
+            #endif
 
             if recorder.isRecording {
                 Button {
@@ -268,14 +290,29 @@ struct OneLinerCaptureView: View {
 
             Spacer(minLength: 0)
 
+            #if os(macOS)
+            // Modal macOS sheets cannot be swiped or clicked outside to dismiss.
+            Button(role: .cancel, action: cancel) {
+                Text("Cancel")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.primaryInk)
+                    .padding(.horizontal, RhymeAITokens.Rhythm.standard)
+                    .frame(minHeight: RhymeAITokens.Rhythm.primary)
+                    .background(palette.surface, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(palette.outline, lineWidth: 1))
+            }
+            .buttonStyle(.rhymePress)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("oneLinerCaptureCancel")
+            #endif
+
             Button(action: save) {
                 Text("Save")
                     .font(.body.weight(.semibold))
                     .padding(.horizontal, RhymeAITokens.Rhythm.section)
                     .frame(minHeight: RhymeAITokens.Rhythm.primary)
-                    .foregroundStyle(palette.onAction)
-                    .background(palette.action, in: Capsule())
-                    .opacity(canSave ? 1 : 0.4)
+                    // Disabled drops to the raised surface in disabled ink, not a 40% fade.
+                    .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill, isEnabled: canSave)
             }
             .buttonStyle(.rhymePress)
             .disabled(!canSave)
@@ -327,6 +364,16 @@ struct OneLinerCaptureView: View {
         recorder.notice = nil
     }
 
+    #if os(macOS)
+    /// Dismisses the sheet without saving; stops any active take and clears router/quit state immediately.
+    private func cancel() {
+        recorder.discard()
+        OneLinerRouter.shared.captureDisappeared(captureID)
+        MacOneLinerQuitGuard.shared.unregister(captureID)
+        dismiss()
+    }
+    #endif
+
     private func save() {
         if recorder.isRecording || recorder.isStarting {
             // The audio failed to write: stay open so the notice is read before saving words alone.
@@ -354,6 +401,10 @@ struct OneLinerCaptureView: View {
             return
         }
         saved = true
+        OneLinerRouter.shared.captureDisappeared(captureID)
+        #if os(macOS)
+        MacOneLinerQuitGuard.shared.unregister(captureID)
+        #endif
         #if canImport(UIKit)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
@@ -374,3 +425,91 @@ struct OneLinerCaptureView: View {
         return "\(total / 60):" + String(format: "%02d", total % 60)
     }
 }
+
+#if os(macOS)
+/// Routes unmodified Escape to `onCancel` for this sheet's window even when the
+/// multiline `TextField`'s `NSTextView` holds focus (AppKit's `NSTextView`
+/// consumes `cancelOperation:` for text completion instead of dismissing sheets).
+struct MacSheetEscapeHandler: NSViewRepresentable {
+    let onCancel: () -> Void
+
+    final class HostView: NSView {
+        weak var coordinator: Coordinator?
+    }
+
+    @MainActor
+    static func shouldCancel(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard event.type == .keyDown,
+              event.keyCode == 53,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let window,
+              event.window === window,
+              window.attachedSheet == nil else { return false }
+        if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() {
+            return false
+        }
+        return true
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onCancel: onCancel) }
+
+    func makeNSView(context: Context) -> HostView {
+        let view = HostView()
+        view.coordinator = context.coordinator
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: HostView, context: Context) {
+        nsView.coordinator = context.coordinator
+        context.coordinator.onCancel = onCancel
+        context.coordinator.attach(to: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: HostView, coordinator: Coordinator) {
+        nsView.coordinator = nil
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator {
+        var onCancel: () -> Void
+        private weak var view: NSView?
+        nonisolated(unsafe) private var monitor: Any?
+
+        init(onCancel: @escaping () -> Void) { self.onCancel = onCancel }
+
+        func attach(to view: NSView) {
+            self.view = view
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: makeMonitorCallback())
+        }
+
+        /// The exact handler passed to `NSEvent.addLocalMonitorForEvents`: returns `nil`
+        /// when Escape is consumed, and passes the event through once deallocated.
+        func makeMonitorCallback() -> (NSEvent) -> NSEvent? {
+            { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
+            }
+        }
+
+        @discardableResult
+        func handle(_ event: NSEvent) -> NSEvent? {
+            guard MacSheetEscapeHandler.shouldCancel(event, in: view?.window) else { return event }
+            onCancel()
+            return nil
+        }
+
+        func detach() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            view = nil
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+}
+#endif

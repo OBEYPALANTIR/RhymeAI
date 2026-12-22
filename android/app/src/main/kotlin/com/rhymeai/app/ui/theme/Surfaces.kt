@@ -64,12 +64,12 @@ fun Modifier.raisedSurface(level: SurfaceLevel, shape: Shape, topHighlight: Bool
     val filled = when (level) {
         SurfaceLevel.Page -> background(colorScheme.surface, shape)
         SurfaceLevel.Raised -> background(colorScheme.surfaceContainerLow, shape)
-            .then(if (highContrast) Modifier.border(tokens.hairline, colorScheme.outlineVariant, shape) else Modifier)
+            .then(if (highContrast) Modifier.border(tokens.hairline, colorScheme.outline, shape) else Modifier)
         SurfaceLevel.Floating -> inkShadow(tokens.floatingShadow, shape, shadowInk(), tokens.floatingShadowAlpha)
             .background(colorScheme.surfaceContainerHigh, shape)
             .border(
                 tokens.hairline,
-                if (highContrast) colorScheme.outlineVariant else colorScheme.outlineVariant.copy(alpha = tokens.hairlineAlpha),
+                if (highContrast) colorScheme.outline else colorScheme.outlineVariant.copy(alpha = tokens.hairlineAlpha),
                 shape
             )
     }

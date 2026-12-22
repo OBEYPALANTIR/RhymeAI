@@ -1,8 +1,10 @@
 package com.rhymeai.app.data.repository
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.CancellationException
 
 /**
  * Provider-keyed credential store. The real implementation persists encrypted at rest
@@ -21,8 +23,8 @@ interface SecureKeyStore {
     }
 }
 
-class EncryptedPrefsKeyStore(context: Context) : SecureKeyStore {
-    private val prefs by lazy {
+class EncryptedPrefsKeyStore internal constructor(open: () -> SharedPreferences) : SecureKeyStore {
+    constructor(context: Context) : this({
         val masterKey = MasterKey.Builder(context.applicationContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
@@ -33,10 +35,18 @@ class EncryptedPrefsKeyStore(context: Context) : SecureKeyStore {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    }
+    })
 
-    override fun getKey(provider: String): String =
+    // A failed open can be retried. Never replace or clear an unreadable encrypted file.
+    private val prefs by lazy(open)
+
+    override fun getKey(provider: String): String = try {
         prefs.getString(provider, "").orEmpty()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        ""
+    }
 
     override fun setKey(provider: String, key: String) {
         check(prefs.edit().putString(provider, key).commit()) {
@@ -48,8 +58,9 @@ class EncryptedPrefsKeyStore(context: Context) : SecureKeyStore {
         check(prefs.edit().remove(provider).commit()) { "Secure credential storage failed" }
     }
 
+    // Launch and migration must distinguish unavailable storage from a genuinely empty key.
     override fun allKeys(): Map<String, String> =
-        SecureKeyStore.SUPPORTED_PROVIDERS.associateWith { getKey(it) }
+        SecureKeyStore.SUPPORTED_PROVIDERS.associateWith { prefs.getString(it, "").orEmpty() }
 
     override fun clear() {
         prefs.edit().clear().apply()
@@ -69,12 +80,13 @@ class EncryptedPrefsKeyStore(context: Context) : SecureKeyStore {
  */
 object ApiKeyMigration {
     fun apply(legacyPlaintext: Map<String, String>, secure: SecureKeyStore): Boolean {
+        val existing by lazy { secure.allKeys() }
         var hadLegacy = false
         for (provider in SecureKeyStore.SUPPORTED_PROVIDERS) {
             val candidate = legacyPlaintext[provider]
             if (candidate.isNullOrEmpty()) continue
             hadLegacy = true
-            if (secure.getKey(provider).isEmpty()) {
+            if (existing[provider].isNullOrEmpty()) {
                 secure.setKey(provider, candidate)
             }
         }

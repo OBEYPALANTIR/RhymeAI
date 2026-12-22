@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.rhymeai.app.data.model.AppAppearance
@@ -156,9 +157,6 @@ class SettingsModelMotionUiTest {
                         savedLocalModels = listOf(model),
                         selectedLocalModelId = selectedId.value,
                         onApplyAISettings = { _, _, _ -> Result.success(Unit) },
-                        onSaveProvider = {},
-                        onSaveModel = {},
-                        onRegisterLocalModel = { _, _ -> },
                         onSelectSavedLocalModel = { selectedId.value = it },
                         onUnloadLocalModel = {
                             loaded.value = false
@@ -173,7 +171,7 @@ class SettingsModelMotionUiTest {
                 }
             }
         }
-        compose.onNodeWithText("AI setup").performScrollTo().performClick()
+        compose.onNodeWithTag("settingsHubAiRow").performScrollTo().performClick()
         savedModelButton().performScrollTo()
     }
 

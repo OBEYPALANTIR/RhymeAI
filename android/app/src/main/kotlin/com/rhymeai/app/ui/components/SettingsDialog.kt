@@ -1,17 +1,13 @@
 package com.rhymeai.app.ui.components
 
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.ui.unit.IntSize
 import com.rhymeai.app.data.sync.backupStatusLine
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.ContentTransform
@@ -20,44 +16,41 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import com.rhymeai.app.ui.theme.LocalHighTextContrastEnabled
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -66,14 +59,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -86,44 +81,86 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rhymeai.app.service.AIModel
 import com.rhymeai.app.service.AIProvider
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.ui.theme.DesignTokens
 import com.rhymeai.app.ui.theme.LocalAppAppearance
-import com.rhymeai.app.ui.theme.appWritingSurface
 import com.rhymeai.app.ui.theme.outlineStrongColorFor
-import com.rhymeai.app.ui.theme.placeholderColorFor
+import com.rhymeai.app.ui.theme.LocalAppearancePlaceholder
 import com.rhymeai.app.ui.theme.subtleColorFor
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+
+internal data class AISettingsDraft(
+    val provider: AIProvider? = null,
+    val model: AIModel? = null,
+    val geminiKey: String = "",
+    val openaiKey: String = "",
+    val claudeKey: String = "",
+    val keysToRemove: Set<AIProvider> = emptySet()
+) {
+    fun clearSelectionOnLocalInstall(): AISettingsDraft = copy(provider = null, model = null)
+
+    fun hasPendingChanges(currentProvider: AIProvider, currentModel: AIModel): Boolean =
+        hasPendingAISettings(
+            currentProvider = currentProvider,
+            currentModel = currentModel,
+            draftProvider = provider ?: currentProvider,
+            draftModel = model ?: currentModel,
+            keyDrafts = listOf(geminiKey, openaiKey, claudeKey),
+            keysToRemove = keysToRemove
+        )
+}
+
+/**
+ * The model a provider or model choice applies at once in AI Settings. Provider and model apply
+ * as they change (iOS SettingsView); only API keys wait for Save Key.
+ */
+internal fun immediateAIModel(provider: AIProvider, currentModel: AIModel, picked: AIModel? = null): AIModel = when {
+    provider == AIProvider.LOCAL -> AIModel.LOCAL_MODEL
+    picked != null && picked.provider == provider -> picked
+    currentModel.provider == provider -> currentModel
+    else -> AIModel.modelsForProvider(provider).firstOrNull() ?: currentModel
+}
+
+internal fun hasPendingAISettings(
+    currentProvider: AIProvider,
+    currentModel: AIModel,
+    draftProvider: AIProvider,
+    draftModel: AIModel,
+    keyDrafts: List<String>,
+    keysToRemove: Set<AIProvider>
+): Boolean = draftProvider != currentProvider || draftModel != currentModel ||
+    keyDrafts.any(String::isNotBlank) || keysToRemove.isNotEmpty()
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -142,9 +179,6 @@ internal fun SettingsDialog(
     onApplyAISettings: suspend (AIProvider, AIModel, Map<AIProvider, String>) -> Result<Unit>,
     hasCloudAISharingConsent: (AIProvider, com.rhymeai.app.CloudAISharingScope) -> Boolean = { _, _ -> false },
     onCloudAISharingConsentChange: (AIProvider, com.rhymeai.app.CloudAISharingScope, Boolean) -> Unit = { _, _, _ -> },
-    onSaveProvider: (AIProvider) -> Unit,
-    onSaveModel: (AIModel) -> Unit,
-    onRegisterLocalModel: (String, String) -> Unit,
     onSelectSavedLocalModel: (String) -> Unit,
     onUnloadLocalModel: () -> Unit,
     // Gemma download state lives in MainViewModel so it survives leaving this
@@ -157,9 +191,18 @@ internal fun SettingsDialog(
     gemmaDownloadRevision: Int = 0,
     verifiedGemmaFileNames: Set<String> = emptySet(),
     onStartGemmaDownload: (GemmaDownload) -> Unit = {},
-    onUseDownloadedGemma: suspend (GemmaDownload) -> Boolean = { false },
+    onUseDownloadedGemma: (GemmaDownload) -> Unit = {},
     onDeleteDownloadedGemma: (GemmaDownload) -> Unit = {},
     gemmaDeletingModel: GemmaDownload? = null,
+    onDeleteCustomLocalModel: (String) -> Unit = {},
+    customModelDeletingId: String? = null,
+    // A custom import or a "Use" runs in MainViewModel so closing Settings does not cancel it;
+    // the dialog renders its state and follows its completions.
+    localModelInstalling: Boolean = false,
+    localModelImportError: String? = null,
+    localModelInstallCompletions: Int = 0,
+    onImportLocalModel: (Uri) -> Unit = {},
+    onClearLocalModelImportError: () -> Unit = {},
     // True while a suggestion, rewrite or synonym request is running on the local model.
     localModelGenerating: Boolean = false,
     // Backup
@@ -180,13 +223,17 @@ internal fun SettingsDialog(
     onBeatGridChange: (Boolean) -> Unit = {},
     dominantHand: DominantHand = DominantHand.RIGHT,
     onDominantHandChange: (DominantHand) -> Unit = {},
-    /** Opened from "Set up model": AI setup starts expanded. */
-    initialAiSetupExpanded: Boolean = false,
+    oneLinerInstantAction: OneLinerInstantAction = OneLinerInstantAction.KEYBOARD,
+    onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit = {},
+    editorFontSizeSp: Float = EditorFontSize.DEFAULT_SP,
+    onEditorFontSizeChange: (Float) -> Unit = {},
+    /** Opened from "Set up model": start directly on the AI page. */
+    openAiSetup: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val appearance = LocalAppAppearance.current
-    val placeholderColor = placeholderColorFor(appearance)
+    val placeholderColor = LocalAppearancePlaceholder.current
     val subtleColor = subtleColorFor(appearance)
     val outlineStrongColor = outlineStrongColorFor(appearance)
     val context = LocalContext.current
@@ -203,38 +250,56 @@ internal fun SettingsDialog(
         recommendedGemmaModel(deviceTotalRamBytes)
     }
 
-    // "General" = 0, "Editor" = 1 — which tab of the settings dialog is shown.
-    var settingsTab by remember { mutableStateOf(0) }
+    var currentPage by remember { mutableStateOf(initialSettingsPage(openAiSetup)) }
+    var openedDirectlyToAi by remember { mutableStateOf(openAiSetup) }
     var activeHelp by remember { mutableStateOf<FeatureHelp?>(null) }
 
     activeHelp?.let { help ->
         FeatureHelpDialog(help = help, onDismiss = { activeHelp = null })
     }
 
-    var selectedProvider by remember { mutableStateOf(currentProvider) }
-    var selectedModel by remember { mutableStateOf(currentModel) }
-    // Saved key values never enter Compose state: fields are write-only and start
-    // empty; an empty field on save leaves the stored key untouched.
-    var geminiKey by remember { mutableStateOf("") }
-    var openaiKey by remember { mutableStateOf("") }
-    var claudeKey by remember { mutableStateOf("") }
-    var keysToRemove by remember { mutableStateOf(emptySet<AIProvider>()) }
+    var draft by remember { mutableStateOf(AISettingsDraft()) }
+    val selectedProvider = draft.provider ?: currentProvider
+    val selectedModel = draft.model ?: currentModel
     var showKey by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var applyingAISettings by remember { mutableStateOf(false) }
     var applyAIError by remember { mutableStateOf<String?>(null) }
-    var aiSetupExpanded by remember { mutableStateOf(initialAiSetupExpanded) }
+    var confirmClose by remember { mutableStateOf(false) }
+    val pendingAISettings = draft.hasPendingChanges(currentProvider, currentModel)
     var aboutExpanded by remember { mutableStateOf(false) }
     var modelExpanded by remember { mutableStateOf(false) }
 
-    // Progressive disclosure: Backup collapses to a single header row
-    // until the user opens it — General stays scannable.
-    var syncSectionExpanded by remember { mutableStateOf(false) }
+    val selectedLocalModelName = savedLocalModels.firstOrNull { it.id == selectedLocalModelId }?.displayName
+    val loadedLocalModelName = localModelPath
+        ?.takeIf { localModelLoaded }
+        ?.substringAfterLast('/')
 
-    // File picker for local models
-    var copyingFile by remember { mutableStateOf(false) }
-    var copyError by remember { mutableStateOf<String?>(null) }
+    var backupNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        // Relative backup times stay current on the hub and the Backup page.
+        while (true) {
+            delay(30_000)
+            backupNow = System.currentTimeMillis()
+        }
+    }
+    val backupLine = backupStatusLine(backup.status, backupNow)
+
+    // Local model import or "Use" in progress, and the last import failure.
+    val copyingFile = localModelInstalling
+    val copyError = localModelImportError
     val coroutineScope = rememberCoroutineScope()
+
+    // An import or "Use" that selects its model while Settings is open switches the
+    // active provider to Local, so clear any stale provider/model draft while keeping typed keys.
+    val installCompletionsAtOpen = remember { localModelInstallCompletions }
+    LaunchedEffect(localModelInstallCompletions) {
+        if (localModelInstallCompletions != installCompletionsAtOpen) {
+            draft = draft.clearSelectionOnLocalInstall()
+            saved = true
+            applyAIError = null
+        }
+    }
 
     var gemmaToDelete by remember { mutableStateOf<GemmaDownload?>(null) }
     gemmaToDelete?.let { model ->
@@ -246,7 +311,7 @@ internal fun SettingsDialog(
             confirmButton = {
                 TextButton(onClick = {
                     gemmaToDelete = null
-                    copyError = null // an older import error must not hide a delete failure
+                    onClearLocalModelImportError() // an older import error must not hide a delete failure
                     onDeleteDownloadedGemma(model)
                 }) {
                     Text("Delete", color = colorScheme.error)
@@ -258,74 +323,34 @@ internal fun SettingsDialog(
         )
     }
 
-    fun useDownloadedModel(model: GemmaDownload) {
-        copyingFile = true
-        coroutineScope.launch {
-            try {
-                if (onUseDownloadedGemma(model)) {
-                    selectedProvider = AIProvider.LOCAL
-                    selectedModel = AIModel.LOCAL_MODEL
-                    saved = true
+    var customModelToDelete by remember { mutableStateOf<SavedLocalModel?>(null) }
+    customModelToDelete?.let { model ->
+        AlertDialog(
+            onDismissRequest = { customModelToDelete = null },
+            title = { Text("Delete ${model.displayName}?") },
+            text = { Text("Removes this imported model file from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customModelToDelete = null
+                        onClearLocalModelImportError() // an older import error must not hide a delete failure
+                        onDeleteCustomLocalModel(model.id)
+                    },
+                    modifier = Modifier.testTag("confirmDeleteCustomModel")
+                ) {
+                    Text("Delete", color = colorScheme.error)
                 }
-            } finally {
-                copyingFile = false
+            },
+            dismissButton = {
+                TextButton(onClick = { customModelToDelete = null }) { Text("Cancel") }
             }
-        }
+        )
     }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            copyingFile = true
-            copyError = null
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    val inputStream = context.contentResolver.openInputStream(it)
-                        ?: throw Exception("Cannot open file")
-                    val sourceName = context.contentResolver.query(
-                        it,
-                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    } ?: "Custom Model.gguf"
-                    val fileName = "custom-${java.util.UUID.randomUUID()}.gguf"
-                    val destFile = File(context.filesDir, fileName)
-                    val maxBytes = maxLocalModelImportBytes(context.filesDir)
-                    val declaredBytes = context.contentResolver
-                        .openAssetFileDescriptor(it, "r")
-                        ?.use { descriptor -> descriptor.length }
-                        ?: -1L
-                    if (declaredBytes > maxBytes) {
-                        throw IllegalArgumentException("Model file is too large for this device.")
-                    }
-                    copyLocalModelAtomically(inputStream, destFile, maxBytes)
-                    withContext(Dispatchers.Main) {
-                        copyingFile = false
-                        selectedProvider = AIProvider.LOCAL
-                        selectedModel = AIModel.LOCAL_MODEL
-                        onSaveProvider(AIProvider.LOCAL)
-                        onSaveModel(AIModel.LOCAL_MODEL)
-                        onRegisterLocalModel(
-                            destFile.absolutePath,
-                            sourceName.substringBeforeLast('.').ifBlank { "Custom Model" }
-                        )
-                        saved = true
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    Log.w("RhymeAI", "Local model file copy failed", e)
-                    withContext(Dispatchers.Main) {
-                        copyingFile = false
-                        copyError = "Failed to load file: ${e.message}"
-                    }
-                }
-            }
-        }
+        uri?.let(onImportLocalModel)
     }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
@@ -347,169 +372,171 @@ internal fun SettingsDialog(
         isClosing = true
         pageTransition.targetState = false
     }
+    fun requestClose() {
+        if (applyingAISettings || isClosing) return
+        if (pendingAISettings) confirmClose = true else closePage()
+    }
+    fun goToHub() {
+        if (applyingAISettings || isClosing) return
+        openedDirectlyToAi = false
+        showKey = false
+        modelExpanded = false
+        currentPage = SettingsPage.HUB
+    }
+    /** Applies a provider or model choice now; typed keys stay in the draft for Save Key. */
+    fun applySelectionNow(provider: AIProvider, model: AIModel) {
+        if (applyingAISettings || isClosing) return
+        applyAIError = null
+        coroutineScope.launch {
+            onApplyAISettings(provider, model, emptyMap()).onFailure {
+                applyAIError = "That AI choice could not be applied. Try again."
+            }
+        }
+    }
+    fun applyAISettings(closeAfterApply: Boolean = false) {
+        if (applyingAISettings || isClosing) return
+        applyingAISettings = true
+        applyAIError = null
+        saved = false
+        val submittedDraft = draft
+        val submittedProvider = selectedProvider
+        val submittedModel = if (submittedProvider == AIProvider.LOCAL) {
+            AIModel.LOCAL_MODEL
+        } else {
+            selectedModel.takeIf { it.provider == submittedProvider }
+                ?: AIModel.modelsForProvider(submittedProvider).first()
+        }
+        val keyUpdates = buildMap {
+            if (submittedDraft.geminiKey.isNotBlank()) put(AIProvider.GEMINI, submittedDraft.geminiKey.trim())
+            if (submittedDraft.openaiKey.isNotBlank()) put(AIProvider.OPENAI, submittedDraft.openaiKey.trim())
+            if (submittedDraft.claudeKey.isNotBlank()) put(AIProvider.CLAUDE, submittedDraft.claudeKey.trim())
+            submittedDraft.keysToRemove.forEach { put(it, "") }
+        }
+        coroutineScope.launch {
+            try {
+                onApplyAISettings(submittedProvider, submittedModel, keyUpdates)
+                    .onSuccess {
+                        if (draft == submittedDraft) {
+                            draft = AISettingsDraft()
+                            saved = true
+                            if (closeAfterApply) closePage()
+                        }
+                    }.onFailure {
+                        applyAIError = "AI settings could not be applied. Your changes are still here."
+                    }
+            } finally {
+                applyingAISettings = false
+            }
+        }
+    }
     LaunchedEffect(pageTransition.isIdle, pageTransition.currentState, isClosing) {
         if (isClosing && pageTransition.isIdle && !pageTransition.currentState) {
             onDismiss()
         }
     }
 
-    BackHandler(onBack = ::closePage)
+    // System Back returns a writer directly to the editor after "Set up model".
+    // The header arrow also lets them reach the other Settings pages.
+    BackHandler {
+        if (currentPage == SettingsPage.HUB || (openedDirectlyToAi && currentPage == SettingsPage.AI_MODELS)) {
+            requestClose()
+        } else {
+            goToHub()
+        }
+    }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visibleState = pageTransition,
-                enter = fadeIn(animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.pageFadeMillis else 0, easing = DesignTokens.Motion.standardEasing)),
-                exit = fadeOut(animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.pageFadeMillis else 0, easing = DesignTokens.Motion.exitEasing))
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .appWritingSurface()
-                        .imePadding()
-                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                        .semantics {
-                            paneTitle = "Settings"
-                            contentDescription = "Settings page"
-                        },
-                    shape = RoundedCornerShape(0.dp),
-                    color = Color.Transparent,
-                    contentColor = colorScheme.onSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .padding(horizontal = DesignTokens.Rhythm.standard)
-                            .padding(top = DesignTokens.Rhythm.standard)
-                    ) {
-                // Header
-                Row(
+    if (confirmClose) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Text("Unsaved API key") },
+            text = { Text("Save your API key before closing Settings?") },
+            confirmButton = {
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Settings,
-                            null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(DesignTokens.Rhythm.standard)
-                        )
-                        Text(
-                            "Settings",
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 21.sp,
-                            color = colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { closePage() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
-                    }
+                    TextButton(onClick = { confirmClose = false }) { Text("Keep editing") }
+                    TextButton(onClick = {
+                        confirmClose = false
+                        closePage()
+                    }) { Text("Discard", color = colorScheme.error) }
+                    TextButton(onClick = {
+                        confirmClose = false
+                        applyAISettings(closeAfterApply = true)
+                    }) { Text("Save Key") }
                 }
+            }
+        )
+    }
 
-                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
+    val aiSettingsStatus = applyAIError ?: when {
+        applyingAISettings -> "Applying AI settings…"
+        pendingAISettings -> "Unsaved API key"
+        else -> null
+    }
 
-                // General | Editor tab switcher
-                SlidingSegmentedControl(
-                    labels = listOf("General", "Editor"),
-                    selectedIndex = settingsTab,
-                    onSelect = { settingsTab = it },
-                    modifier = Modifier.fillMaxWidth()
+    SettingsPageLayout(
+        page = currentPage,
+        visibility = pageTransition,
+        // A failed apply from the close prompt must also be visible on other pages.
+        status = aiSettingsStatus.takeIf {
+            currentPage == SettingsPage.AI_MODELS || applyAIError != null || applyingAISettings
+        },
+        statusIsError = applyAIError != null,
+        navigationEnabled = !applyingAISettings && !isClosing,
+        onBack = ::goToHub,
+        onClose = ::requestClose
+    ) { page ->
+        when (page) {
+            SettingsPage.HUB -> SettingsHub(
+                appearance = currentAppearance,
+                onAppearanceChange = onAppearanceChange,
+                aiSubtitle = aiSettingsSubtitle(
+                    provider = selectedProvider,
+                    model = selectedModel,
+                    localModelName = selectedLocalModelName ?: loadedLocalModelName,
+                    pending = pendingAISettings
+                ),
+                pendingAISettings = pendingAISettings,
+                editorSubtitle = editorSettingsSubtitle(
+                    dominantHand,
+                    isSyllableColoringEnabled,
+                    isRhymeHighlightEnabled,
+                    useWholeSongContext,
+                    isStressPreviewEnabled,
+                    isHighlightEnabled,
+                    isBeatGridEnabled
+                ),
+                backupSubtitle = backupLine,
+                aboutExpanded = aboutExpanded,
+                onToggleAbout = { aboutExpanded = !aboutExpanded },
+                onNavigate = { if (!applyingAISettings && !isClosing) currentPage = it }
+            )
+            SettingsPage.EDITOR -> {
+                EditorTogglesSection(
+                    dominantHand = dominantHand,
+                    onDominantHandChange = onDominantHandChange,
+                    oneLinerInstantAction = oneLinerInstantAction,
+                    onOneLinerInstantActionChange = onOneLinerInstantActionChange,
+                    editorFontSizeSp = editorFontSizeSp,
+                    onEditorFontSizeChange = onEditorFontSizeChange,
+                    useWholeSongContext = useWholeSongContext,
+                    onWholeSongContextChange = onWholeSongContextChange,
+                    isStressPreviewEnabled = isStressPreviewEnabled,
+                    onStressPreviewChange = onStressPreviewChange,
+                    isHighlightEnabled = isHighlightEnabled,
+                    onHighlightChange = onHighlightChange,
+                    isSyllableColoringEnabled = isSyllableColoringEnabled,
+                    onSyllableColoringChange = onSyllableColoringChange,
+                    isRhymeHighlightEnabled = isRhymeHighlightEnabled,
+                    onRhymeHighlightChange = onRhymeHighlightChange,
+                    isBeatGridEnabled = isBeatGridEnabled,
+                    onBeatGridChange = onBeatGridChange,
+                    onHelp = { activeHelp = it },
+                    colorScheme = colorScheme
                 )
-
-                Spacer(Modifier.height(DesignTokens.Rhythm.standard))
-
-                // Only the tab content scrolls; header, tabs, and Save stay pinned.
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = DesignTokens.Rhythm.section)
-                ) {
-
-                if (settingsTab == 1) {
-                    // ── Editor tab ────────────────────────────────────────────
-                    // The six toggles previously living in the assistant panel,
-                    // now here so the panel stays focused on generation controls.
-                    Text(
-                        "Dominant hand",
-                        fontSize = DesignTokens.Typography.caption,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                    SlidingSegmentedControl(
-                        labels = DominantHand.entries.map { it.displayName },
-                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
-                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
-                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector")
-                    )
-                    Spacer(Modifier.height(DesignTokens.Rhythm.related))
-                    EditorTogglesSection(
-                        useWholeSongContext = useWholeSongContext,
-                        onWholeSongContextChange = onWholeSongContextChange,
-                        isStressPreviewEnabled = isStressPreviewEnabled,
-                        onStressPreviewChange = onStressPreviewChange,
-                        isHighlightEnabled = isHighlightEnabled,
-                        onHighlightChange = onHighlightChange,
-                        isSyllableColoringEnabled = isSyllableColoringEnabled,
-                        onSyllableColoringChange = onSyllableColoringChange,
-                        isRhymeHighlightEnabled = isRhymeHighlightEnabled,
-                        onRhymeHighlightChange = onRhymeHighlightChange,
-                        isBeatGridEnabled = isBeatGridEnabled,
-                        onBeatGridChange = onBeatGridChange,
-                        onHelp = { activeHelp = it },
-                        colorScheme = colorScheme
-                    )
-                } else {
-                // ── General tab (existing content) ────────────────────────────
-
-                AppearanceSelector(
-                    currentAppearance = currentAppearance,
-                    onAppearanceChange = onAppearanceChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(DesignTokens.Rhythm.section))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { aiSetupExpanded = !aiSetupExpanded }
-                        .heightIn(min = DesignTokens.Touch.minTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("AI setup", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurfaceVariant)
-                        Text(
-                            "${selectedProvider.displayName} · ${if (selectedProvider == AIProvider.LOCAL) "On-device model" else selectedModel.displayName}",
-                            fontSize = 12.sp,
-                            color = subtleColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (aiSetupExpanded) "Collapse AI setup" else "Expand AI setup",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.rotate(if (aiSetupExpanded) 180f else 0f)
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = aiSetupExpanded,
-                    enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else androidx.compose.animation.EnterTransition.None,
-                    exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else androidx.compose.animation.ExitTransition.None
-                ) {
-                Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.height(DesignTokens.Spacing.sm))
+            }
+            SettingsPage.AI_MODELS -> {
                 if (selectedProvider != AIProvider.LOCAL) {
                     Text("Sharing with ${selectedProvider.displayName}", fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                     Text(
@@ -537,12 +564,8 @@ internal fun SettingsDialog(
                     selectedIndex = AIProvider.entries.indexOf(selectedProvider),
                     onSelect = { index ->
                         val provider = AIProvider.entries[index]
-                        selectedProvider = provider
+                        if (provider != currentProvider) applySelectionNow(provider, immediateAIModel(provider, currentModel))
                         saved = false
-                        val models = AIModel.modelsForProvider(provider)
-                        if (selectedModel.provider != provider && models.isNotEmpty()) {
-                            selectedModel = models.first()
-                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     fontSize = 12.sp
@@ -608,33 +631,54 @@ internal fun SettingsDialog(
                                             label = "savedModelSelectionFill"
                                         )
                                         val selectionBorder by animateColorAsState(
-                                            targetValue = if (isSelected) colorScheme.primary else colorScheme.outlineVariant,
+                                            targetValue = if (isSelected) colorScheme.primary else colorScheme.outline,
                                             animationSpec = tween(if (animationsEnabled) DesignTokens.Motion.feedbackMillis else 0),
                                             label = "savedModelSelectionBorder"
                                         )
-                                        OutlinedButton(
-                                            onClick = { onSelectSavedLocalModel(model.id) },
-                                            enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                        val savedRowEnabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null &&
+                                            gemmaDeletingModel == null && customModelDeletingId == null
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = selectionFill,
-                                                disabledContainerColor = selectionFill
-                                            ),
-                                            border = BorderStroke(1.dp, selectionBorder)
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
-                                                null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                model.displayName,
-                                                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            OutlinedButton(
+                                                onClick = { onSelectSavedLocalModel(model.id) },
+                                                enabled = savedRowEnabled,
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = selectionFill,
+                                                    disabledContainerColor = selectionFill
+                                                ),
+                                                border = BorderStroke(1.dp, selectionBorder)
+                                            ) {
+                                                Icon(
+                                                    if (isSelected) Icons.Default.CheckCircle else Icons.Default.FileOpen,
+                                                    null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    model.displayName,
+                                                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(if (isSelected) "Selected" else "Select", fontSize = 12.sp)
+                                            }
+                                            if (model.isCustom) {
+                                                // Imported files are only removable here; catalog downloads delete from their own rows.
+                                                IconButton(
+                                                    onClick = { customModelToDelete = model },
+                                                    enabled = savedRowEnabled && !localModelGenerating,
+                                                    modifier = Modifier
+                                                        .padding(start = 4.dp)
+                                                        .size(DesignTokens.Touch.minTarget)
+                                                        .testTag("deleteCustomModel.${model.id}"),
+                                                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${model.displayName}")
+                                                }
+                                            }
                                         }
                                         Spacer(Modifier.height(8.dp))
                                     }
@@ -658,8 +702,7 @@ internal fun SettingsDialog(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Model loaded", fontSize = DesignTokens.Typography.caption, fontWeight = FontWeight.Medium, color = colorScheme.onTertiaryContainer)
                                             Text(
-                                                savedLocalModels.firstOrNull { it.id == selectedLocalModelId }
-                                                    ?.displayName ?: localModelPath.orEmpty().substringAfterLast("/"),
+                                                selectedLocalModelName ?: localModelPath.orEmpty().substringAfterLast('/'),
                                                 fontSize = 12.sp,
                                                 color = colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
                                                 maxLines = 1,
@@ -730,95 +773,134 @@ internal fun SettingsDialog(
                                     // Warn only when the model needs more RAM than this device has;
                                     // downloading is still allowed.
                                     val exceedsRam = gemmaModelNeedsMoreMemory(model, deviceTotalRamBytes)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (isInstalled) {
-                                                    useDownloadedModel(model)
-                                                } else {
-                                                    onStartGemmaDownload(model)
-                                                }
-                                            },
-                                            enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(DesignTokens.Radius.lg),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = downloadFill,
-                                                disabledContainerColor = downloadFill
-                                            )
+                                    val rowActionEnabled = !localModelLoading && !copyingFile &&
+                                        gemmaDownloadingModel == null && gemmaDeletingModel == null && customModelDeletingId == null
+                                    val deleteEnabled = !isDownloadingThis && !localModelLoading &&
+                                        !copyingFile && !localModelGenerating && gemmaDeletingModel == null
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("gemmaCard.${model.fileName}"),
+                                        shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                        color = downloadFill,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (rowActionEnabled) colorScheme.outline else colorScheme.outline.copy(alpha = 0.38f)
+                                        )
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            // The model name and icon slot stay put as progress changes.
-                                            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                                                if (isDownloadingThis) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(16.dp),
-                                                        color = colorScheme.primary,
-                                                        strokeWidth = 2.dp
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
-                                                        null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                            Column(
+                                            // A stock Material 3 button inside the card (AGENTS.md: no
+                                            // hand-built buttons); the card draws the border instead.
+                                            TextButton(
+                                                onClick = {
+                                                    if (isInstalled) {
+                                                        onUseDownloadedGemma(model)
+                                                    } else {
+                                                        onStartGemmaDownload(model)
+                                                    }
+                                                },
+                                                enabled = rowActionEnabled,
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(start = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    .heightIn(min = DesignTokens.Touch.minTarget),
+                                                shape = RoundedCornerShape(DesignTokens.Radius.lg),
+                                                contentPadding = PaddingValues(
+                                                    start = 16.dp,
+                                                    top = 12.dp,
+                                                    bottom = 12.dp,
+                                                    end = if (isDeletable) 4.dp else 16.dp
+                                                )
                                             ) {
-                                                // Large font scales wrap the title and drop the badge below it instead of overlapping.
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+                                                val rowTint = if (rowActionEnabled) {
+                                                    colorScheme.primary
+                                                } else {
+                                                    colorScheme.onSurface.copy(alpha = 0.38f)
+                                                }
+                                                CompositionLocalProvider(LocalContentColor provides rowTint) {
+                                                    // The model name and icon slot stay put as progress changes.
+                                                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                                        if (isDownloadingThis) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(16.dp),
+                                                                color = colorScheme.primary,
+                                                                strokeWidth = 2.dp
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                if (isInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
+                                                                null,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(start = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    Text(model.label, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterVertically))
-                                                    if (isRecommended) {
+                                                    // Large font scales wrap the title and drop the badge below it instead of overlapping.
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs)
+                                                    ) {
                                                         Text(
-                                                            "Recommended",
-                                                            fontSize = 12.sp,
+                                                            model.label,
                                                             fontWeight = FontWeight.Medium,
-                                                            color = colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier
-                                                                .align(Alignment.CenterVertically)
-                                                                .background(
-                                                                    colorScheme.surfaceVariant,
-                                                                    RoundedCornerShape(4.dp)
-                                                                )
-                                                                .padding(horizontal = DesignTokens.Spacing.xs, vertical = 2.dp)
+                                                            color = if (rowActionEnabled) colorScheme.onSurface else colorScheme.onSurface.copy(alpha = 0.38f),
+                                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                                        )
+                                                        if (isRecommended) {
+                                                            Text(
+                                                                "Recommended",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier
+                                                                    .align(Alignment.CenterVertically)
+                                                                    .background(
+                                                                        colorScheme.surfaceVariant,
+                                                                        RoundedCornerShape(4.dp)
+                                                                    )
+                                                                    .padding(horizontal = DesignTokens.Spacing.xs, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        when {
+                                                            isDownloadingThis && gemmaDownloadVerifying -> "Verifying download..."
+                                                            isDownloadingThis -> formatDownloadProgress(gemmaDownloadProgress)
+                                                            else -> installedLabel
+                                                        },
+                                                        fontSize = 12.sp,
+                                                        color = colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (exceedsRam) {
+                                                        Text(
+                                                            "May be slow on this device — needs more memory",
+                                                            fontSize = 12.sp,
+                                                            color = colorScheme.error
                                                         )
                                                     }
                                                 }
-                                                Text(
-                                                    when {
-                                                        isDownloadingThis && gemmaDownloadVerifying -> "Verifying download..."
-                                                        isDownloadingThis -> formatDownloadProgress(gemmaDownloadProgress)
-                                                        else -> installedLabel
-                                                    },
-                                                    fontSize = 12.sp,
-                                                    color = colorScheme.onSurfaceVariant
-                                                )
-                                                if (exceedsRam) {
-                                                    Text(
-                                                        "May be slow on this device — needs more memory",
-                                                        fontSize = 12.sp,
-                                                        color = colorScheme.error
-                                                    )
-                                                }
                                             }
-                                        }
-                                        if (isDeletable) {
-                                            // Disabled, not hidden, while this entry downloads or the
-                                            // local model is loading or generating.
-                                            IconButton(
-                                                onClick = { gemmaToDelete = model },
-                                                enabled = !isDownloadingThis && !localModelLoading &&
-                                                    !copyingFile && !localModelGenerating && gemmaDeletingModel == null,
-                                                colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
-                                            ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Delete ${model.label}")
+                                            if (isDeletable) {
+                                                // Disabled, not hidden, while this entry downloads or the
+                                                // local model is loading or generating.
+                                                IconButton(
+                                                    onClick = { gemmaToDelete = model },
+                                                    enabled = deleteEnabled,
+                                                    modifier = Modifier
+                                                        .padding(end = 4.dp)
+                                                        .size(DesignTokens.Touch.minTarget),
+                                                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.error)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${model.label}")
+                                                }
                                             }
                                         }
                                     }
@@ -828,7 +910,8 @@ internal fun SettingsDialog(
                                 // Load model button
                                 Button(
                                     onClick = { filePicker.launch(arrayOf("*/*")) },
-                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null,
+                                    enabled = !localModelLoading && !copyingFile && gemmaDownloadingModel == null && gemmaDeletingModel == null &&
+                                        customModelDeletingId == null,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(DesignTokens.Radius.lg),
                                     colors = ButtonDefaults.buttonColors(
@@ -883,7 +966,7 @@ internal fun SettingsDialog(
                                         }
                                         copyError != null -> {
                                             TextButton(onClick = {
-                                                copyError = null
+                                                onClearLocalModelImportError()
                                                 filePicker.launch(arrayOf("*/*"))
                                             }) {
                                                 Text("Try again")
@@ -894,12 +977,12 @@ internal fun SettingsDialog(
                             }
                         } else {
                             val keyForContent = when (providerForContent) {
-                                AIProvider.GEMINI -> geminiKey
-                                AIProvider.OPENAI -> openaiKey
-                                AIProvider.CLAUDE -> claudeKey
+                                AIProvider.GEMINI -> draft.geminiKey
+                                AIProvider.OPENAI -> draft.openaiKey
+                                AIProvider.CLAUDE -> draft.claudeKey
                                 AIProvider.LOCAL -> ""
                             }
-                            val providerHasSavedKey = apiKeyPresence[providerForContent.name] == true && providerForContent !in keysToRemove
+                            val providerHasSavedKey = apiKeyPresence[providerForContent.name] == true && providerForContent !in draft.keysToRemove
 
                             // Cloud API key section
                             Text(
@@ -925,12 +1008,12 @@ internal fun SettingsDialog(
                             OutlinedTextField(
                                 value = keyForContent,
                                 onValueChange = { newKey ->
-                                    when (providerForContent) {
-                                        AIProvider.GEMINI -> geminiKey = newKey
-                                        AIProvider.OPENAI -> openaiKey = newKey
-                                        AIProvider.CLAUDE -> claudeKey = newKey
+                                    draft = when (providerForContent) {
+                                        AIProvider.GEMINI -> draft.copy(geminiKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.OPENAI -> draft.copy(openaiKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.CLAUDE -> draft.copy(claudeKey = newKey, keysToRemove = draft.keysToRemove - providerForContent)
+                                        AIProvider.LOCAL -> draft.copy(keysToRemove = draft.keysToRemove - providerForContent)
                                     }
-                                    keysToRemove = keysToRemove - providerForContent
                                     saved = false
                                 },
                                 placeholder = {
@@ -962,12 +1045,12 @@ internal fun SettingsDialog(
 
                             if (providerHasSavedKey && keyForContent.isEmpty()) {
                                 TextButton(onClick = {
-                                    keysToRemove = keysToRemove + providerForContent
+                                    draft = draft.copy(keysToRemove = draft.keysToRemove + providerForContent)
                                     saved = false
                                 }) {
                                     Text("Remove saved key", fontSize = 12.sp)
                                 }
-                            } else if (providerForContent in keysToRemove) {
+                            } else if (providerForContent in draft.keysToRemove) {
                                 Text("Saved key will be removed when applied", fontSize = 12.sp, color = colorScheme.error)
                             }
 
@@ -994,7 +1077,7 @@ internal fun SettingsDialog(
                                     readOnly = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = colorScheme.onSurface),
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelExpanded) },
                                     colors = textFieldColors,
@@ -1015,7 +1098,9 @@ internal fun SettingsDialog(
                                                 }
                                             },
                                             onClick = {
-                                                selectedModel = model
+                                                if (model != currentModel) {
+                                                    applySelectionNow(selectedProvider, immediateAIModel(selectedProvider, currentModel, model))
+                                                }
                                                 saved = false
                                                 modelExpanded = false
                                             }
@@ -1028,54 +1113,13 @@ internal fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(DesignTokens.Spacing.lg))
-                Button(
-                    onClick = {
-                        applyingAISettings = true
-                        applyAIError = null
-                        saved = false
-                        val keyUpdates = buildMap {
-                            if (geminiKey.isNotBlank()) put(AIProvider.GEMINI, geminiKey.trim())
-                            if (openaiKey.isNotBlank()) put(AIProvider.OPENAI, openaiKey.trim())
-                            if (claudeKey.isNotBlank()) put(AIProvider.CLAUDE, claudeKey.trim())
-                            keysToRemove.forEach { put(it, "") }
-                        }
-                        val submittedProvider = selectedProvider
-                        val submittedModel = if (submittedProvider == AIProvider.LOCAL) {
-                            AIModel.LOCAL_MODEL
-                        } else {
-                            selectedModel.takeIf { it.provider == submittedProvider }
-                                ?: AIModel.modelsForProvider(submittedProvider).first()
-                        }
-                        val submittedGeminiKey = geminiKey
-                        val submittedOpenAIKey = openaiKey
-                        val submittedClaudeKey = claudeKey
-                        val submittedRemovals = keysToRemove
-                        coroutineScope.launch {
-                            onApplyAISettings(submittedProvider, submittedModel, keyUpdates)
-                                .onSuccess {
-                                    val inputUnchanged = selectedProvider == submittedProvider &&
-                                        selectedModel == submittedModel &&
-                                        geminiKey == submittedGeminiKey &&
-                                        openaiKey == submittedOpenAIKey &&
-                                        claudeKey == submittedClaudeKey &&
-                                        keysToRemove == submittedRemovals
-                                    if (inputUnchanged) {
-                                        geminiKey = ""
-                                        openaiKey = ""
-                                        claudeKey = ""
-                                        keysToRemove = emptySet()
-                                        saved = true
-                                    }
-                                }.onFailure {
-                                    applyAIError = "AI settings could not be applied. Your changes are still here."
-                                }
-                            applyingAISettings = false
-                        }
-                    },
-                    enabled = !applyingAISettings,
+                // Provider and model apply as they change; only typed or removed API keys wait here.
+                if (pendingAISettings || saved || applyingAISettings) Button(
+                    onClick = { applyAISettings() },
+                    enabled = !applyingAISettings && pendingAISettings,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(DesignTokens.Rhythm.primary)
+                        .heightIn(min = DesignTokens.Rhythm.primary)
                         .testTag("applyAISettings"),
                     shape = RoundedCornerShape(DesignTokens.Radius.lg)
                 ) {
@@ -1087,137 +1131,41 @@ internal fun SettingsDialog(
                         )
                         Spacer(Modifier.width(DesignTokens.Spacing.sm))
                     }
-                    Text(if (saved) "AI settings applied" else "Apply AI settings", fontWeight = FontWeight.Medium)
+                    Text(if (saved && !pendingAISettings) "Key saved" else "Save Key", fontWeight = FontWeight.Medium)
                 }
-                applyAIError?.let { error ->
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm))
-                    Text(error, color = colorScheme.error, fontSize = 12.sp)
-                }
-                }
-                }
-
-                // ---------------------------------------------------------------
-                // Backup section
-                // ---------------------------------------------------------------
-                Spacer(Modifier.height(DesignTokens.Spacing.xxl))
-                androidx.compose.material3.HorizontalDivider(
-                    color = colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    thickness = 0.5.dp
-                )
-                Spacer(Modifier.height(DesignTokens.Spacing.lg))
-
-                var backupNow by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(Unit) {
-                    // Keeps "Last backed up 2 min ago" current while Settings is open.
-                    while (true) {
-                        kotlinx.coroutines.delay(30_000)
-                        backupNow = System.currentTimeMillis()
-                    }
-                }
-                val backupLine = backupStatusLine(backup.status, backupNow)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { syncSectionExpanded = !syncSectionExpanded }
-                        .heightIn(min = 44.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Backup",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        // Expanded, the status line leads the rows instead.
-                        if (!syncSectionExpanded) {
-                            Text(backupLine, fontSize = 12.sp, color = subtleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (syncSectionExpanded) 180f else 0f,
-                        animationSpec = if (animationsEnabled) {
-                            tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing)
-                        } else {
-                            androidx.compose.animation.core.snap()
+                if (pendingAISettings) {
+                    TextButton(
+                        onClick = {
+                            draft = AISettingsDraft()
+                            applyAIError = null
+                            showKey = false
                         },
-                        label = "syncChevron"
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (syncSectionExpanded) "Collapse Backup" else "Expand Backup",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = syncSectionExpanded,
-                    enter = expandVertically(animationSpec = DesignTokens.Motion.standardSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top),
-                    exit = shrinkVertically(animationSpec = tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top)
-                ) {
-                    BackupSection(
-                        state = backup,
-                        actions = backupActions,
-                        statusLine = backupLine,
-                        subtleColor = subtleColor,
-                        textFieldColors = textFieldColors
-                    )
-                }
-
-                Spacer(Modifier.height(DesignTokens.Spacing.xl))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { aboutExpanded = !aboutExpanded }
-                        .heightIn(min = DesignTokens.Touch.minTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "About",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (aboutExpanded) "Collapse About" else "Expand About",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.rotate(if (aboutExpanded) 180f else 0f)
-                    )
-                }
-                AnimatedVisibility(
-                    visible = aboutExpanded,
-                    enter = if (animationsEnabled) expandVertically(tween(DesignTokens.Motion.feedbackMillis, easing = DesignTokens.Motion.standardEasing), expandFrom = Alignment.Top) else androidx.compose.animation.EnterTransition.None,
-                    exit = if (animationsEnabled) shrinkVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing), shrinkTowards = Alignment.Top) else androidx.compose.animation.ExitTransition.None
-                ) {
-                    Text(
-                        "Writers Block ${com.rhymeai.app.BuildConfig.VERSION_NAME} (${com.rhymeai.app.BuildConfig.VERSION_CODE}) · Product of Tyler Manring",
-                        fontSize = 12.sp,
-                        color = subtleColor,
-                        modifier = Modifier.padding(top = DesignTokens.Spacing.sm)
-                    )
-                }
-
-                } // end else (General tab)
-
-                } // end scrollable content
-
-            }
+                        enabled = !applyingAISettings,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("discardAISettings")
+                    ) {
+                        Text("Discard")
+                    }
                 }
             }
+            SettingsPage.BACKUP -> BackupSection(
+                state = backup,
+                actions = backupActions,
+                statusLine = backupLine,
+                subtleColor = subtleColor,
+                textFieldColors = textFieldColors
+            )
+        }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Editor toggles section — shown inside the "Editor" tab of SettingsDialog
-// ---------------------------------------------------------------------------
-
 @Composable
 private fun EditorTogglesSection(
+    dominantHand: DominantHand,
+    onDominantHandChange: (DominantHand) -> Unit,
+    oneLinerInstantAction: OneLinerInstantAction,
+    onOneLinerInstantActionChange: (OneLinerInstantAction) -> Unit,
+    editorFontSizeSp: Float,
+    onEditorFontSizeChange: (Float) -> Unit,
     useWholeSongContext: Boolean,
     onWholeSongContextChange: (Boolean) -> Unit,
     isStressPreviewEnabled: Boolean,
@@ -1240,77 +1188,227 @@ private fun EditorTogglesSection(
         uncheckedTrackColor = colorScheme.surfaceContainerHighest
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md)) {
-        Text(
-            "Lyrics",
-            fontSize = DesignTokens.Typography.caption,
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() }
-        )
-        EditorToggleRow(
-            label = "Syllable Guide",
-            help = FeatureHelp.UNDERLINE_SYLLABLES,
-            checked = isSyllableColoringEnabled,
-            onCheckedChange = onSyllableColoringChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        )
-        EditorToggleRow(
-            label = "Rhyme Families",
-            help = FeatureHelp.RHYME_FAMILIES,
-            checked = isRhymeHighlightEnabled,
-            onCheckedChange = onRhymeHighlightChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        )
+    val dividerColor = if (LocalHighTextContrastEnabled.current) {
+        outlineStrongColorFor(LocalAppAppearance.current)
+    } else {
+        colorScheme.outline
+    }
 
-        Spacer(Modifier.height(DesignTokens.Spacing.sm))
+    // Sections share one rhythm: heading, then items spaced `lg`, divided by a hairline at `xl`.
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xl)) {
+        EditorSection("Dominant hand", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                // Physical sides: Left reads on the left in right-to-left locales too.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    SlidingSegmentedControl(
+                        labels = DominantHand.entries.map { it.displayName },
+                        selectedIndex = DominantHand.entries.indexOf(dominantHand),
+                        onSelect = { onDominantHandChange(DominantHand.entries[it]) },
+                        modifier = Modifier.fillMaxWidth().testTag("dominantHandSelector"),
+                        fontSize = 15.sp
+                    )
+                }
+                DominantHandExampleBox(dominantHand = dominantHand)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Text Size", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                TextSizeControls(sizeSp = editorFontSizeSp, onChange = onEditorFontSizeChange)
+                TextSizeExampleBox(sizeSp = editorFontSizeSp)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("One Liners", colorScheme) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
+                SlidingSegmentedControl(
+                    labels = OneLinerInstantAction.entries.map { it.displayName },
+                    selectedIndex = OneLinerInstantAction.entries.indexOf(oneLinerInstantAction),
+                    onSelect = { onOneLinerInstantActionChange(OneLinerInstantAction.entries[it]) },
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("oneLinerInstantActionPicker")
+                        .semantics { contentDescription = "One Liners instant action" },
+                    fontSize = 15.sp
+                )
+                OneLinerInstantActionExampleBox(action = oneLinerInstantAction)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Lyrics", colorScheme) {
+            EditorSettingWithExample(
+                label = "Syllable Guide",
+                help = FeatureHelp.UNDERLINE_SYLLABLES,
+                checked = isSyllableColoringEnabled,
+                onCheckedChange = onSyllableColoringChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                SyllableGuideExampleBox(
+                    isSyllableColoringEnabled = isSyllableColoringEnabled,
+                    isRhymeHighlightEnabled = isRhymeHighlightEnabled
+                )
+            }
+            EditorSettingWithExample(
+                label = "Rhyme Families",
+                help = FeatureHelp.RHYME_FAMILIES,
+                checked = isRhymeHighlightEnabled,
+                onCheckedChange = onRhymeHighlightChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                RhymeFamiliesExampleBox(isRhymeHighlightEnabled = isRhymeHighlightEnabled)
+            }
+            // The colour key, reachable without hunting for the right "?" beside a toggle.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DesignTokens.Touch.minTarget)
+                    .clip(RoundedCornerShape(DesignTokens.Radius.sm))
+                    .clickable(role = Role.Button) { onHelp(FeatureHelp.SYLLABLE_RHYME_GUIDE) }
+                    .testTag("syllableRhymeGuideButton"),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    "Syllable & Rhyme Guide",
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onSurface
+                )
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        EditorSection("Assistant", colorScheme) {
+            EditorSettingWithExample(
+                label = "Whole Song Context",
+                help = FeatureHelp.WHOLE_SONG_CONTEXT,
+                checked = useWholeSongContext,
+                onCheckedChange = onWholeSongContextChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                WholeSongContextExampleBox(useWholeSongContext = useWholeSongContext)
+            }
+            EditorSettingWithExample(
+                label = "Stress + IPA",
+                help = FeatureHelp.STRESS_IPA,
+                checked = isStressPreviewEnabled,
+                onCheckedChange = onStressPreviewChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                StressIpaExampleBox(isStressPreviewEnabled = isStressPreviewEnabled)
+            }
+            EditorSettingWithExample(
+                label = "Highlight Suggestion Rhymes",
+                help = FeatureHelp.HIGHLIGHT_RHYMES,
+                checked = isHighlightEnabled,
+                onCheckedChange = onHighlightChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                HighlightRhymesExampleBox(isHighlightEnabled = isHighlightEnabled)
+            }
+            EditorSettingWithExample(
+                label = "Beat Grid",
+                help = FeatureHelp.BEAT_GRID,
+                checked = isBeatGridEnabled,
+                onCheckedChange = onBeatGridChange,
+                onHelp = onHelp,
+                switchColors = switchColors,
+                colorScheme = colorScheme
+            ) {
+                BeatGridExampleBox(isBeatGridEnabled = isBeatGridEnabled)
+            }
+        }
+    }
+}
+
+/** Smaller / Actual Size / Bigger, the Mac's View menu text zoom; each stops at its end of the range. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TextSizeControls(sizeSp: Float, onChange: (Float) -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().testTag("editorTextSizeControls"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)
+    ) {
+        val buttonModifier = Modifier.heightIn(min = DesignTokens.Touch.minTarget)
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.smaller(sizeSp)) },
+            enabled = EditorFontSize.canShrink(sizeSp),
+            modifier = buttonModifier.testTag("editorTextSmaller"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Smaller") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.DEFAULT_SP) },
+            enabled = !EditorFontSize.isDefault(sizeSp),
+            modifier = buttonModifier.testTag("editorTextActualSize"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Actual Size") }
+        OutlinedButton(
+            onClick = { onChange(EditorFontSize.bigger(sizeSp)) },
+            enabled = EditorFontSize.canGrow(sizeSp),
+            modifier = buttonModifier.testTag("editorTextBigger"),
+            shape = RoundedCornerShape(DesignTokens.Radius.lg)
+        ) { Text("Bigger") }
+    }
+}
+
+/** One Editor & Analysis group: a bold 22sp heading over its 16sp rows, items spaced `lg` apart. */
+@Composable
+private fun EditorSection(
+    title: String,
+    colorScheme: androidx.compose.material3.ColorScheme,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         Text(
-            "Assistant",
-            fontSize = DesignTokens.Typography.caption,
-            fontWeight = FontWeight.SemiBold,
+            title,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.Bold,
             color = colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
+        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.lg), content = content)
+    }
+}
+
+@Composable
+private fun EditorSettingWithExample(
+    label: String,
+    help: FeatureHelp,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onHelp: (FeatureHelp) -> Unit,
+    switchColors: androidx.compose.material3.SwitchColors,
+    colorScheme: androidx.compose.material3.ColorScheme,
+    example: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm)) {
         EditorToggleRow(
-            label = "Whole Song Context",
-            help = FeatureHelp.WHOLE_SONG_CONTEXT,
-            checked = useWholeSongContext,
-            onCheckedChange = onWholeSongContextChange,
+            label = label,
+            help = help,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
             onHelp = onHelp,
             switchColors = switchColors,
             colorScheme = colorScheme
         )
-        EditorToggleRow(
-            label = "Stress + IPA",
-            help = FeatureHelp.STRESS_IPA,
-            checked = isStressPreviewEnabled,
-            onCheckedChange = onStressPreviewChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        )
-        EditorToggleRow(
-            label = "Highlight Suggestion Rhymes",
-            help = FeatureHelp.HIGHLIGHT_RHYMES,
-            checked = isHighlightEnabled,
-            onCheckedChange = onHighlightChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        )
-        EditorToggleRow(
-            label = "Beat Grid",
-            help = FeatureHelp.BEAT_GRID,
-            checked = isBeatGridEnabled,
-            onCheckedChange = onBeatGridChange,
-            onHelp = onHelp,
-            switchColors = switchColors,
-            colorScheme = colorScheme
-        )
+        example()
     }
 }
 
@@ -1324,28 +1422,38 @@ private fun EditorToggleRow(
     switchColors: androidx.compose.material3.SwitchColors,
     colorScheme: androidx.compose.material3.ColorScheme
 ) {
+    // The (?) sits beside the title but outside the toggleable label, so tapping it opens help
+    // without flipping the switch. The label carries the switch semantics for tests and TalkBack;
+    // the Switch stays tappable but is hidden from accessibility to avoid a duplicate node.
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = DesignTokens.Touch.minTarget)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            )
-            .semantics(mergeDescendants = true) { },
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FeatureHelpLabel(
-            text = label,
-            help = help,
-            onHelp = onHelp,
-            color = colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.weight(1f).padding(end = DesignTokens.Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(min = DesignTokens.Touch.minTarget)
+                    .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                    .wrapContentHeight(Alignment.CenterVertically),
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface
+            )
+            HelpButton(
+                onClick = { onHelp(help) },
+                tint = colorScheme.onSurfaceVariant,
+                contentDescription = "$label help"
+            )
+        }
         Switch(
             checked = checked,
-            onCheckedChange = null,
+            onCheckedChange = onCheckedChange,
             modifier = Modifier.clearAndSetSemantics { },
             colors = switchColors
         )

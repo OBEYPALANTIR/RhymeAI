@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 
 private const val HighTextContrastSetting = "high_text_contrast_enabled"
+private const val DisableWindowBlursSetting = "disable_window_blurs"
 
 /**
  * True when the user has not disabled animations via Settings → Accessibility → "Remove animations".
@@ -27,6 +28,7 @@ private const val HighTextContrastSetting = "high_text_contrast_enabled"
  */
 val LocalAnimationsEnabled = compositionLocalOf { true }
 val LocalHighTextContrastEnabled = compositionLocalOf { false }
+val LocalReducedTransparencyEnabled = compositionLocalOf { false }
 
 @Composable
 fun rememberAnimationsEnabledFromSystem(): Boolean {
@@ -83,12 +85,43 @@ private fun rememberHighTextContrastEnabledFromSystem(): Boolean {
 }
 
 @Composable
+private fun rememberReducedTransparencyEnabledFromSystem(): Boolean {
+    val context = LocalContext.current
+    fun readSetting(): Boolean =
+        runCatching {
+            Settings.Global.getInt(context.contentResolver, DisableWindowBlursSetting, 0) == 1
+        }.getOrDefault(false)
+
+    var enabled by remember(context) { mutableStateOf(readSetting()) }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                enabled = readSetting()
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(DisableWindowBlursSetting),
+                false,
+                observer
+            )
+        }
+        onDispose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+    return enabled
+}
+
+@Composable
 fun ProvideAccessibleAnimations(content: @Composable () -> Unit) {
     val animationsEnabled = rememberAnimationsEnabledFromSystem()
     val highTextContrastEnabled = rememberHighTextContrastEnabledFromSystem()
+    val reducedTransparencyEnabled = rememberReducedTransparencyEnabledFromSystem()
     CompositionLocalProvider(
         LocalAnimationsEnabled provides animationsEnabled,
         LocalHighTextContrastEnabled provides highTextContrastEnabled,
+        LocalReducedTransparencyEnabled provides reducedTransparencyEnabled,
         content = content
     )
 }

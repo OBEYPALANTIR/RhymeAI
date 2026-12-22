@@ -85,51 +85,31 @@ struct TrashBinView: View {
         ZStack {
             AppWritingBackground()
 
+            #if os(macOS)
+            activeTrashList
+                .frame(maxWidth: contentMaxWidth)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        topBar
+                        trashTabPicker
+                            .padding(.bottom, RhymeAITokens.Spacing.sm)
+                    }
+                    .frame(maxWidth: contentMaxWidth)
+                    .frame(maxWidth: .infinity)
+                    .frostedBarSurface(edge: .top, ignoresSafeArea: false)
+                }
+            #else
             VStack(spacing: 0) {
                 topBar
-
                 VStack(spacing: 0) {
-                    RhymeSegmentedControl(
-                        options: TrashTab.allCases,
-                        selection: $activeTab,
-                        accessibilityIdentifier: "trashTabPicker",
-                        label: "Trash Tab",
-                        title: \.rawValue
-                    )
-                    .padding(.horizontal, RhymeAITokens.Spacing.md)
-                    .padding(.top, RhymeAITokens.Spacing.sm)
-
-                    // The list stays mounted so its last row can leave on the
-                    // dismiss tier; the empty state fades in over it on the
-                    // state tier. A tab switch stays instant.
-                    if activeTab == .projects {
-                        ZStack {
-                            trashList
-                            if trashedProjects.isEmpty {
-                                emptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedProjects.isEmpty)
-                    } else if activeTab == .oneLiners {
-                        ZStack {
-                            oneLinersTrashList
-                            if trashedOneLiners.isEmpty {
-                                oneLinersEmptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedOneLiners.isEmpty)
-                    } else {
-                        ZStack {
-                            recordingsTrashList
-                            if trashedMemos.isEmpty {
-                                recordingsEmptyState.transition(.opacity)
-                            }
-                        }
-                        .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedMemos.isEmpty)
-                    }
+                    trashTabPicker
+                    activeTrashList
                 }
                 .frame(maxWidth: contentMaxWidth)
             }
+            #endif
         }
         // The background opts out of hit testing; without a shape, taps on
         // blank parts of the screen reach the songs drawer underneath.
@@ -161,6 +141,48 @@ struct TrashBinView: View {
             case .oneLiners: "line"
             }
             Text("\(activeSelectionCount) selected \(noun)\(activeSelectionCount == 1 ? "" : "s") will be permanently deleted. This cannot be undone.")
+        }
+    }
+
+    private var trashTabPicker: some View {
+        RhymeSegmentedControl(
+            options: TrashTab.allCases,
+            selection: $activeTab,
+            accessibilityIdentifier: "trashTabPicker",
+            label: "Trash Tab",
+            title: \.rawValue
+        )
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+        .padding(.top, RhymeAITokens.Spacing.sm)
+    }
+
+    @ViewBuilder
+    private var activeTrashList: some View {
+        // Keep the list mounted while its last row leaves and the empty state fades in.
+        if activeTab == .projects {
+            ZStack {
+                trashList
+                if trashedProjects.isEmpty {
+                    emptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedProjects.isEmpty)
+        } else if activeTab == .oneLiners {
+            ZStack {
+                oneLinersTrashList
+                if trashedOneLiners.isEmpty {
+                    oneLinersEmptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedOneLiners.isEmpty)
+        } else {
+            ZStack {
+                recordingsTrashList
+                if trashedMemos.isEmpty {
+                    recordingsEmptyState.transition(.opacity)
+                }
+            }
+            .rhymeAnimation(RhymeAITokens.Motion.state, value: trashedMemos.isEmpty)
         }
     }
 
@@ -197,14 +219,12 @@ struct TrashBinView: View {
         .padding(.bottom, RhymeAITokens.Spacing.sm)
         .frame(maxWidth: contentMaxWidth)
         .frame(maxWidth: .infinity)
-        #if os(macOS)
-        .liquidGlassSurface(cornerRadius: 0)
-        #else
+        #if !os(macOS)
         // A plain band with a bottom divider: the bordered surface drew a box
         // whose side edges ran down the screen edges.
         .background(appearance.palette.surface)
-        #endif
         .overlay(Divider().opacity(0.18), alignment: .bottom)
+        #endif
     }
 
     private var trashList: some View {
@@ -299,36 +319,17 @@ struct TrashBinView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No Songs in Trash")
-            } icon: {
-                // Secondary ink at 100%, not the system grey.
-                Image(systemName: "trash").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted songs stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "trash", title: "No songs in Trash.", caption: "Deleted songs stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     // MARK: - Recordings Tab
 
     private var recordingsEmptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No Recordings in Trash")
-            } icon: {
-                Image(systemName: "mic.slash").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted recordings stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "mic.slash", title: "No recordings in Trash.", caption: "Deleted recordings stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     private var recordingsTrashList: some View {
@@ -398,18 +399,9 @@ struct TrashBinView: View {
     // MARK: - One Liners Tab
 
     private var oneLinersEmptyState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("No One Liners in Trash")
-            } icon: {
-                Image(systemName: "text.quote").foregroundStyle(appearance.palette.secondaryInk)
-            }
-        } description: {
-            Text("Deleted lines stay here for 30 days.")
-        }
-        .foregroundStyle(appearance.palette.secondaryInk)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(RhymeAITokens.Spacing.xl)
+        EmptyStateView(systemImage: "text.quote", title: "No one liners in Trash.", caption: "Deleted lines stay here for 30 days.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(RhymeAITokens.Spacing.xl)
     }
 
     private var oneLinersTrashList: some View {
@@ -520,55 +512,12 @@ struct TrashBinView: View {
         // the palette's disabled ink keeps them readable until a row is selected.
         let enabled = activeSelectionCount > 0
         return layout {
-            #if os(macOS)
+            // The safe action leads on every platform: Restore takes the action fill, and
+            // the irreversible Delete Forever sits on the surface with an outline in error ink.
             Button {
                 restoreSelected()
             } label: {
                 Label("Restore", systemImage: "arrow.uturn.backward")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .disabled(!enabled)
-
-            Button(role: .destructive) {
-                confirmPermanentDelete = true
-            } label: {
-                Label("Delete", systemImage: "trash")
-                    .font(.subheadline.weight(.semibold))
-                    // The prominent style draws white on the action fill,
-                    // which is warm white on Graphite.
-                    .foregroundStyle(appearance.palette.onAction)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(!enabled)
-            #else
-            Button {
-                restoreSelected()
-            } label: {
-                Label("Restore", systemImage: "arrow.uturn.backward")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(enabled ? appearance.palette.primaryInk : appearance.palette.disabledInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: RhymeAITokens.Touch.minimum)
-                    // Delete's shape, so the pair still match once the labels outgrow 44pt.
-                    .background(
-                        appearance.palette.raisedSurface,
-                        in: RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous)
-                    )
-            }
-            .buttonStyle(.rhymePress)
-            .disabled(!enabled)
-
-            Button(role: .destructive) {
-                confirmPermanentDelete = true
-            } label: {
-                Label("Delete", systemImage: "trash")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: RhymeAITokens.Touch.minimum)
@@ -576,7 +525,25 @@ struct TrashBinView: View {
             }
             .buttonStyle(.rhymePress)
             .disabled(!enabled)
-            #endif
+
+            Button(role: .destructive) {
+                confirmPermanentDelete = true
+            } label: {
+                Label("Delete Forever", systemImage: "trash")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(enabled ? appearance.palette.error : appearance.palette.disabledInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: RhymeAITokens.Touch.minimum)
+                    // Restore's shape, so the pair still match once the labels outgrow 44pt.
+                    // Secondary surface keeps Delete Forever >= 4.5:1 on Paper too.
+                    .background(
+                        appearance.palette.surface,
+                        in: RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous)
+                    )
+                    .outlineBorder(RoundedRectangle(cornerRadius: RhymeAITokens.Touch.minimum / 2, style: .continuous))
+            }
+            .buttonStyle(.rhymePress)
+            .disabled(!enabled)
         }
         .padding(.horizontal, RhymeAITokens.Spacing.md)
         .padding(.top, RhymeAITokens.Spacing.sm)
@@ -584,7 +551,7 @@ struct TrashBinView: View {
         .frame(maxWidth: contentMaxWidth)
         .frame(maxWidth: .infinity)
         #if os(macOS)
-        .liquidGlassSurface(cornerRadius: 0)
+        .frostedBarSurface(edge: .bottom)
         #else
         .background(appearance.palette.surface)
         .overlay(Divider(), alignment: .top)

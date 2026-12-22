@@ -505,41 +505,6 @@ struct LyricsContextMenuItemTests {
     }
 }
 
-struct MacDropRouteTests {
-    private let song = URL(fileURLWithPath: "/tmp/Song.JSON")
-    private let memo = URL(fileURLWithPath: "/tmp/take.m4a")
-    private let wav = URL(fileURLWithPath: "/tmp/take.WAV")
-    private let image = URL(fileURLWithPath: "/tmp/cover.png")
-
-    @Test
-    func aSongFileOpensAsASongEvenWithNoSongOpen() {
-        #expect(MacDropRoute.route([song], songOpen: false) == .songs([song]))
-        #expect(MacDropRoute.route([memo, song], songOpen: true) == .songs([song]))
-    }
-
-    @Test
-    func everyDroppedSongFileIsImported() {
-        let second = URL(fileURLWithPath: "/tmp/Second.json")
-
-        #expect(MacDropRoute.route([song, memo, second], songOpen: true) == .songs([song, second]))
-    }
-
-    @Test
-    func audioGoesToTheOpenSongsRecordings() {
-        #expect(MacDropRoute.route([memo, image, wav], songOpen: true) == .recordings([memo, wav]))
-    }
-
-    @Test
-    func audioIsRefusedWithNoSongOpen() {
-        #expect(MacDropRoute.route([memo], songOpen: false) == .none)
-    }
-
-    @Test
-    func otherFilesAreRefused() {
-        #expect(MacDropRoute.route([image], songOpen: true) == .none)
-    }
-}
-
 @MainActor
 struct MacDropImportTests {
     @Test
@@ -1255,7 +1220,7 @@ extension OneLinerRouterSuites {
         func oneLinersFitsTheDefaultWindow() throws {
             let schema = Schema([SongProject.self, TrashedSongProject.self, OneLiner.self, TrashedOneLiner.self])
             let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
-            let host = NSHostingController(rootView: OneLinersView(onDismiss: {})
+            let host = NSHostingController(rootView: OneLinersView()
                 .environmentObject(EditorViewModel())
                 .modelContainer(container))
 
@@ -1286,25 +1251,29 @@ extension OneLinerRouterSuites {
             return (viewModel, workspace)
         }
 
-        /// The window's minimum width with this page shown, as AppKit sets it once the hosted
-        /// window has run its layout, and the widths of the sidebar and Assistant columns laid
-        /// out beside the page (0 when hidden).
-        private static func minimumWidth(of detail: MacWorkspaceModel.Detail, sidebar: NavigationSplitViewVisibility, opening song: SongProject? = nil, assistant: Bool = false, in container: ModelContainer) throws -> (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, songShown: Bool, settle: String) {
+        private struct DetailLayout: Equatable {
+            let minimum: CGFloat
+            let window: CGFloat
+            let sidebar: CGFloat
+            let assistant: CGFloat
+            let page: CGFloat
+        }
+
+        private static func layoutAtMinimum(of detail: MacWorkspaceModel.Detail, sidebar: NavigationSplitViewVisibility, opening song: SongProject? = nil, assistant: Bool = false, in container: ModelContainer) throws -> DetailLayout {
             let (viewModel, workspace) = Self.workspace(detail, sidebar: sidebar, opening: song, assistant: assistant, in: container)
-            let view = NSHostingView(rootView: MacWorkspaceView()
+            let host = NSHostingController(rootView: MacWorkspaceView()
                 .environmentObject(viewModel)
                 .environmentObject(workspace)
                 .environmentObject(AppPersistenceState(persistenceDegraded: false, cloudSyncStatus: .localOnlyFallback, usesCloudBackedStore: false))
                 .environmentObject(GGUFDownloadManager.shared)
                 .modelContainer(container))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            let view = host.view
+            let window = NSWindow(contentViewController: host)
             window.isReleasedWhenClosed = false
-            window.contentView = view
+            window.setContentSize(NSSize(width: 1160, height: 780))
             defer { window.close() }
             func splits(_ v: NSView) -> [NSSplitView] { ((v as? NSSplitView).map { [$0] } ?? []) + v.subviews.flatMap(splits) }
-            // One layout pass: the window's minimum, the shown sidebar and Assistant widths, and
-            // every split view's columns for the failure message.
-            func measure() throws -> (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, columns: String) {
+            func measure() throws -> DetailLayout {
                 view.layoutSubtreeIfNeeded()
                 // The outer split view holds the sidebar and the detail column; the detail's own
                 // split view holds the page and the Assistant.
@@ -1313,56 +1282,66 @@ extension OneLinerRouterSuites {
                 let inner = try #require(all.dropFirst().first, "the detail's split view is laid out").arrangedSubviews
                 let sidebarWidth = columns.count > 1 && !columns[0].isHidden ? columns[0].frame.width : 0
                 let assistantWidth = inner.count > 1 && !inner[1].isHidden ? inner[1].frame.width : 0
-                let layout = all.map { $0.arrangedSubviews.map { "\($0.isHidden ? "hidden" : "shown") \($0.frame.width)" }.joined(separator: ", ") }.joined(separator: " | ")
-                return (window.contentMinSize.width, sidebarWidth, assistantWidth, layout)
+                let page = try #require(inner.first)
+                return DetailLayout(
+                    minimum: window.contentMinSize.width,
+                    window: view.bounds.width,
+                    sidebar: sidebarWidth,
+                    assistant: assistantWidth,
+                    page: page.bounds.width - page.safeAreaInsets.left - page.safeAreaInsets.right
+                )
             }
-            // The page's floor follows the sidebar inset it reads back a pass or more later, which
-            // a fixed wait can miss on a busy machine: pump the run loop until the requested columns
-            // are in effect and the floor holds on two passes in a row. A timeout
-            // fails here, with both samples in the message.
-            func holds(_ m: (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, columns: String)) -> Bool {
-                (m.sidebar > 0) == (sidebar != .detailOnly) && (m.assistant > 0) == assistant
-                    && abs(m.window - m.sidebar - m.assistant - Self.pageFloor) <= 1
+            func settle(atMinimum: Bool = false) throws -> DetailLayout {
+                let deadline = ContinuousClock.now + .seconds(2)
+                var previous: DetailLayout?
+                var sample = try measure()
+                while ContinuousClock.now < deadline {
+                    if sample == previous, sample.minimum > 0,
+                       (sample.sidebar > 0) == (sidebar != .detailOnly),
+                       (sample.assistant > 0) == assistant,
+                       !atMinimum || abs(sample.window - sample.minimum) <= 1 {
+                        return sample
+                    }
+                    previous = sample
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                    sample = try measure()
+                }
+                Issue.record("Layout did not settle for \(detail), sidebar \(sidebar), Assistant \(assistant): \(sample)")
+                return sample
             }
-            let start = ContinuousClock.now
-            let first = try measure()
-            var last = first
-            var heldBefore = false
-            while !(heldBefore && holds(last)) && ContinuousClock.now - start < Self.layoutSettleTimeout {
-                heldBefore = holds(last)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-                last = try measure()
-            }
-            let settle = "after \(ContinuousClock.now - start): first min \(first.window) [\(first.columns)], last min \(last.window) [\(last.columns)]"
-            #expect(heldBefore && holds(last), "\(detail) \(sidebar) assistant=\(assistant) never settled \(settle)")
-            return (last.window, last.sidebar, last.assistant, workspace.songOpen(in: viewModel), settle)
+            let initial = try settle()
+            window.setContentSize(NSSize(width: initial.minimum, height: 780))
+            let smallest = try settle(atMinimum: true)
+            if song != nil { #expect(workspace.songOpen(in: viewModel), "Show the editor with a song open.") }
+            return smallest
         }
 
-        /// At the window's minimum every page keeps 440pt beside whatever sidebar and Assistant
-        /// are shown (with the floor on the page itself the sidebar counted twice: 960 for One
-        /// Liners in the real window, 728 here). This asserts that relation, not absolute widths:
-        /// the harness lays out a 144pt sidebar where the app shows 260 (700 there, and 1060 for
-        /// a song with the Assistant).
+        /// Measure the page's usable width after resizing to the AppKit minimum, since the
+        /// floating sidebar and inspector can overlap the page's frame.
+        ///
+        /// Every page must keep at least the 440pt reading-width floor (never squeezed to 296pt).
+        /// When the sidebar is hidden the page equals 440pt; when the sidebar is shown, newer
+        /// macOS releases keep 440pt directly while earlier macOS 26 builds add the floating
+        /// sidebar width once (`440 + sidebar`).
         @Test
         func everyPageKeepsAReadingWidthAtTheWindowsMinimum() throws {
             let (container, song) = try Self.appLibrary()
-            var cases: [(String, (window: CGFloat, sidebar: CGFloat, assistant: CGFloat, songShown: Bool, settle: String))] = []
+            func matchesFloor(_ layout: DetailLayout, sidebar: NavigationSplitViewVisibility) -> Bool {
+                guard layout.page >= Self.pageFloor - 1 else { return false }
+                if abs(layout.page - Self.pageFloor) <= 1 { return true }
+                return sidebar != .detailOnly && abs(layout.page - (Self.pageFloor + layout.sidebar)) <= 1
+            }
             for sidebar in [NavigationSplitViewVisibility.all, .detailOnly] {
-                for detail in [MacWorkspaceModel.Detail.oneLiners, .trash] {
-                    cases.append(("\(detail) \(sidebar)", try Self.minimumWidth(of: detail, sidebar: sidebar, in: container)))
+                for detail in [MacWorkspaceModel.Detail.oneLiners, .recordings, .trash] {
+                    let layout = try Self.layoutAtMinimum(of: detail, sidebar: sidebar, in: container)
+                    #expect(matchesFloor(layout, sidebar: sidebar), "\(detail) \(sidebar): \(layout)")
                 }
                 for assistant in [false, true] {
-                    cases.append(("song assistant=\(assistant) \(sidebar)", try Self.minimumWidth(of: .editor, sidebar: sidebar, opening: song, assistant: assistant, in: container)))
+                    let layout = try Self.layoutAtMinimum(of: .editor, sidebar: sidebar, opening: song, assistant: assistant, in: container)
+                    #expect(matchesFloor(layout, sidebar: sidebar), "Song \(sidebar), Assistant \(assistant): \(layout)")
                 }
             }
-            for (name, m) in cases {
-                #expect(abs(m.window - m.sidebar - m.assistant - Self.pageFloor) <= 1, "\(name): \(m)")
-            }
-            #expect(cases.filter { $0.0.hasPrefix("song") }.allSatisfy { $0.1.songShown }, "the editor, not the welcome screen")
-            #expect(cases.contains { $0.1.sidebar > 0 } && cases.contains { $0.1.assistant > 0 }, "the sidebar and the Assistant are each laid out somewhere")
         }
-
-        private static let layoutSettleTimeout: Duration = .seconds(60)
 
         /// Written out rather than read from MacWorkspaceView, so changing the floor fails here.
         private static let pageFloor: CGFloat = 440
@@ -1502,7 +1481,7 @@ extension OneLinerRouterSuites {
             case .title:
                 // Its accessibility identifier, songTitleEditor, is not on the AppKit field, so
                 // the title is found by its own prompt, which the theme field does not share.
-                let title = try #require(Self.views(NSTextField.self, in: view).first { $0.placeholderString == "Song Title..." })
+                let title = try #require(Self.views(NSTextField.self, in: view).first { $0.placeholderString == "Song Title\u{2026}" })
                 #expect(window.makeFirstResponder(title))
                 #expect((window.firstResponder as? NSTextView)?.delegate === title, "the title's field editor has the keyboard")
             case .windowAfterTrash, .backFromTrashToTheOpenSong:
@@ -1533,6 +1512,210 @@ extension OneLinerRouterSuites {
                 #expect(viewModel.loadedProjectRow == opening.persistentModelID && workspace.detail == .editor)
                 #expect(window.firstResponder === outline, "\(start): \(responder)")
             }
+        }
+    }
+
+    /// Opening One Liners on the Mac immediately opens the modal capture sheet; the writer
+    /// must always be able to exit it via Cancel or Escape (even while the text field has focus)
+    /// and leave the One Liners page cleanly without saving a blank line.
+    @MainActor
+    struct OneLinerCaptureDismissTests {
+        private static func wait(until condition: () -> Bool, in view: NSView, timeout: TimeInterval = 3.0) -> Bool {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                view.layoutSubtreeIfNeeded()
+                if condition() { return true }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            return condition()
+        }
+
+        private static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+
+        private static func hostWorkspace() throws -> (EditorViewModel, MacWorkspaceModel, ModelContainer, NSView, NSWindow) {
+            let schema = try #require(ModelContainerBootstrap.shared.container?.schema)
+            let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+            let song = SongProject(id: "s1", title: "Harbour Lights", lyrics: "ropes", theme: "")
+            container.mainContext.insert(song)
+            try container.mainContext.save()
+            let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
+            viewModel.modelContext = container.mainContext
+            let workspace = MacWorkspaceModel()
+            workspace.windowOpen = true
+            let view = NSHostingView(rootView: MacWorkspaceView()
+                .environmentObject(viewModel)
+                .environmentObject(workspace)
+                .environmentObject(AppPersistenceState(persistenceDegraded: false, cloudSyncStatus: .localOnlyFallback, usesCloudBackedStore: false))
+                .environmentObject(GGUFDownloadManager.shared)
+                .modelContainer(container))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 780), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            window.makeKeyAndOrderFront(nil)
+            return (viewModel, workspace, container, view, window)
+        }
+
+        @Test
+        func cancelActionDismissesOneLinerCaptureSheetAndAllowsLeavingTab() throws {
+            let previousAction = UserDefaults.standard.string(forKey: OneLinerInstantAction.storageKey)
+            UserDefaults.standard.set(OneLinerInstantAction.keyboard.rawValue, forKey: OneLinerInstantAction.storageKey)
+            defer {
+                if let previousAction {
+                    UserDefaults.standard.set(previousAction, forKey: OneLinerInstantAction.storageKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: OneLinerInstantAction.storageKey)
+                }
+                _ = OneLinerRouter.shared.take(Set(OneLinerPendingAction.allCases))
+            }
+
+            let (viewModel, workspace, container, view, window) = try Self.hostWorkspace()
+            defer {
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
+                window.close()
+            }
+
+            // When: opening One Liners triggers the instant capture modal sheet
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let sheet = try #require(window.attachedSheet)
+
+            // Then: Cancel's .cancelAction shortcut is wired on the sheet and dismisses it even while empty
+            let cancelKey = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(sheet.performKeyEquivalent(with: cancelKey))
+
+            // Then: the modal sheet closes, no line is saved, quit guard is clear, and leaving One Liners works
+            #expect(Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            #expect(workspace.detail == .oneLiners)
+            #expect(try container.mainContext.fetch(FetchDescriptor<OneLiner>()).isEmpty)
+            #expect(MacOneLinerQuitGuard.shared.allowQuit(ask: { _ in false }))
+
+            let song = try #require(try container.mainContext.fetch(FetchDescriptor<SongProject>()).first)
+            #expect(workspace.openSong(song, in: viewModel))
+            #expect(workspace.detail == .editor)
+
+            // And: reopening One Liners still opens capture cleanly and can be cancelled again
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let secondSheet = try #require(window.attachedSheet)
+            let secondCancelKey = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: secondSheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(secondSheet.performKeyEquivalent(with: secondCancelKey))
+            #expect(Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+        }
+
+        @Test
+        func escapeDismissesOneLinerCaptureSheetEvenWhenFieldIsFocused() throws {
+            let previousAction = UserDefaults.standard.string(forKey: OneLinerInstantAction.storageKey)
+            UserDefaults.standard.set(OneLinerInstantAction.keyboard.rawValue, forKey: OneLinerInstantAction.storageKey)
+            defer {
+                if let previousAction {
+                    UserDefaults.standard.set(previousAction, forKey: OneLinerInstantAction.storageKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: OneLinerInstantAction.storageKey)
+                }
+                _ = OneLinerRouter.shared.take(Set(OneLinerPendingAction.allCases))
+            }
+
+            let (_, workspace, container, view, window) = try Self.hostWorkspace()
+            defer {
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
+                window.close()
+            }
+
+            // When: opening One Liners focuses the capture field inside the sheet
+            OneLinerRouter.shared.request(.open)
+            #expect(Self.wait(until: { workspace.detail == .oneLiners && window.attachedSheet != nil && !OneLinerRouter.shared.openCaptures.isEmpty }, in: view))
+            let sheet = try #require(window.attachedSheet)
+            let sheetContent = try #require(sheet.contentView)
+            // Ensure the multiline field's NSTextView holds focus and the Escape handler is attached.
+            if !Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.5),
+               let field = Self.views(NSTextField.self, in: sheetContent).first {
+                _ = sheet.makeFirstResponder(field)
+                _ = Self.wait(until: { sheet.firstResponder is NSTextView }, in: sheetContent, timeout: 1.0)
+            }
+            let textView = try #require(sheet.firstResponder as? NSTextView, "expected focused capture field editor")
+            let escapeHost = try #require(Self.views(MacSheetEscapeHandler.HostView.self, in: sheetContent).first)
+            let coordinator = try #require(escapeHost.coordinator)
+            // Exercise the exact closure registered with NSEvent.addLocalMonitorForEvents so
+            // optional-chaining fall-through (returning `event` instead of `nil`) cannot slip past.
+            let monitorCallback = coordinator.makeMonitorCallback()
+
+            let escapeEvent = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            // Modified Escape and events for other windows are ignored (passed through untouched).
+            let modifiedEscape = try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: sheet.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            ))
+            #expect(monitorCallback(modifiedEscape) === modifiedEscape)
+            #expect(!MacSheetEscapeHandler.shouldCancel(escapeEvent, in: window))
+
+            // While IME marked text is active, Escape stays with the text input instead of closing the sheet.
+            textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(textView.hasMarkedText())
+            #expect(monitorCallback(escapeEvent) === escapeEvent)
+            #expect(window.attachedSheet != nil)
+            textView.unmarkText()
+            #expect(!textView.hasMarkedText())
+
+            // And: unmodified Escape is consumed (returns nil) and dismisses the sheet cleanly even with the field focused.
+            #expect(monitorCallback(escapeEvent) == nil)
+
+            // Then: the sheet dismisses without saving and leaves the writer on One Liners.
+            let dismissed = Self.wait(until: { window.attachedSheet == nil && OneLinerRouter.shared.openCaptures.isEmpty }, in: view, timeout: 2.0)
+            #expect(dismissed, "attachedSheet=\(String(describing: window.attachedSheet)) openCaptures=\(OneLinerRouter.shared.openCaptures.count) pending=\(String(describing: OneLinerRouter.shared.pending)) detail=\(workspace.detail)")
+            #expect(workspace.detail == .oneLiners)
+            #expect(try container.mainContext.fetch(FetchDescriptor<OneLiner>()).isEmpty)
+            #expect(MacOneLinerQuitGuard.shared.allowQuit(ask: { _ in false }))
+
+            // After teardown, a weak-captured monitor callback passes events through rather than consuming them.
+            var detachedCallback: ((NSEvent) -> NSEvent?)?
+            do {
+                let ephemeral = MacSheetEscapeHandler.Coordinator(onCancel: {})
+                detachedCallback = ephemeral.makeMonitorCallback()
+            }
+            #expect(detachedCallback?(escapeEvent) === escapeEvent)
         }
     }
 }

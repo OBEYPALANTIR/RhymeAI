@@ -9,13 +9,11 @@ struct ContentView: View {
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appAppearanceStyle) private var appearance
-    /// One Liners opened by a shortcut, widget, control or link, over whatever is on screen.
-    @State private var oneLinersCoverPresented = false
 
     /// What the root does with a request for the One Liners screen.
     enum OneLinersCoverStep: Equatable {
         case present
-        /// A Projects, Templates or Settings sheet is up: close it, then present.
+        /// A Templates or Settings sheet is up: close it, then present.
         case closeSheetsFirst
         /// The first-run restore offer waits for an answer; present once it is gone.
         case wait
@@ -41,7 +39,10 @@ struct ContentView: View {
     private var iOSBody: some View {
         Group {
             if viewModel.showWelcome {
-                WelcomeView()
+                // A memo keeps recording after its song is closed; its Live Activity
+                // keeps Stop in reach, and the bar shows only an interruption.
+                ProjectsDrawerView(isPresented: .constant(true), presentation: .startScreen)
+                    .voiceMemoRecordingBar()
                     .transition(.opacity)
             } else {
                 EditorView()
@@ -49,30 +50,44 @@ struct ContentView: View {
             }
         }
         .rhymeAnimation(RhymeAITokens.Motion.state, value: viewModel.showWelcome)
+        .alert("Import Failed", isPresented: Binding(
+            get: { viewModel.fileImportError != nil },
+            set: { if !$0 { viewModel.fileImportError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.fileImportError ?? "")
+        }
         .onAppear {
             viewModel.modelContext = modelContext
         }
         .onOpenURL { url in
             if let action = OneLinerPendingAction(url: url) { OneLinerRouter.shared.request(action) }
+            if let action = VoiceMemoPendingAction(url: url) { VoiceMemoRouter.shared.request(action) }
         }
         .onChange(of: OneLinerRouter.shared.pending, initial: true) { _, _ in presentOneLinersIfRequested() }
+        .onChange(of: VoiceMemoRouter.shared.pending, initial: true) { _, _ in openRecordingSongIfRequested() }
         .onChange(of: viewModel.firstRunRestoreOffer == nil) { _, _ in presentOneLinersIfRequested() }
         // The screen takes the request once it is up, so a request that could not be shown stays pending.
-        .fullScreenCover(isPresented: $oneLinersCoverPresented) {
-            OneLinersView(onDismiss: { oneLinersCoverPresented = false }, takesRequests: true)
+        .sheet(isPresented: $viewModel.showOneLinersSheet) {
+            OneLinersView(takesRequests: true)
+                .voiceMemoRecordingBar()
+                // Clears the drag indicator for the memo bar and the page alike.
+                .safeAreaPadding(.top, RhymeAITokens.Layout.assistantSheetHandleArea)
                 .environmentObject(viewModel)
                 .environment(\.appAppearanceStyle, appearance)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(appearance.palette.canvas)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 viewModel.purgeExpiredTrashedProjects()
             }
         }
-        .sheet(isPresented: $viewModel.showProjectsSheet) {
-            ProjectsView()
-        }
         .sheet(isPresented: $viewModel.showTemplatesSheet) {
             TemplatesView()
+                .voiceMemoRecordingBar()
         }
         // Settings presents the offer itself while it is open.
         .sheet(item: Binding(
@@ -81,8 +96,11 @@ struct ContentView: View {
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
         }
-        .sheet(isPresented: $viewModel.showSettingsSheet) {
-            SettingsView()
+        .sheet(isPresented: $viewModel.showSettingsSheet, onDismiss: {
+            viewModel.settingsInitialDestination = nil
+        }) {
+            SettingsView(initialDestination: viewModel.settingsInitialDestination)
+                .voiceMemoRecordingBar()
                 .frame(
                     minWidth: horizontalSizeClass == .regular ? RhymeAITokens.Layout.assistantReadableWidth : nil,
                     idealWidth: horizontalSizeClass == .regular ? 520 : nil,
@@ -95,17 +113,23 @@ struct ContentView: View {
 
 #if !os(macOS)
 extension ContentView {
+    /// The voice memo Live Activity was tapped: whatever covers the editor closes and
+    /// the song the take records into opens.
+    private func openRecordingSongIfRequested() {
+        guard VoiceMemoRouter.shared.take(.openRecording) else { return }
+        _ = viewModel.openRecordingSong()
+    }
+
     private func presentOneLinersIfRequested() {
         let step = Self.oneLinersCoverStep(
-            handler: OneLinerRouter.shared.handler(screenPresented: oneLinersCoverPresented),
+            handler: OneLinerRouter.shared.handler(screenPresented: viewModel.showOneLinersSheet),
             restoreOfferShown: viewModel.firstRunRestoreOffer != nil,
-            sheetShown: viewModel.showProjectsSheet || viewModel.showTemplatesSheet || viewModel.showSettingsSheet
+            sheetShown: viewModel.showTemplatesSheet || viewModel.showSettingsSheet
         )
         switch step {
         case .present:
-            oneLinersCoverPresented = true
+            viewModel.showOneLinersSheet = true
         case .closeSheetsFirst:
-            viewModel.showProjectsSheet = false
             viewModel.showTemplatesSheet = false
             viewModel.showSettingsSheet = false
             // shortcut: a fixed wait for the sheet to finish closing; a presentation started sooner is refused.

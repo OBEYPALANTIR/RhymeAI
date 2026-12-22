@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -11,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
+import com.rhymeai.app.data.model.EditorFontSize
+import com.rhymeai.app.data.model.OneLinerInstantAction
 import com.rhymeai.app.data.model.SavedLocalModel
 import com.rhymeai.app.data.model.SongWorkspace
 import com.rhymeai.app.data.model.TRASH_RETENTION_MILLIS
@@ -141,6 +144,8 @@ class ProjectRepository internal constructor(
         private val CURRENT_THEME_KEY = stringPreferencesKey("current_theme")
         internal val APP_APPEARANCE_KEY = stringPreferencesKey("app_appearance")
         private val DOMINANT_HAND_KEY = stringPreferencesKey("dominant_hand")
+        private val ONE_LINER_INSTANT_ACTION_KEY = stringPreferencesKey("one_liner_instant_action")
+        private val EDITOR_FONT_SIZE_KEY = floatPreferencesKey("editor_font_size_sp")
         private val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         private val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
         private val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
@@ -432,22 +437,30 @@ class ProjectRepository internal constructor(
 
     data class TrashPurge(val trashedProjects: List<TrashedSongProject>, val purgedIds: List<String>)
 
-    suspend fun moveProjectToTrash(id: String, now: Long): TrashTransition? = projectSaveMutex.withLock {
+    suspend fun moveProjectToTrash(id: String, now: Long): TrashTransition? = moveProjectsToTrash(listOf(id), now)
+
+    /**
+     * Moves every active song in [ids] to Trash in one write (the Song Library's multi-select Delete), in
+     * [ids] order at the top of Trash. Ids no longer active are skipped; null when none of them is.
+     */
+    suspend fun moveProjectsToTrash(ids: List<String>, now: Long): TrashTransition? = projectSaveMutex.withLock {
         var committed: TrashTransition? = null
         dataStore.edit { prefs ->
             val active = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
             val trash = trashedProjectsStore.decode(prefs[TRASHED_PROJECTS_KEY] ?: "[]")
-            val project = active.firstOrNull { it.id == id } ?: return@edit
+            val moving = ids.distinct().mapNotNull { id -> active.firstOrNull { it.id == id } }
+            if (moving.isEmpty()) return@edit
             // A repeated id is refused before anything is written: the move would drop every other copy's words.
-            if (active.count { it.id == id } > 1) throw SameIdActiveCopiesException(id)
-            val nextActive = active.filterNot { it.id == id }
-            val nextTrash = listOf(TrashedSongProject(project, now, now + TRASH_RETENTION_MILLIS)) +
-                trash.filterNot { it.project.id == id }
-            val wasCurrent = prefs[CURRENT_PROJECT_ID_KEY] == id
+            moving.forEach { project -> if (active.count { it.id == project.id } > 1) throw SameIdActiveCopiesException(project.id) }
+            val movingIds = moving.map { it.id }.toSet()
+            val nextActive = active.filterNot { it.id in movingIds }
+            val nextTrash = moving.map { TrashedSongProject(it, now, now + TRASH_RETENTION_MILLIS) } +
+                trash.filterNot { it.project.id in movingIds }
+            val wasCurrent = prefs[CURRENT_PROJECT_ID_KEY] in movingIds
             prefs[PROJECTS_KEY] = explicitJson.encodeToString(nextActive)
             prefs[TRASHED_PROJECTS_KEY] = explicitJson.encodeToString(nextTrash)
             prefs[PENDING_RECORDING_DELETIONS_KEY] =
-                (prefs[PENDING_RECORDING_DELETIONS_KEY] ?: emptySet()) - id
+                (prefs[PENDING_RECORDING_DELETIONS_KEY] ?: emptySet()) - movingIds
             if (wasCurrent) {
                 prefs.remove(CURRENT_PROJECT_ID_KEY)
                 prefs[CURRENT_TITLE_KEY] = ""
@@ -458,6 +471,34 @@ class ProjectRepository internal constructor(
         }
         committed
     }
+
+    /**
+     * Applies [change] to each active song in [ids] in one write (Song Library title, note colour and tags).
+     * A changed title, words or theme is an edit: it gets a real time that outranks the stored one, so it wins
+     * the next merge (A37: it clears a repair). Tags and colour alone keep the song's time, so an older copy
+     * recoloured offline never outranks words edited elsewhere; they travel with the song's next edit.
+     * The id never changes. The editor's saved title follows a renamed selected song.
+     */
+    suspend fun updateProjects(ids: Set<String>, now: Long, change: (SongProject) -> SongProject): List<SongProject> =
+        projectSaveMutex.withLock {
+            var committed: List<SongProject>? = null
+            dataStore.edit { prefs ->
+                val active = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
+                ids.forEach { id -> if (active.count { it.id == id } > 1) throw SameIdActiveCopiesException(id) }
+                val next = active.map { current ->
+                    if (current.id !in ids) return@map current
+                    val changed = change(current).copy(id = current.id, updatedAt = current.updatedAt, precedenceRepaired = current.precedenceRepaired)
+                    val edited = changed.title != current.title || changed.lyrics != current.lyrics || changed.theme != current.theme
+                    if (!edited) changed
+                    else changed.copy(updatedAt = maxOf(now, current.updatedAt + 1), precedenceRepaired = false)
+                }
+                if (next != active) prefs[PROJECTS_KEY] = explicitJson.encodeToString(next)
+                val selected = prefs[CURRENT_PROJECT_ID_KEY]
+                if (selected != null && selected in ids) next.firstOrNull { it.id == selected }?.let { prefs[CURRENT_TITLE_KEY] = it.title }
+                committed = next
+            }
+            checkNotNull(committed)
+        }
 
     suspend fun restoreTrashedProject(id: String, now: Long): TrashTransition? = projectSaveMutex.withLock {
         var committed: TrashTransition? = null
@@ -807,6 +848,35 @@ class ProjectRepository internal constructor(
     internal suspend fun recoveredSongs(): List<RecoveredSong> =
         recoveredSongsStore.decode(dataStore.data.first()[RECOVERED_SONGS_KEY] ?: "[]")
 
+    /**
+     * Puts a kept-aside song back in the library as a new song (a new id and time, so the
+     * deletion that won does not remove it again) and drops it from the kept list in the same
+     * write. Its recordings stay where they are. Returns the new song, or null when [kept] is
+     * no longer in the list.
+     */
+    internal suspend fun restoreRecoveredSong(kept: RecoveredSong, now: Long): SongProject? = projectSaveMutex.withLock {
+        var restored: SongProject? = null
+        dataStore.edit { prefs ->
+            val stored = recoveredSongsStore.decode(prefs[RECOVERED_SONGS_KEY] ?: "[]")
+            if (stored.none { it.sameAs(kept) }) return@edit
+            val song = kept.project.copy(id = java.util.UUID.randomUUID().toString(), updatedAt = now, precedenceRepaired = false)
+            val projects = projectsStore.decode(prefs[PROJECTS_KEY] ?: "[]")
+            prefs[PROJECTS_KEY] = explicitJson.encodeToString(projects + song)
+            prefs[RECOVERED_SONGS_KEY] = explicitJson.encodeToString(stored.filterNot { it.sameAs(kept) })
+            restored = song
+        }
+        restored
+    }
+
+    /** Removes a kept-aside song from the list ("Dismiss"); the user has shared or no longer needs it. */
+    internal suspend fun dismissRecoveredSong(kept: RecoveredSong) = projectSaveMutex.withLock {
+        dataStore.edit { prefs ->
+            val stored = recoveredSongsStore.decode(prefs[RECOVERED_SONGS_KEY] ?: "[]")
+            val left = stored.filterNot { it.sameAs(kept) }
+            if (left.size != stored.size) prefs[RECOVERED_SONGS_KEY] = explicitJson.encodeToString(left)
+        }
+    }
+
     suspend fun syncDeletions(): List<SyncDeletion> =
         deletionsStore.decode(dataStore.data.first()[SYNC_DELETIONS_KEY] ?: "[]")
 
@@ -1022,6 +1092,27 @@ class ProjectRepository internal constructor(
     suspend fun saveDominantHand(hand: DominantHand) {
         dataStore.edit { prefs ->
             prefs[DOMINANT_HAND_KEY] = hand.storageValue
+        }
+    }
+
+    /** The lyric editor's text size in sp, clamped to [EditorFontSize]'s range. */
+    val editorFontSizeFlow: Flow<Float> = dataStore.data.map { prefs ->
+        EditorFontSize.clamped(prefs[EDITOR_FONT_SIZE_KEY])
+    }
+
+    suspend fun saveEditorFontSize(sizeSp: Float) {
+        dataStore.edit { prefs ->
+            prefs[EDITOR_FONT_SIZE_KEY] = EditorFontSize.clamped(sizeSp)
+        }
+    }
+
+    val oneLinerInstantActionFlow: Flow<OneLinerInstantAction> = dataStore.data.map { prefs ->
+        OneLinerInstantAction.fromStorage(prefs[ONE_LINER_INSTANT_ACTION_KEY])
+    }
+
+    suspend fun saveOneLinerInstantAction(action: OneLinerInstantAction) {
+        dataStore.edit { prefs ->
+            prefs[ONE_LINER_INSTANT_ACTION_KEY] = action.storageValue
         }
     }
 

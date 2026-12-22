@@ -65,6 +65,36 @@ struct SongProjectExport: Codable, Sendable {
     }
 }
 
+extension SongProjectExport {
+    /// Reads this app's export (`updatedAt` an ISO-8601 string, with or without
+    /// fractional seconds) and Android's (`updatedAt` epoch milliseconds).
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        lyrics = try container.decode(String.self, forKey: .lyrics)
+        theme = try container.decode(String.self, forKey: .theme)
+        if let millis = try? container.decode(Int64.self, forKey: .updatedAt) {
+            updatedAt = Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
+        } else {
+            let text = try container.decode(String.self, forKey: .updatedAt)
+            guard let date = Self.isoDate(text) else {
+                throw DecodingError.dataCorruptedError(forKey: .updatedAt, in: container,
+                                                       debugDescription: "Expected an ISO-8601 date or epoch milliseconds.")
+            }
+            updatedAt = date
+        }
+    }
+
+    private static func isoDate(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+}
+
 /// Owns the source ZIP until the system exporter finishes copying it.
 nonisolated final class BackupExportFile: Transferable {
     // Launch and every export share this once-per-process initialization.

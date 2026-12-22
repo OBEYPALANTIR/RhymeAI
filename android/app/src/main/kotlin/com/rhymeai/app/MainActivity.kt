@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -33,12 +35,18 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsControllerCompat
@@ -46,19 +54,30 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.rhymeai.app.service.VoiceMemoRecordingService
 import com.rhymeai.app.ui.components.LocalImeBottom
 import com.rhymeai.app.ui.components.LocalNavBottom
 import com.rhymeai.app.ui.components.LocalStatusBarTop
-import com.rhymeai.app.ui.components.ProjectsDrawer
 import com.rhymeai.app.ui.components.BackupSectionActions
 import com.rhymeai.app.ui.components.BackupSectionState
+import com.rhymeai.app.ui.components.QuarantineRow
+import com.rhymeai.app.ui.components.RecordingAttentionRow
+import com.rhymeai.app.ui.components.RecoveredDraftRow
 import com.rhymeai.app.ui.components.RestoreOfferSheet
+import com.rhymeai.app.ui.components.VoiceMemoRecordingBar
+import androidx.compose.ui.Alignment
+import com.rhymeai.app.service.VoiceMemoSession
 import com.rhymeai.app.ui.components.SettingsDialog
 import com.rhymeai.app.ui.components.TemplatesDialog
+import com.rhymeai.app.ui.navigation.OneLinerAction
 import com.rhymeai.app.ui.navigation.RhymeNavGraph
 import com.rhymeai.app.ui.navigation.Routes
+import com.rhymeai.app.ui.navigation.SongLibraryDestination
+import com.rhymeai.app.ui.navigation.openSongEditor
 import com.rhymeai.app.ui.theme.DesignTokens
+import com.rhymeai.app.ui.theme.LocalAnimationsEnabled
 import com.rhymeai.app.ui.theme.RhymeAITheme
 import com.rhymeai.app.util.PronunciationDictionary
 import com.rhymeai.app.util.ProsodyAnalyzer
@@ -70,21 +89,24 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val mainViewModel: MainViewModel by viewModels()
 
-    /** `writersblock://one-liners/...` from the widget, the Quick Settings tile or a link. */
-    private fun handleOneLinerLink(intent: Intent?) {
-        com.rhymeai.app.ui.navigation.OneLinerAction.parse(intent?.dataString)?.let(mainViewModel::requestOneLinerAction)
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.action == VoiceMemoRecordingService.ACTION_OPEN_EDITOR) {
+            mainViewModel.requestRecordingEditor()
+        } else {
+            setIntent(intent)
+            OneLinerAction.parse(intent?.dataString)?.let(mainViewModel::requestOneLinerAction)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleOneLinerLink(intent)
+        handleNavigationIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { !mainViewModel.initialized }
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleOneLinerLink(intent)
+        if (savedInstanceState == null) handleNavigationIntent(intent)
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 if (PronunciationDictionary.shared.wordCount == 0) {
@@ -110,7 +132,8 @@ class MainActivity : ComponentActivity() {
             val viewModel = mainViewModel
             RhymeAITheme(appearance = viewModel.appAppearance) {
                 val darkSystemBars = viewModel.appAppearance.isDark
-                DisposableEffect(window, darkSystemBars) {
+                // Activity edge-to-edge reapplies the OS appearance on configuration changes.
+                DisposableEffect(window, darkSystemBars, LocalConfiguration.current) {
                     WindowInsetsControllerCompat(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !darkSystemBars
                         isAppearanceLightNavigationBars = !darkSystemBars
@@ -177,11 +200,21 @@ class MainActivity : ComponentActivity() {
                     LocalStatusBarTop provides topInset
                 ) {
                     val navController = rememberNavController()
+                    val backStackEntry by navController.currentBackStackEntryAsState()
+                    val editorDrawerShown = viewModel.showProjectsDialog && backStackEntry?.destination?.route == Routes.EDITOR
+                    LaunchedEffect(viewModel.recordingEditorRequested, viewModel.initialized) {
+                        if (viewModel.recordingEditorRequested && viewModel.initialized) {
+                            viewModel.openRecordingEditor {
+                                navController.openSongEditor()
+                            }
+                        }
+                    }
 
-                    // Determine start destination
-                    val startDest = if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR
+                    // Keep the graph stable as the ViewModel switches between the library and editor.
+                    val startDest = rememberSaveable { if (viewModel.showStartMenu) Routes.WELCOME else Routes.EDITOR }
                     // Rises over the editor like the iOS full-screen cover; a bare `if` popped it in with no motion.
                     // While it slides away it is inert and silent, and nothing beneath comes back until it is gone.
+                    val animationsEnabled = LocalAnimationsEnabled.current
                     val oneLinersVisibility = remember { MutableTransitionState(viewModel.showOneLiners) }
                     oneLinersVisibility.targetState = viewModel.showOneLiners
                     val oneLinersShown = oneLinersVisibility.currentState || oneLinersVisibility.targetState
@@ -189,13 +222,25 @@ class MainActivity : ComponentActivity() {
                         // Opened from the songs drawer: back returns there, once the screen has left.
                         if (oneLinersVisibility.isIdle && !oneLinersVisibility.currentState && viewModel.oneLinersOpenedFromDrawer) {
                             viewModel.oneLinersOpenedFromDrawer = false
-                            viewModel.showProjectsDialog = true
+                            viewModel.showProjectsDialog = navController.currentDestination?.route == Routes.EDITOR
                         }
                     }
+                    val memoService = viewModel.voiceMemoService
+                    val recordingBarVisible = VoiceMemoSession.showsRecordingBar(
+                        isRecording = memoService.isRecording,
+                        recordingProjectId = memoService.recordingProjectId,
+                        offEditorScreen = viewModel.showStartMenu || viewModel.showProjectsDialog ||
+                            viewModel.showTemplatesDialog || viewModel.showSettingsDialog,
+                        oneLinersShown = oneLinersShown
+                    )
+                    var recordingBarHeight by remember { mutableIntStateOf(0) }
+                    val recordingBarSpace = if (recordingBarVisible) {
+                        (with(density) { recordingBarHeight.toDp() } - navBottom).coerceAtLeast(0.dp)
+                    } else 0.dp
                     val navModifier =
                         if (
                             oneLinersShown ||
-                            viewModel.showProjectsDialog ||
+                            editorDrawerShown ||
                             viewModel.showTemplatesDialog ||
                             viewModel.showSettingsDialog
                         ) {
@@ -215,7 +260,8 @@ class MainActivity : ComponentActivity() {
                         navController = navController,
                         viewModel = viewModel,
                         startDestination = startDest,
-                        modifier = navModifier
+                        modifier = navModifier,
+                        recordingBarSpace = recordingBarSpace
                     )
 
                     viewModel.cloudAISharingRequest?.let { request ->
@@ -234,7 +280,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    viewModel.restoreOffer?.let { offer ->
+                    viewModel.visibleRestoreOffer?.let { offer ->
                         RestoreOfferSheet(
                             offer = offer,
                             backupPaused = viewModel.backupStatus is com.rhymeai.app.data.sync.BackupStatus.Paused,
@@ -252,72 +298,20 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Handle dialog navigation to the editor without rebuilding it unnecessarily.
-                    if (viewModel.showProjectsDialog) {
-                        ProjectsDrawer(
-                            projects = viewModel.projects,
-                            trashedProjects = viewModel.trashedProjects,
-                            currentProjectId = viewModel.currentProjectId,
-                            onLoadProject = { project ->
-                                viewModel.loadProject(project) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onNewProject = {
-                                viewModel.newProject() {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onDeleteProject = { id, onCommitted -> viewModel.moveProjectToTrash(id, onCommitted) },
-                            onRestoreProject = { id, onCommitted -> viewModel.restoreTrashedProject(id, onCommitted) },
-                            onPermanentlyDeleteProject = { viewModel.permanentlyDeleteTrashedProject(it) },
-                            onPurgeExpiredTrash = { viewModel.purgeExpiredTrashedProjects() },
-                            onRecordingPurgeIncomplete = viewModel::reportRecordingPurgeFailure,
-                            onImportProject = { project ->
-                                viewModel.importProject(project) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
-                            },
-                            onDismiss = { viewModel.showProjectsDialog = false },
-                            service = viewModel.voiceMemoService,
-                            oneLiners = viewModel.oneLiners,
-                            trashedOneLiners = viewModel.trashedOneLiners,
-                            onOpenOneLiners = {
-                                viewModel.oneLinersOpenedFromDrawer = true
-                                viewModel.showOneLiners = true
-                            },
-                            onRestoreOneLiner = viewModel::restoreOneLiner,
-                            onDeleteOneLinerForever = viewModel::permanentlyDeleteOneLiner
-                        )
+                    if (editorDrawerShown) {
+                        SongLibraryDestination(viewModel, navController, inEditor = true)
                     }
 
                     AnimatedVisibility(
                         visibleState = oneLinersVisibility,
-                        enter = fadeIn(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) +
-                            slideInVertically(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) { it },
-                        exit = fadeOut(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) +
-                            slideOutVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) { it }
+                        enter = if (animationsEnabled) {
+                            fadeIn(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) +
+                                slideInVertically(tween(DesignTokens.Motion.sheetPresentMillis, easing = DesignTokens.Motion.emphasizedEasing)) { it }
+                        } else EnterTransition.None,
+                        exit = if (animationsEnabled) {
+                            fadeOut(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) +
+                                slideOutVertically(tween(DesignTokens.Motion.dismissMillis, easing = DesignTokens.Motion.exitEasing)) { it }
+                        } else ExitTransition.None
                     ) {
                         val leaving = !oneLinersVisibility.targetState
                         // Keys are judged on the live flag, so a hardware keyboard is shut out from the
@@ -346,22 +340,15 @@ class MainActivity : ComponentActivity() {
                     if (viewModel.showTemplatesDialog) {
                         TemplatesDialog(
                             onSelectTemplate = { name, theme, lyrics ->
-                                viewModel.applyTemplate(name, theme, lyrics) {
-                                if (navController.currentDestination?.route == Routes.EDITOR) {
-                                    // State update only; keep the existing editor destination alive.
-                                } else {
-                                    navController.navigate(Routes.EDITOR) {
-                                        launchSingleTop = true
-                                        popUpTo(Routes.WELCOME) { inclusive = true }
-                                    }
-                                }
-                                }
+                                viewModel.applyTemplate(name, theme, lyrics, onReady = navController::openSongEditor)
                             },
                             onDismiss = { viewModel.showTemplatesDialog = false }
                         )
                     }
 
                     if (viewModel.showSettingsDialog) {
+                        // Backup settings' recovery lists are read each time Settings opens.
+                        LaunchedEffect(Unit) { viewModel.refreshBackupRecovery() }
                         SettingsDialog(
                             currentAppearance = viewModel.appAppearance,
                             onAppearanceChange = viewModel::setAppAppearance,
@@ -377,11 +364,6 @@ class MainActivity : ComponentActivity() {
                             onApplyAISettings = viewModel::applyAISettings,
                             hasCloudAISharingConsent = viewModel::hasCloudAISharingConsent,
                             onCloudAISharingConsentChange = viewModel::setCloudAISharingConsent,
-                            onSaveProvider = { viewModel.saveProvider(it) },
-                            onSaveModel = { viewModel.saveModel(it) },
-                            onRegisterLocalModel = { path, name ->
-                                viewModel.registerAndSelectLocalModel(path, name, isCustom = true)
-                            },
                             onSelectSavedLocalModel = viewModel::selectSavedLocalModel,
                             onUnloadLocalModel = { viewModel.unloadLocalModel() },
                             gemmaDownloadingModel = viewModel.gemmaDownloadingModel,
@@ -392,9 +374,16 @@ class MainActivity : ComponentActivity() {
                             gemmaDownloadRevision = viewModel.gemmaDownloadRevision,
                             verifiedGemmaFileNames = viewModel.verifiedGemmaFileNames,
                             onStartGemmaDownload = { viewModel.startGemmaDownload(it) },
-                            onUseDownloadedGemma = { viewModel.useDownloadedGemma(it) },
+                            onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
                             onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
                             gemmaDeletingModel = viewModel.gemmaDeletingModel,
+                            onDeleteCustomLocalModel = viewModel::deleteCustomLocalModel,
+                            customModelDeletingId = viewModel.customModelDeletingId,
+                            localModelInstalling = viewModel.localModelInstalling,
+                            localModelImportError = viewModel.localModelImportError,
+                            localModelInstallCompletions = viewModel.localModelInstallCompletions,
+                            onImportLocalModel = viewModel::importLocalModel,
+                            onClearLocalModelImportError = viewModel::clearLocalModelImportError,
                             localModelGenerating = viewModel.isLoading || viewModel.rewriteLoading ||
                                 viewModel.inspectorSynonymsLoading,
                             backup = BackupSectionState(
@@ -406,7 +395,21 @@ class MainActivity : ComponentActivity() {
                                 migrationError = viewModel.migrationError,
                                 emptyBackupConfirm = viewModel.emptyBackupConfirm,
                                 revisions = viewModel.backupRevisions,
-                                chosenRevision = viewModel.chosenRevision
+                                chosenRevision = viewModel.chosenRevision,
+                                recoveredDrafts = viewModel.recoveredSongs.map { kept ->
+                                    RecoveredDraftRow(recoveredSongKey(kept), kept.project.title.ifBlank { "Untitled song" }, kept.project.lyrics)
+                                },
+                                oversizedRecordings = viewModel.oversizedRecordingCount,
+                                recordingsNeedingAttention = viewModel.recordingsNeedingAttention.map { file ->
+                                    RecordingAttentionRow(file.path, viewModel.recordingAttentionLabel(file.parentFile?.name.orEmpty(), file.name))
+                                },
+                                quarantined = viewModel.quarantinedRecordings.map { item ->
+                                    QuarantineRow(
+                                        item.file.path,
+                                        viewModel.recordingAttentionLabel(item.projectId, item.file.name),
+                                        "Set aside " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(item.movedAt))
+                                    )
+                                }
                             ),
                             backupActions = remember(viewModel) {
                                 BackupSectionActions(
@@ -423,7 +426,12 @@ class MainActivity : ComponentActivity() {
                                     onListRevisions = viewModel::listBackupRevisions,
                                     onCloseRevisions = viewModel::closeBackupRevisions,
                                     onChooseRevision = viewModel::chooseBackupRevision,
-                                    onRecoverRevision = viewModel::recoverBackupRevision
+                                    onRecoverRevision = viewModel::recoverBackupRevision,
+                                    onRestoreDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::restoreRecoveredSong) },
+                                    onDismissDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::dismissRecoveredSong) },
+                                    onKeepSeparately = { key -> viewModel.recordingsNeedingAttention.firstOrNull { it.path == key }?.let(viewModel::keepRecordingSeparately) },
+                                    onRestoreQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::restoreQuarantinedRecording) },
+                                    onDeleteQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::deleteQuarantinedRecordingForever) }
                                 )
                             },
                             // Editor toggles — each change is persisted via viewModel.persistEditorToggles().
@@ -441,13 +449,30 @@ class MainActivity : ComponentActivity() {
                             onBeatGridChange = { viewModel.isBeatGridEnabled = it; viewModel.persistEditorToggles() },
                             dominantHand = viewModel.dominantHand,
                             onDominantHandChange = viewModel::setDominantHand,
-                            initialAiSetupExpanded = viewModel.settingsOpensAiSetup,
+                            oneLinerInstantAction = viewModel.oneLinerInstantAction,
+                            onOneLinerInstantActionChange = viewModel::saveOneLinerInstantAction,
+                            editorFontSizeSp = viewModel.editorFontSizeSp,
+                            onEditorFontSizeChange = viewModel::setEditorFontSize,
+                            openAiSetup = viewModel.settingsOpensAiSetup,
                             onDismiss = viewModel::dismissSettings
                         )
                     }
+
+                    VoiceMemoRecordingBar(
+                        visible = recordingBarVisible,
+                        songTitle = viewModel.voiceMemoRecordingSongTitle.orEmpty(),
+                        elapsedMs = memoService.recordingElapsedMs,
+                        onOpenSong = viewModel::requestRecordingEditor,
+                        onStop = viewModel::stopVoiceMemo,
+                        modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { recordingBarHeight = it.height }
+                    )
                     }
                 }
             }
         }
     }
 }
+
+/** A stable key for a kept-aside song row. */
+internal fun recoveredSongKey(kept: com.rhymeai.app.data.repository.RecoveredSong): String =
+    "${kept.project.id}:${kept.keptAt}:${kept.wasInTrash}:${kept.trashedAt}"

@@ -52,6 +52,23 @@ class BackupManifestTest {
     }
 
     @Test
+    fun oneLinersMatchTheSharedManifestAndAppleBundle() {
+        val name = "sync-manifest-v4-one-liners.json"
+        val uploaded = repoFile("shared/fixtures/$name").readBytes()
+        assertContentEquals(uploaded, repoFile("Writers Block/Writers BlockTests/$name").readBytes())
+
+        val blob = BackupManifest.decode(uploaded)
+        assertEquals(listOf("Café lights", "Say \"stay\""), blob.oneLiners.map { it.line.text })
+        assertEquals(listOf(null, "take.m4a"), blob.oneLiners.map { it.line.audioFileName })
+        assertEquals(listOf(null, blob.projects.single().id), blob.oneLiners.map { it.line.usedInProjectId })
+        assertEquals(1_792_702_800_456L, blob.trashedOneLiners.single().trashedAt)
+
+        val written = BackupManifest.encode(blob, blob.savedAt, blob.savedByClientId)
+        assertEquals("eb499be02f4ae6d5782c44e35988b733aaef8d33b3e35cb14a6737109c7da4db", BackupManifest.hashOf(written))
+        assertContentEquals(uploaded, written)
+    }
+
+    @Test
     fun prettyPrintedUploadIsAcceptedBecauseTheHashCoversTheCanonicalForm() {
         val pretty = Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), manifest)
         assertEquals(2, BackupManifest.decode(pretty.toByteArray(Charsets.UTF_8)).projects.size)

@@ -6,6 +6,46 @@ import Testing
 
 @MainActor
 struct MacResignActiveSaveTests {
+    @Test(arguments: [MacOneLinerQuitGuard.PendingCapture.draft, .recording])
+    func quittingWithAnUnsavedCaptureRequiresConfirmation(pending: MacOneLinerQuitGuard.PendingCapture) {
+        let guardState = MacOneLinerQuitGuard()
+        let id = UUID()
+        var discardCount = 0
+        guardState.register(id, pending: { pending }, discard: { discardCount += 1 })
+
+        let cancelled = MacAppDelegate.terminateReply(viewModel: nil, oneLinerGuard: guardState, askAboutCapture: { captures in
+            #expect(captures == [pending])
+            return false
+        }, ask: { _ in
+            Issue.record("There is no song to save.")
+            return .keepOpen
+        })
+        #expect(cancelled == .terminateCancel)
+        #expect(discardCount == 0)
+
+        let confirmed = MacAppDelegate.terminateReply(viewModel: nil, oneLinerGuard: guardState, askAboutCapture: { captures in
+            #expect(captures == [pending])
+            return true
+        }, ask: { _ in .keepOpen })
+        #expect(confirmed == .terminateNow)
+        #expect(discardCount == 1)
+    }
+
+    @Test func cleanOrDismissedCaptureDoesNotHoldQuit() {
+        let guardState = MacOneLinerQuitGuard()
+        let id = UUID()
+        let cleanID = UUID()
+        guardState.register(cleanID, pending: { nil }, discard: { Issue.record("A clean capture needs no discard.") })
+        guardState.register(id, pending: { .recording }, discard: { Issue.record("This capture closed.") })
+        guardState.unregister(id)
+
+        let reply = MacAppDelegate.terminateReply(viewModel: nil, oneLinerGuard: guardState, askAboutCapture: { _ in
+            Issue.record("There are no unsaved captures.")
+            return false
+        }, ask: { _ in .keepOpen })
+        #expect(reply == .terminateNow)
+    }
+
     @Test func resigningActiveCommitsTheQueuedLyricsBeforeTheTimerRuns() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

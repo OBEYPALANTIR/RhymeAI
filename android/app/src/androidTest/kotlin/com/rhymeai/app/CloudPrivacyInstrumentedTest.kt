@@ -47,7 +47,7 @@ class CloudPrivacyInstrumentedTest {
         waitUntil { vm.aiSettingsLoaded }
         onMain { provider = vm.selectedProvider; model = vm.selectedModel; wholeSong = vm.useWholeSongContext }
         runBlocking { AIProvider.entries.filter { it != AIProvider.LOCAL }.forEach { repo.saveApiKey(it.name, "") } }
-        composeRule.onNodeWithText("New Song", useUnmergedTree = true).performScrollTo().performClick()
+        composeRule.openNewSongFromLibrary()
         composeRule.onNodeWithTag("songTitleEditor").assertExists()
         onMain {
             AIProvider.entries.filter { it != AIProvider.LOCAL }.forEach { p ->

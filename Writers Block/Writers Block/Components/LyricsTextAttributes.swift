@@ -23,6 +23,11 @@ struct LyricsRewriteHighlight: Equatable {
     let isLoading: Bool
     let isError: Bool
     var isInsertion: Bool = false
+    /// A Punch Up rewrite: the rainbow plasma overlay stands in for Gradient Floor.
+    var isPunchUp: Bool = false
+    /// Counts rewrites that delivered a word; a rise while Punch Up loads ends
+    /// in the plasma emerging over the new word.
+    var revealID: Int = 0
 }
 
 extension LyricsTextView {
@@ -412,6 +417,58 @@ extension LyricsTextView.Coordinator {
         return (moved, locations)
     }
 
+    /// With both highlights off and no coloured span left to move, an edit has
+    /// nothing to reconcile: the `updateColors` pass the new text triggers
+    /// installs the plain colours (and the section header ink) once, instead of
+    /// a second full-document invalidation per keystroke. Marked text still
+    /// reconciles, since `updateColors` waits for the commit.
+    static func skipsEditReconciliation(
+        appliedSpans: [LyricsColorSpan],
+        rhymeEnabled: Bool,
+        syllablesEnabled: Bool,
+        hasMarkedText: Bool
+    ) -> Bool {
+        appliedSpans.isEmpty && !rhymeEnabled && !syllablesEnabled && !hasMarkedText
+    }
+
+    /// True when each range starts at or after the previous one's end, which
+    /// makes both starts and ends non-decreasing and the ranges binary-searchable.
+    static func isSortedAndDisjoint(_ ranges: [NSRange]) -> Bool {
+        var previousEnd = 0
+        for range in ranges {
+            guard range.location >= previousEnd, range.length >= 0 else { return false }
+            previousEnd = NSMaxRange(range)
+        }
+        return true
+    }
+
+    /// The indices of `ranges` that can intersect `target`, in array order.
+    /// Sorted, disjoint ranges are binary-searched from the first range ending
+    /// past `target.location` up to the first starting at or after its end;
+    /// any other array is returned whole. Callers still intersect each range,
+    /// so the result is the linear scan's.
+    static func candidateIndices(
+        _ ranges: [NSRange],
+        sorted: Bool,
+        intersecting target: NSRange
+    ) -> Range<Int> {
+        guard sorted, !ranges.isEmpty else { return ranges.indices }
+        let targetEnd = NSMaxRange(target)
+        var low = 0
+        var high = ranges.count
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(ranges[middle]) <= target.location { low = middle + 1 } else { high = middle }
+        }
+        let first = low
+        high = ranges.count
+        while low < high {
+            let middle = (low + high) / 2
+            if ranges[middle].location < targetEnd { low = middle + 1 } else { high = middle }
+        }
+        return first..<max(first, low)
+    }
+
     /// `sectionLabelForeground` draws section header lines ("[Verse 1]",
     /// "[Chorus]") in a quieter neutral ink. It is a rendering attribute
     /// only: the stored text, its brackets, glyph metrics, selection and
@@ -432,6 +489,9 @@ extension LyricsTextView.Coordinator {
     ) {
         // Color attributes must not change glyph metrics or the user's selection.
         let sectionLabelRanges = sectionLabelForeground == nil ? [] : SectionMap.headerRanges(text)
+        let headerIsSorted = isSortedAndDisjoint(sectionLabelRanges)
+        let spanRanges = spans.map(\.range)
+        let spansAreSorted = isSortedAndDisjoint(spanRanges)
         guard let content = layout.textContentManager else { return }
         layout.renderingAttributesValidator = nil
         layout.removeRenderingAttribute(.foregroundColor, for: content.documentRange)
@@ -443,8 +503,8 @@ extension LyricsTextView.Coordinator {
             let end = content.offset(from: content.documentRange.location, to: target.endLocation)
             let targetRange = NSRange(location: start, length: end - start)
             if let sectionLabelForeground {
-                for header in sectionLabelRanges {
-                    let intersection = NSIntersectionRange(header, targetRange)
+                for index in candidateIndices(sectionLabelRanges, sorted: headerIsSorted, intersecting: targetRange) {
+                    let intersection = NSIntersectionRange(sectionLabelRanges[index], targetRange)
                     guard intersection.length > 0,
                           let lower = content.location(content.documentRange.location, offsetBy: intersection.location),
                           let upper = content.location(lower, offsetBy: intersection.length),
@@ -452,7 +512,8 @@ extension LyricsTextView.Coordinator {
                     layout.setRenderingAttributes([.foregroundColor: sectionLabelForeground], for: textRange)
                 }
             }
-            for span in spans {
+            for index in candidateIndices(spanRanges, sorted: spansAreSorted, intersecting: targetRange) {
+                let span = spans[index]
                 let intersection = NSIntersectionRange(span.range, targetRange)
                 guard intersection.length > 0,
                       let lower = content.location(content.documentRange.location, offsetBy: intersection.location),
@@ -522,9 +583,9 @@ extension LyricsTextView.Coordinator {
     }
 }
 
-/// Colours for the pending-rewrite and insertion highlight, taken from the
-/// appearance palette so the editor stays monochrome while a rewrite is in
-/// flight. The overlay sits above the text, so the fill stays translucent.
+/// Colours for the rewrite and insertion highlight boxes, taken from the
+/// appearance palette. On iOS the view sits behind the text container; on macOS
+/// it overlays with translucent fill and calibrated Gradient Floor intensity.
 struct RewriteHighlightColors: Equatable {
     static let pendingFillOpacity: CGFloat = 0.45
     static let pendingStrokeOpacity: CGFloat = 0.90
@@ -535,31 +596,45 @@ struct RewriteHighlightColors: Equatable {
 
     let fill: PlatformColor
     let stroke: PlatformColor
+    let isDark: Bool
+
+    init(fill: PlatformColor, stroke: PlatformColor, isDark: Bool = false) {
+        self.fill = fill
+        self.stroke = stroke
+        self.isDark = isDark
+    }
 
     /// A selection waiting for, or receiving, a rewrite: the editor's own
-    /// selection tint with a strong-outline border. Nothing moves.
+    /// selection tint with a strong-outline border (animated with Gradient
+    /// Floor while a rewrite request is in flight).
     static func pending(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.selectionTint).withAlphaComponent(pendingFillOpacity),
-            stroke: PlatformColor(palette.outlineStrong).withAlphaComponent(pendingStrokeOpacity)
+            stroke: PlatformColor(palette.outlineStrong).withAlphaComponent(pendingStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
     static func error(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.error).withAlphaComponent(errorFillOpacity),
-            stroke: PlatformColor(palette.error).withAlphaComponent(errorStrokeOpacity)
+            stroke: PlatformColor(palette.error).withAlphaComponent(errorStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
     static func insertion(palette: AppAppearancePalette) -> RewriteHighlightColors {
         RewriteHighlightColors(
             fill: PlatformColor(palette.primaryInk).withAlphaComponent(insertionFillOpacity),
-            stroke: PlatformColor(palette.primaryInk).withAlphaComponent(insertionStrokeOpacity)
+            stroke: PlatformColor(palette.primaryInk).withAlphaComponent(insertionStrokeOpacity),
+            isDark: palette.isDark
         )
     }
 
-    static func forHighlight(_ highlight: LyricsRewriteHighlight, palette: AppAppearancePalette) -> RewriteHighlightColors {
+    static func forHighlight(
+        _ highlight: LyricsRewriteHighlight,
+        palette: AppAppearancePalette
+    ) -> RewriteHighlightColors {
         if highlight.isInsertion { return insertion(palette: palette) }
         if highlight.isError { return error(palette: palette) }
         return pending(palette: palette)

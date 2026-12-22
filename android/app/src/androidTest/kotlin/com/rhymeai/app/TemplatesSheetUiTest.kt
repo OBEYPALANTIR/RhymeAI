@@ -38,7 +38,7 @@ class TemplatesSheetUiTest {
                 }
             }
         }
-        composeRule.onNodeWithText("Choose a Template").assertIsDisplayed()
+        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
     }
 
     @Test
@@ -57,7 +57,7 @@ class TemplatesSheetUiTest {
             assertEquals(1, selections)
             assertEquals(1, dismissals)
         }
-        composeRule.onNodeWithText("Choose a Template").assertDoesNotExist()
+        composeRule.onNodeWithText("Song Templates").assertDoesNotExist()
     }
 
     @Test
@@ -69,10 +69,10 @@ class TemplatesSheetUiTest {
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.waitForIdle()
         composeRule.runOnIdle { assertEquals(1, dismissals) }
-        composeRule.onNodeWithText("Choose a Template").assertDoesNotExist()
+        composeRule.onNodeWithText("Song Templates").assertDoesNotExist()
         composeRule.mainClock.autoAdvance = true
         composeRule.onNodeWithText("Open templates").performClick()
-        composeRule.onNodeWithText("Choose a Template").assertIsDisplayed()
+        composeRule.onNodeWithText("Song Templates").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle {

@@ -1,13 +1,25 @@
 import SwiftUI
 
 func suggestionRhymeBadgeLabel(rhymeTier: Int, isHookRepeat: Bool) -> String? {
-    if isHookRepeat { return "hook" }
+    if isHookRepeat { return "Hook" }
     switch rhymeTier {
-    case 3: return "slant"
-    case 2: return "perfect"
-    case 1: return "near"
+    case 3: return "Slant"
+    case 2: return "Perfect"
+    case 1: return "Near"
     default: return nil
     }
+}
+
+/// "Slant rhyme", "Hook rhyme": the badge as VoiceOver reads it.
+func suggestionRhymeBadgeAccessibilityLabel(rhymeTier: Int, isHookRepeat: Bool) -> String? {
+    suggestionRhymeBadgeLabel(rhymeTier: rhymeTier, isHookRepeat: isHookRepeat).map { "\($0) rhyme" }
+}
+
+/// "12 syl" on screen, "12 syllables" to VoiceOver.
+func syllableCountBadgeText(_ count: Int) -> String { "\(count) syl" }
+
+func syllableCountAccessibilityLabel(_ count: Int) -> String {
+    "\(count) \(count == 1 ? "syllable" : "syllables")"
 }
 
 struct SuggestionCardView: View {
@@ -31,7 +43,7 @@ struct SuggestionCardView: View {
                 VStack(alignment: .leading, spacing: RhymeAITokens.Rhythm.related) {
                     highlightedText
                         .font(.system(.body, design: .serif))
-                        .foregroundStyle(.primary.opacity(0.9))
+                        .foregroundStyle(appearance.palette.primaryInk)
                         .lineSpacing(4)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -42,22 +54,25 @@ struct SuggestionCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: RhymeAITokens.Rhythm.tight) {
+                    // Monochrome like the syllable badge (Android: neutral surface
+                    // pill); the word carries the tier, not a hue.
                     if let badge = tierBadgeLabel {
                         Text(badge)
                             .font(.system(.caption, design: .rounded).weight(.medium))
-                            .foregroundStyle(tierBadgeColor)
+                            .foregroundStyle(appearance.palette.secondaryInk)
                             .padding(.horizontal, RhymeAITokens.Rhythm.tight)
                             .padding(.vertical, RhymeAITokens.Rhythm.tight)
-                            .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xs, tint: tierBadgeColor.opacity(0.08), fallbackOpacity: 0.08)
-                            .accessibilityHidden(true)
+                            .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.xs, style: .continuous))
+                            .accessibilityLabel(suggestionRhymeBadgeAccessibilityLabel(rhymeTier: rhymeTier, isHookRepeat: isHookRepeat) ?? badge)
                     }
 
-                    Text("\(prosody.syllableCount)")
+                    Text(syllableCountBadgeText(prosody.syllableCount))
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(appearance.palette.secondaryInk)
                         .padding(.horizontal, RhymeAITokens.Rhythm.tight)
                         .padding(.vertical, RhymeAITokens.Rhythm.tight)
-                        .liquidGlassSurface(cornerRadius: RhymeAITokens.Radius.xs, fallbackOpacity: 0.08)
+                        .background(appearance.palette.raisedSurface, in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.xs, style: .continuous))
+                        .accessibilityLabel(syllableCountAccessibilityLabel(prosody.syllableCount))
 
                 }
             }
@@ -77,9 +92,15 @@ struct SuggestionCardView: View {
         Button(action: onUse) {
             Label("Use line", systemImage: "plus")
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.palette.onSuccess)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, RhymeAITokens.Spacing.md)
+                .padding(.vertical, RhymeAITokens.Spacing.xxs)
                 .frame(minHeight: RhymeAITokens.Touch.minimum)
+                .background(appearance.palette.success, in: Capsule())
+                .contentShape(Capsule())
         }
+        .buttonStyle(.rhymePress)
         .accessibilityIdentifier("useSuggestionButton")
         Button(action: onKeep) {
             Label(isKept ? "Kept" : "Keep for later", systemImage: isKept ? "bookmark.fill" : "bookmark")
@@ -95,11 +116,6 @@ struct SuggestionCardView: View {
     // "hook" overrides "perfect" on chorus repeats.
     private var tierBadgeLabel: String? {
         suggestionRhymeBadgeLabel(rhymeTier: rhymeTier, isHookRepeat: isHookRepeat)
-    }
-
-    private var tierBadgeColor: Color {
-        if isHookRepeat { return .indigo }
-        return rhymeTier >= 2 ? .green : .orange
     }
 
     @ViewBuilder

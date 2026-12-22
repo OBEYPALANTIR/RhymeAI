@@ -1,28 +1,32 @@
 import SwiftUI
+import SwiftData
 import UniformTypeIdentifiers
-
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case general = "General"
-    case editor = "Editor"
-
-    var id: Self { self }
-}
 
 /// Settings row metrics: the iOS sheet's touch sizes, or the Mac's standard
 /// preference rows (13pt text, tight rows, controls at their own height).
 enum SettingsMetrics {
     #if os(macOS)
     static let rowFont: Font = .body
+    static let actionFont: Font = .body
     // 28pt controls + 4pt = a 32pt row pitch.
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.xxs
+    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.xxs
+    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.sm
+    static let sectionHeadingSpacing: CGFloat = RhymeAITokens.Spacing.sm
     static let buttonLabelMinHeight: CGFloat? = nil
     // The Mac shell's small radii: cards like a grouped Form, fields like text fields.
     static let groupRadius: CGFloat = RhymeAITokens.Radius.sm
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.xs
     static let chipRadius: CGFloat = RhymeAITokens.Radius.xs
     #else
-    static let rowFont: Font = .subheadline
+    // Setting names lead the page (Android: 16sp medium); actions sit one step below.
+    static let rowFont: Font = .body.weight(.medium)
+    static let actionFont: Font = .subheadline.weight(.medium)
     static let rowSpacing: CGFloat = RhymeAITokens.Spacing.md
+    // Editor & Analysis rhythm, shared by every group: heading, control-to-example hug, item gap.
+    static let exampleHugSpacing: CGFloat = RhymeAITokens.Spacing.sm
+    static let exampleGroupSpacing: CGFloat = RhymeAITokens.Spacing.lg
+    static let sectionHeadingSpacing: CGFloat = RhymeAITokens.Spacing.sm
     static let buttonLabelMinHeight: CGFloat? = RhymeAITokens.Touch.minimum
     static let groupRadius: CGFloat = RhymeAITokens.Radius.xl
     static let fieldRadius: CGFloat = RhymeAITokens.Radius.lg
@@ -30,24 +34,11 @@ enum SettingsMetrics {
     #endif
 }
 
-struct SettingsTabPicker: View {
-    @Binding var selection: SettingsTab
-
-    var body: some View {
-        RhymeSegmentedControl(
-            options: SettingsTab.allCases,
-            selection: $selection,
-            accessibilityIdentifier: "settingsTabPicker",
-            label: "Settings section",
-            title: \.rawValue
-        )
-    }
-}
-
 struct RhymeSegmentedControl<Option: Hashable>: View {
     @Namespace private var selectionAnimation
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var suppressSelectionAnimation = false
 
     let options: [Option]
     @Binding var selection: Option
@@ -55,6 +46,11 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
     /// Spoken name of the whole control, e.g. "Appearance".
     let label: String
     let title: (Option) -> String
+    /// Controls whether a change from the current option to a new option slides
+    /// on the presentation spring. Appearance switches across light and dark
+    /// disable this so the segmented control's palette snaps with the rest of
+    /// the window instead of animating through a low-contrast mid-frame.
+    var animatesSelection: (Option, Option) -> Bool = { _, _ in true }
 
     var body: some View {
         #if os(macOS)
@@ -87,14 +83,17 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
                 appearance.palette.raisedSurface,
                 in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
-                    .strokeBorder(appearance.palette.outline, lineWidth: 1)
-            }
-            // Only the sliding selection animates. The choice itself is
-            // applied at once, so a control that switches the whole
-            // appearance does not cross-fade every surface in the app.
-            .rhymeAnimation(RhymeAITokens.Motion.state, value: selection)
+            .outlineBorder(cornerRadius: RhymeAITokens.Radius.md)
+            // Inner modifier runs after the outer `.rhymeAnimation` in SwiftUI's
+            // top-down transaction flow, so any light/dark polarity change
+            // (including sync from another iPad window) cancels animation here.
+            .animation(nil, value: appearance.preferredColorScheme)
+            // Only the sliding selection animates, scoped strictly inside this
+            // control so parent tab switches (such as Trash) remain instant.
+            .rhymeAnimation(
+                suppressSelectionAnimation ? nil : RhymeAITokens.Motion.presentation,
+                value: selection
+            )
 
         if stacked {
             // Stacked segments no longer line up with a one-row segmented
@@ -111,7 +110,7 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
             // drawn above.
             control
                 .accessibilityRepresentation {
-                    Picker(label, selection: $selection) {
+                    Picker(label, selection: Binding(get: { selection }, set: { select($0) })) {
                         ForEach(options, id: \.self) { option in
                             Text(title(option)).tag(option)
                         }
@@ -122,12 +121,18 @@ struct RhymeSegmentedControl<Option: Hashable>: View {
         }
     }
 
+    private func select(_ option: Option) {
+        guard option != selection else { return }
+        suppressSelectionAnimation = !animatesSelection(selection, option)
+        selection = option
+    }
+
     @ViewBuilder
     private var segments: some View {
         ForEach(options, id: \.self) { option in
             let isSelected = selection == option
             Button {
-                selection = option
+                select(option)
             } label: {
                 Text(title(option))
                     .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -161,7 +166,7 @@ struct SettingsSaveBar: View {
     var body: some View {
         Button(action: action) {
             Label(
-                saved ? "Saved" : "Save Settings",
+                saved ? "Saved" : "Save Key",
                 systemImage: saved ? "checkmark.circle.fill" : "checkmark"
             )
             .font(.headline)
@@ -176,16 +181,18 @@ struct SettingsSaveBar: View {
 }
 
 struct SettingsLocalModelSection: View {
+    /// Shared with the assistant's on-device section so both screens show one glyph.
     #if os(macOS)
-    private static let onDeviceGlyph = "desktopcomputer"
+    static let onDeviceGlyph = "desktopcomputer"
     #else
-    private static let onDeviceGlyph = "iphone.gen3.radiowaves.left.and.right"
+    static let onDeviceGlyph = "iphone.gen3.radiowaves.left.and.right"
     #endif
 
     @EnvironmentObject private var viewModel: EditorViewModel
     @State private var customModelImporterPresented = false
     @State private var customImportError: String?
     @State private var modelToDelete: GGUFDownloadOption?
+    @State private var customModelToDelete: GGUFCustomModel?
 
     @EnvironmentObject private var ggufDownloadManager: GGUFDownloadManager
     @ObservedObject private var inferenceStatus = LocalInferenceStatus.shared
@@ -195,6 +202,17 @@ struct SettingsLocalModelSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.md) {
             localStatusRow
+            if AIService.ggufRunner.hasResidentModel {
+                Button {
+                    Task { await AIService.unloadGGUFRunner() }
+                } label: {
+                    Text("Unload Model").font(SettingsMetrics.actionFont)
+                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                }
+                .buttonStyle(.bordered)
+                .disabled(inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
+                .accessibilityIdentifier("unloadModel")
+            }
 
             if GGUFModelService.isEngineAvailable {
                 // Also while Gemma stays chosen with nothing installed (its model was deleted),
@@ -259,23 +277,51 @@ struct SettingsLocalModelSection: View {
             let bytes = ggufDownloadManager.catalogBytesOnDisk[option.fileName] ?? 0
             Text("Frees \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this device. You can download it again later.")
         }
+        .alert(
+            Text("Delete \(customModelToDelete?.displayName ?? "")?"),
+            isPresented: Binding(get: { customModelToDelete != nil }, set: { if !$0 { customModelToDelete = nil } }),
+            presenting: customModelToDelete
+        ) { model in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                viewModel.cancelEditorAIWork()
+                Task { await ggufDownloadManager.deleteCustom(model) }
+            }
+        } message: { _ in
+            Text("Removes this imported model file from this device.")
+        }
     }
 
     private var customModelSelector: some View {
         VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
             SettingsSectionTitle("Custom Models", systemImage: "externaldrive")
             ForEach(GGUFCustomModelRegistry.models().filter { ggufDownloadManager.installedModelFiles.contains($0.fileName) }) { model in
-                Button {
-                    viewModel.cancelEditorAIWork()
-                    if ggufDownloadManager.selectCustom(model) {
-                        viewModel.saveProvider(.local)
-                        viewModel.saveModel(.localModel)
+                HStack(spacing: RhymeAITokens.Spacing.xs) {
+                    Button {
+                        viewModel.cancelEditorAIWork()
+                        if ggufDownloadManager.selectCustom(model) {
+                            viewModel.saveProvider(.local)
+                            viewModel.saveModel(.localModel)
+                        }
+                    } label: {
+                        Label(model.displayName, systemImage: ggufDownloadManager.selectedModelFileName == model.fileName ? "checkmark.circle.fill" : "externaldrive")
+                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.buttonLabelMinHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Label(model.displayName, systemImage: ggufDownloadManager.selectedModelFileName == model.fileName ? "checkmark.circle.fill" : "externaldrive")
-                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                    .accessibilityIdentifier("customGGUF.\(model.id)")
+
+                    Button(role: .destructive) {
+                        customModelToDelete = model
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(appearance.palette.error)
+                            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete \(model.displayName)")
+                    .accessibilityIdentifier("deleteCustomGGUF.\(model.id)")
                 }
-                .accessibilityIdentifier("customGGUF.\(model.id)")
             }
             Button {
                 customModelImporterPresented = true
@@ -327,8 +373,9 @@ struct SettingsLocalModelSection: View {
 
             Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .teal.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
 
     private var enginePickerRow: some View {
@@ -349,8 +396,9 @@ struct SettingsLocalModelSection: View {
                 title: \.displayName
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .teal.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
     }
 
     private func gemmaDownloadRow(_ option: GGUFDownloadOption) -> some View {
@@ -359,100 +407,106 @@ struct SettingsLocalModelSection: View {
         let isDownloading = ggufDownloadManager.activeDownloadID == option.id
         let isOnDisk = ggufDownloadManager.catalogBytesOnDisk[option.fileName] != nil
 
-        return Button {
-            if isDownloading {
-                ggufDownloadManager.pauseDownload()
-            } else if isDownloaded {
-                viewModel.cancelEditorAIWork()
-                ggufDownloadManager.select(option)
-            } else {
-                ggufDownloadManager.start(option)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
-                // Beside each other at standard sizes; stacked at accessibility
-                // sizes, where a row left the title one or two letters wide.
-                let stacked = dynamicTypeSize.isAccessibilitySize
-                let rowLayout = stacked
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: RhymeAITokens.Spacing.sm))
-                    : AnyLayout(HStackLayout(alignment: .center, spacing: RhymeAITokens.Spacing.md))
-                rowLayout {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.action)
-                        .frame(width: 36, height: 36)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if isDownloading {
+                    ggufDownloadManager.pauseDownload()
+                } else if isDownloaded {
+                    viewModel.cancelEditorAIWork()
+                    ggufDownloadManager.select(option)
+                } else {
+                    ggufDownloadManager.start(option)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
+                    // Beside each other at standard sizes; stacked at accessibility
+                    // sizes, where a row left the title one or two letters wide.
+                    let stacked = dynamicTypeSize.isAccessibilitySize
+                    let rowLayout = stacked
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: RhymeAITokens.Spacing.sm))
+                        : AnyLayout(HStackLayout(alignment: .center, spacing: RhymeAITokens.Spacing.md))
+                    rowLayout {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.action)
+                            .frame(width: 36, height: 36)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(option.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(option.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.palette.primaryInk)
 
-                        if option.isRecommended {
-                            Text("Recommended")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(appearance.palette.action)
+                            if option.isRecommended {
+                                Text("Recommended")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(appearance.palette.action)
+                            }
+
+                            Text("\(option.subtitle) · \(option.size)")
+                                .font(.caption)
+                                .foregroundStyle(appearance.palette.secondaryInk)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        if !stacked {
+                            Spacer(minLength: RhymeAITokens.Spacing.sm)
                         }
 
-                        Text("\(option.subtitle) · \(option.size)")
-                            .font(.caption)
-                            .foregroundStyle(appearance.palette.secondaryInk)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    if !stacked {
-                        Spacer(minLength: RhymeAITokens.Spacing.sm)
+                        Text(downloadActionTitle(isDownloaded: isDownloaded, isSelected: isSelected, isDownloading: isDownloading))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.primaryInk)
+                            .fixedSize()
+                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                            .padding(.vertical, 7)
+                            .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius)
                     }
 
-                    Text(downloadActionTitle(isDownloaded: isDownloaded, isSelected: isSelected, isDownloading: isDownloading))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? appearance.palette.success : appearance.palette.primaryInk)
-                        .fixedSize()
-                        .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                        .padding(.vertical, 7)
-                        .liquidGlassSurface(cornerRadius: SettingsMetrics.chipRadius, tint: .white.opacity(0.05), fallbackOpacity: 0.07)
+                    if isDownloading {
+                        ProgressView(value: ggufDownloadManager.progress)
+                            .tint(appearance.palette.action)
+                            .accessibilityValue("\(Int(ggufDownloadManager.progress * 100)) percent")
+                    }
                 }
-
-                if isDownloading {
-                    ProgressView(value: ggufDownloadManager.progress)
-                        .tint(appearance.palette.action)
-                        .accessibilityValue("\(Int(ggufDownloadManager.progress * 100)) percent")
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, RhymeAITokens.Spacing.md)
+                .padding(.horizontal, RhymeAITokens.Spacing.md)
+                .padding(.bottom, isOnDisk ? RhymeAITokens.Spacing.xs : RhymeAITokens.Spacing.md)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Room for the overlaid Delete control (44pt tall over the 16pt padding).
-            .padding(.bottom, isOnDisk ? RhymeAITokens.Touch.minimum - RhymeAITokens.Spacing.md : 0)
-            .padding(RhymeAITokens.Spacing.md)
-            .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, tint: .teal.opacity(0.08), interactive: !isSelected, fallbackOpacity: 0.05)
-        }
-        .buttonStyle(.rhymePress)
-        .disabled(ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isPausing ||
-                  ggufDownloadManager.isVerifying || ggufDownloadManager.deletingModelFileName != nil ||
-                  (ggufDownloadManager.activeDownloadID != nil && !isDownloading))
-        .accessibilityIdentifier("gemmaDownload.\(option.id)")
-        // A stale same-name file (previous version) is not installed but is still deletable.
-        // Laid over the card instead of beside it, so the title keeps its width on narrow screens.
-        .overlay(alignment: .bottomTrailing) {
+            .buttonStyle(.rhymePress)
+            .disabled(ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isPausing ||
+                      ggufDownloadManager.isVerifying || ggufDownloadManager.deletingModelFileName != nil ||
+                      (ggufDownloadManager.activeDownloadID != nil && !isDownloading))
+            .accessibilityIdentifier("gemmaDownload.\(option.id)")
+
+            // A stale same-name file (previous version) is not installed but is still deletable.
+            // Placed inside the card below the action row so it never overlaps at XXXL sizes.
             if isOnDisk {
-                Button {
-                    modelToDelete = option
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.palette.error)
-                        .padding(.horizontal, RhymeAITokens.Spacing.sm)
-                        .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
-                        .contentShape(Rectangle())
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        modelToDelete = option
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.palette.error)
+                            .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                            .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.rhymePress)
+                    // Off while this entry downloads (cancel that first) or a local model is loading or generating.
+                    .disabled(isDownloading || ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isVerifying ||
+                              ggufDownloadManager.deletingModelFileName != nil || inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
+                    .accessibilityLabel("Delete \(option.title)")
+                    .accessibilityIdentifier("gemmaDelete.\(option.id)")
                 }
-                .buttonStyle(.rhymePress)
-                // Off while this entry downloads (cancel that first) or a local model is loading or generating.
-                .disabled(isDownloading || ggufDownloadManager.isRestoringDownloads || ggufDownloadManager.isVerifying ||
-                          ggufDownloadManager.deletingModelFileName != nil || inferenceStatus.loadingCount > 0 || viewModel.isLoading || viewModel.rewriteLoading)
-                .accessibilityLabel("Delete \(option.title)")
-                .accessibilityIdentifier("gemmaDelete.\(option.id)")
                 .padding(.horizontal, RhymeAITokens.Spacing.sm)
+                .padding(.bottom, RhymeAITokens.Spacing.xs)
             }
         }
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.fieldRadius, interactive: !isSelected)
     }
 
     private func downloadActionTitle(isDownloaded: Bool, isSelected: Bool, isDownloading: Bool) -> String {
@@ -464,43 +518,118 @@ struct SettingsLocalModelSection: View {
 }
 
 struct SettingsEditorSection: View {
+    @AppStorage(EditorFontScale.storageKey) private var fontSize = Double(EditorFontScale.defaultSize)
     @EnvironmentObject private var viewModel: EditorViewModel
     @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var activeHelp: FeatureHelp?
     @AppStorage(DominantHand.storageKey) private var dominantHandRawValue = DominantHand.right.rawValue
+    @AppStorage(OneLinerInstantAction.storageKey) private var oneLinerInstantActionRawValue = OneLinerInstantAction.keyboard.rawValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsMetrics.rowSpacing) {
-            SettingsSectionTitle("Editor", systemImage: "textformat")
-
-            settingsToggleRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext))
-            settingsToggleRow("Highlight Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled))
-            settingsToggleRow("Underline Syllables", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled))
-            settingsToggleRow("Stress + IPA", help: .stressIPA, isOn: binding(viewModel.isStressPreviewEnabled, setter: viewModel.saveIsStressPreviewEnabled))
-            settingsToggleRow("Color Rhymes", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled))
-            settingsToggleRow("Beat Grid", help: .beatGrid, isOn: binding(viewModel.isBeatGridEnabled, setter: viewModel.saveIsBeatGridEnabled))
-
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.lg) {
+            editorGroup("Editor font size", systemImage: "textformat.size") {
+                let size = EditorFontScale.clamped(CGFloat(fontSize))
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    Text("\(Int(size)) pt").monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: RhymeAITokens.Spacing.sm) { zoomButtons(size) }
+                        VStack(alignment: .leading) { zoomButtons(size) }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(SettingsMetrics.actionFont)
+                }
+            }
             #if !os(macOS)
             // Puts UnBlock + mic and the One Liners Record + Type on this side.
             // The Mac has no floating clusters, so the setting is iOS-only.
-            VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                Text("Dominant hand")
-                    .font(SettingsMetrics.rowFont)
-                RhymeSegmentedControl(
-                    options: DominantHand.allCases,
-                    selection: Binding(
-                        get: { DominantHand.resolve(dominantHandRawValue) },
-                        set: { dominantHandRawValue = $0.rawValue }
-                    ),
-                    accessibilityIdentifier: "dominantHandPicker",
-                    label: "Dominant hand",
-                    title: \.displayName
-                )
+            editorGroup("Dominant hand", systemImage: "hand.raised") {
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    RhymeSegmentedControl(
+                        options: DominantHand.allCases,
+                        selection: Binding(
+                            get: { DominantHand.resolve(dominantHandRawValue) },
+                            set: { dominantHandRawValue = $0.rawValue }
+                        ),
+                        accessibilityIdentifier: "dominantHandPicker",
+                        label: "Dominant hand",
+                        title: \.displayName
+                    )
+                    // Physical sides: Left reads on the left in right-to-left layouts too.
+                    .environment(\.layoutDirection, .leftToRight)
+
+                    DominantHandExampleBox(hand: DominantHand.resolve(dominantHandRawValue))
+                }
             }
             #endif
+
+            // What opening One Liners starts at once. Record and Type requests ignore it.
+            editorGroup("One Liners", systemImage: "text.quote") {
+                VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                    RhymeSegmentedControl(
+                        options: OneLinerInstantAction.allCases,
+                        selection: Binding(
+                            get: { OneLinerInstantAction.resolve(oneLinerInstantActionRawValue) },
+                            set: { oneLinerInstantActionRawValue = $0.rawValue }
+                        ),
+                        accessibilityIdentifier: "oneLinerInstantActionPicker",
+                        label: "One Liners instant action",
+                        title: \.displayName
+                    )
+
+                    OneLinerInstantActionExampleBox(action: OneLinerInstantAction.resolve(oneLinerInstantActionRawValue))
+                }
+            }
+
+            editorGroup("Lyrics", systemImage: "textformat") {
+                editorToolRow("Syllable Guide", help: .underlineSyllables, isOn: binding(viewModel.isSyllableColoringEnabled, setter: viewModel.saveIsSyllableColoringEnabled)) {
+                    SyllableGuideExampleBox(
+                        enabled: viewModel.isSyllableColoringEnabled,
+                        rhymesEnabled: viewModel.isRhymeHighlightEnabled
+                    )
+                }
+
+                editorToolRow("Rhyme Families", help: .colorRhymes, isOn: binding(viewModel.isRhymeHighlightEnabled, setter: viewModel.saveIsRhymeHighlightEnabled)) {
+                    RhymeFamiliesExampleBox(enabled: viewModel.isRhymeHighlightEnabled)
+                }
+
+                // The colour key, reachable without hunting for the right "?" beside a toggle.
+                Button {
+                    activeHelp = .colorKey
+                } label: {
+                    Label {
+                        Text(FeatureHelp.colorKey.title)
+                            .foregroundStyle(appearance.palette.primaryInk)
+                    } icon: {
+                        Image(systemName: "paintpalette")
+                            .foregroundStyle(appearance.palette.action)
+                    }
+                    .font(SettingsMetrics.actionFont)
+                    .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
+                }
+                .buttonStyle(.rhymePress)
+                .accessibilityHint("Shows what the syllable and rhyme colors mean")
+                .accessibilityIdentifier("syllableRhymeGuideButton")
+            }
+
+            editorGroup("Assistant", systemImage: "sparkles") {
+                editorToolRow("Whole Song Context", help: .wholeSongContext, isOn: binding(viewModel.useWholeSongContext, setter: viewModel.saveUseWholeSongContext)) {
+                    WholeSongContextExampleBox(enabled: viewModel.useWholeSongContext)
+                }
+
+                editorToolRow("Stress + IPA", help: .stressIPA, isOn: binding(viewModel.isStressPreviewEnabled, setter: viewModel.saveIsStressPreviewEnabled)) {
+                    StressIpaExampleBox(enabled: viewModel.isStressPreviewEnabled)
+                }
+
+                editorToolRow("Highlight Suggestion Rhymes", help: .highlightRhymes, isOn: binding(viewModel.isHighlightEnabled, setter: viewModel.saveIsHighlightEnabled)) {
+                    HighlightRhymesExampleBox(enabled: viewModel.isHighlightEnabled)
+                }
+
+                editorToolRow("Beat Grid", help: .beatGrid, isOn: binding(viewModel.isBeatGridEnabled, setter: viewModel.saveIsBeatGridEnabled)) {
+                    BeatGridExampleBox(enabled: viewModel.isBeatGridEnabled)
+                }
+            }
         }
-        .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .indigo.opacity(0.06), fallbackOpacity: 0.06)
         .accessibilityIdentifier("editorSettingsSection")
     }
 
@@ -508,18 +637,68 @@ struct SettingsEditorSection: View {
         Binding(get: { value }, set: setter)
     }
 
+    @ViewBuilder private func zoomButtons(_ size: CGFloat) -> some View {
+        Button(action: EditorFontScale.zoomOut) { Text("Smaller").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size <= EditorFontScale.minSize)
+        Button(action: EditorFontScale.reset) { Text("Actual Size").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size == EditorFontScale.defaultSize)
+        Button(action: EditorFontScale.zoomIn) { Text("Bigger").frame(minHeight: SettingsMetrics.buttonLabelMinHeight) }
+            .disabled(size >= EditorFontScale.maxSize)
+    }
+
+    /// One Editor & Analysis card: heading, then its items on the shared group rhythm.
+    private func editorGroup<Content: View>(
+        _ title: String,
+        systemImage: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.sectionHeadingSpacing) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(title)
+                } else {
+                    Label(title, systemImage: systemImage)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .font(.title3.bold())
+            .foregroundStyle(appearance.palette.primaryInk)
+            .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: SettingsMetrics.exampleGroupSpacing) {
+                content()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(RhymeAITokens.Spacing.md)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
+    }
+
+    private func editorToolRow<Example: View>(
+        _ text: String,
+        help: FeatureHelp,
+        isOn: Binding<Bool>,
+        @ViewBuilder example: () -> Example
+    ) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+            settingsToggleRow(text, help: help, isOn: isOn)
+            example()
+        }
+    }
+
     private func settingsToggleRow(_ text: String, help: FeatureHelp, isOn: Binding<Bool>) -> some View {
         HStack {
             HStack(spacing: RhymeAITokens.Spacing.xs) {
                 Text(text)
                     .font(SettingsMetrics.rowFont)
+                    .foregroundStyle(appearance.palette.primaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     activeHelp = help
                 } label: {
                     Image(systemName: "questionmark.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.palette.secondaryInk)
-                        .frame(width: RhymeAITokens.Touch.minimum, height: RhymeAITokens.Touch.minimum)
+                        .frame(minWidth: RhymeAITokens.Touch.minimum, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
                 }
                 .buttonStyle(.rhymePress)
                 .accessibilityLabel("\(help.title) help")
@@ -532,6 +711,80 @@ struct SettingsEditorSection: View {
                 .tint(appearance.palette.toggleTint)
                 .accessibilityLabel(text)
         }
+    }
+}
+
+private struct QuarantineRecoveryView: View {
+    @EnvironmentObject private var editor: EditorViewModel
+    @Query(sort: \SongProject.updatedAt, order: .reverse) private var songs: [SongProject]
+    @State private var recordings: [VoiceMemoService.QuarantinedRecording] = []
+    @State private var pendingDelete: VoiceMemoService.QuarantinedRecording?
+    @State private var working = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
+            if !recordings.isEmpty {
+                Text("Quarantined Recordings").font(.headline)
+                ForEach(recordings) { item in
+                    Text(item.url.lastPathComponent).font(.body)
+                    Text(item.modified.formatted()).font(.caption)
+                    VStack(alignment: .leading, spacing: SettingsMetrics.exampleHugSpacing) {
+                        Menu {
+                            ForEach(songs) { song in
+                                Button(destinationTitle(song)) {
+                                    failure = nil
+                                    working = true
+                                    Task {
+                                        defer { working = false }
+                                        do { try await editor.restoreQuarantined(item, to: song.id) }
+                                        catch { failure = error.localizedDescription }
+                                        await reload()
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Restore to Song", systemImage: "arrow.uturn.backward")
+                                .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                        }
+                        .disabled(songs.isEmpty)
+                        Button(role: .destructive) { pendingDelete = item } label: {
+                            Label("Delete Forever", systemImage: "trash")
+                                .frame(minHeight: SettingsMetrics.buttonLabelMinHeight)
+                        }
+                    }
+                    .font(SettingsMetrics.actionFont)
+                    .disabled(working)
+                    Divider()
+                }
+                if songs.isEmpty { Text("Create a song to restore recordings.").font(.caption) }
+            }
+            if let failure { Text(failure).font(.callout) }
+        }
+        .task { await reload() }
+        .confirmationDialog("Delete this recording forever?", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+        ), presenting: pendingDelete) { item in
+            Button("Delete Forever", role: .destructive) {
+                failure = nil
+                do { try editor.deleteQuarantined(item) }
+                catch { failure = error.localizedDescription }
+                Task { await reload() }
+            }
+        } message: { item in
+            Text("\(item.url.lastPathComponent) cannot be recovered after deletion.")
+        }
+    }
+
+    private func destinationTitle(_ song: SongProject) -> String {
+        let title = song.title.isEmpty ? "Untitled" : song.title
+        guard songs.contains(where: { $0.id != song.id && $0.title == song.title }) else { return title }
+        return "\(title) · \(song.updatedAt.formatted()) · \(song.id.prefix(6))"
+    }
+
+    private func reload() async {
+        do { recordings = try await editor.quarantinedRecordings() }
+        catch { failure = error.localizedDescription }
     }
 }
 
@@ -548,49 +801,56 @@ struct SettingsCloudBackupSection: View {
     @State private var exporterShown = false
     @State private var pendingExport: BackupExportFile?
     @State private var earlierBackupsShown = false
+    /// The iOS Backup page is this section's own screen, so it shows the
+    /// controls without a disclosure; the Mac tab keeps the disclosure.
+    var alwaysExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: RhymeAITokens.Spacing.md) {
-                    VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
-                        SettingsSectionTitle("Backup", systemImage: "externaldrive.badge.icloud")
-                        cloudSyncStatusRow
-                        providerStatusRow
+            if alwaysExpanded {
+                header
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                backupControls
+                    .padding(.top, RhymeAITokens.Spacing.md)
+            } else {
+                Button {
+                    withRhymeAnimation(RhymeAITokens.Motion.settle, reduceMotion: reduceMotion) {
+                        isExpanded.toggle()
                     }
+                } label: {
+                    HStack(spacing: RhymeAITokens.Spacing.md) {
+                        header
 
-                    Spacer(minLength: 0)
+                        Spacer(minLength: 0)
 
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.palette.secondaryInk)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.rhymePress)
-            .accessibilityIdentifier("cloudBackupDisclosure")
-            .accessibilityLabel(isExpanded ? "Collapse backup" : "Expand backup")
+                .buttonStyle(.rhymePress)
+                .accessibilityIdentifier("cloudBackupDisclosure")
+                .accessibilityLabel(isExpanded ? "Collapse backup" : "Expand backup")
 
-            // Clipped so the controls reveal below the header instead of
-            // sliding over it and the card above.
-            VStack(spacing: 0) {
-                if isExpanded {
-                    backupControls
-                        .padding(.top, RhymeAITokens.Spacing.md)
-                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                // Clipped so the controls reveal below the header instead of
+                // sliding over it and the card above.
+                VStack(spacing: 0) {
+                    if isExpanded {
+                        backupControls
+                            .padding(.top, RhymeAITokens.Spacing.md)
+                            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    }
                 }
+                // Full width so the clip only grows downward, not from the leading edge.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             }
-            // Full width so the clip only grows downward, not from the leading edge.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(RhymeAITokens.Spacing.md)
-        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius, tint: .cyan.opacity(0.08), fallbackOpacity: 0.06)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
         .alert("Migrate older encrypted backup", isPresented: $migratePromptShown) {
             SecureField("Backup passphrase", text: $migratePassphrase)
                 .accessibilityIdentifier("migratePassphrase")
@@ -646,6 +906,14 @@ struct SettingsCloudBackupSection: View {
         }
     }
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.xs) {
+            SettingsSectionTitle("Backup", systemImage: "externaldrive.badge.icloud")
+            cloudSyncStatusRow
+            providerStatusRow
+        }
+    }
+
     private func finishExport() {
         pendingExport?.removeTemporaryFiles()
         pendingExport = nil
@@ -660,6 +928,7 @@ struct SettingsCloudBackupSection: View {
 
     private var backupControls: some View {
         VStack(alignment: .leading, spacing: Self.backupRowSpacing) {
+            QuarantineRecoveryView()
             if case .failed = viewModel.backupStatus {
                 row("Retry", systemImage: "arrow.clockwise", id: "backupRetry", enabled: viewModel.canRunCloudBackup) {
                     Task { await viewModel.backUpNow() }
@@ -799,7 +1068,8 @@ struct SettingsCloudBackupSection: View {
         }
         .buttonStyle(.rhymePress)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
+        // Disabled ink, not a fade: a faded label fell near 2:1.
+        .foregroundStyle(enabled ? AnyShapeStyle(HierarchicalShapeStyle.primary) : AnyShapeStyle(appearance.palette.disabledInk))
         .accessibilityIdentifier(id)
     }
 
@@ -1027,8 +1297,15 @@ struct FirstRunRestoreSheet: View {
                     Text("Restore")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum)
+                        #if os(iOS)
+                        .appearanceActionSurface(cornerRadius: RhymeAITokens.Radius.pill)
+                        #endif
                 }
+                #if os(iOS)
+                .buttonStyle(.rhymePress)
+                #else
                 .buttonStyle(.borderedProminent)
+                #endif
                 .accessibilityIdentifier("firstRunRestore")
                 Button {
                     viewModel.declineFirstRunRestore()
@@ -1074,7 +1351,7 @@ struct SettingsSectionTitle: View {
                     .labelStyle(.titleAndIcon)
             }
         }
-        .font(.caption.weight(.semibold))
+        .font(.footnote.weight(.semibold))
         .foregroundStyle(appearance.palette.secondaryInk)
         .textCase(.uppercase)
     }

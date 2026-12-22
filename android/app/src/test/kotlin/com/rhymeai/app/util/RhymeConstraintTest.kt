@@ -44,6 +44,11 @@ class RhymeConstraintTest {
         assertEquals("rain", RhymeConstraint.lineEndWord("cold as the rain—"))
         assertEquals("rain", RhymeConstraint.lineEndWord("  rain...  "))
         assertEquals("", RhymeConstraint.lineEndWord("—!?"))
+        // A closing quote made of apostrophes is not a word (iOS `lineEndWordStripsPunctuationAndQuotes`).
+        assertEquals("home", RhymeConstraint.lineEndWord("carry me home '"))
+        assertEquals("home", RhymeConstraint.lineEndWord("She said \u2018take me home,\u2019"))
+        assertEquals("leave", RhymeConstraint.lineEndWord("He told me, \u2018Leave.\u2019"))
+        assertEquals("we're", RhymeConstraint.lineEndWord("we know we\u2019re"))
     }
 
     @Test

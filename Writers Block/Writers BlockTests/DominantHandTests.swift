@@ -23,7 +23,8 @@ struct DominantHandTests {
     @Test
     func unknownValuesFallBackToRight() {
         #expect(DominantHand.resolve("ambidextrous") == .right)
-        #expect(DominantHand.allCases.map(\.displayName) == ["Right", "Left"])
+        // Settings lists them as they sit on the screen: Left, then Right.
+        #expect(DominantHand.allCases.map(\.displayName) == ["Left", "Right"])
     }
 
     @Test
@@ -38,5 +39,10 @@ struct DominantHandTests {
         #expect(DominantHand.right.usesLeadingEdge(in: .rightToLeft))
         #expect(DominantHand.left.clusterAlignment(in: .rightToLeft) == .bottomTrailing)
         #expect(DominantHand.right.clusterAlignment(in: .rightToLeft) == .bottomLeading)
+        // Text beside the chrome takes the same physical edge.
+        #expect(DominantHand.left.textEdge(in: .leftToRight) == .leading)
+        #expect(DominantHand.right.textEdge(in: .leftToRight) == .trailing)
+        #expect(DominantHand.left.textEdge(in: .rightToLeft) == .trailing)
+        #expect(DominantHand.right.textEdge(in: .rightToLeft) == .leading)
     }
 }

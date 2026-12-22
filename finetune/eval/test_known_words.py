@@ -23,6 +23,14 @@ class KnownWordTests(unittest.TestCase):
         self.assertEqual(scoring.normalize_word("don\u02BCt"), "don't")
         self.assertEqual(scoring.WORD_PATTERN.findall("we\u2019re done"), ["we\u2019re", "done"])
 
+    def test_line_end_word_skips_a_closing_quote_like_the_apps(self):
+        # RhymeConstraint.lineEndWord on Android and iOS.
+        self.assertEqual(scoring.line_end_word("carry me home '"), "home")
+        self.assertEqual(scoring.line_end_word("She said \u2018take me home,\u2019"), "home")
+        self.assertEqual(scoring.line_end_word("He told me, \u2018Leave.\u2019"), "leave")
+        self.assertEqual(scoring.line_end_word("we know we\u2019re"), "we're")
+        self.assertEqual(scoring.line_end_word("\u2014!?"), "")
+
     def test_is_known_single_word_mirrors_app_rule(self):
         self.assertTrue(scoring.is_known_single_word("shine"))
         self.assertTrue(scoring.is_known_single_word("Glow"))  # key is the lowercase spelling

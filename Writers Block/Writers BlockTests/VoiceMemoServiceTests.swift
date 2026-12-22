@@ -3,10 +3,31 @@ import Foundation
 import os
 import SwiftData
 import Testing
+import VoicePositionBridge
 @testable import Writers_Block
 
 // File and playback-state tests that need neither a microphone nor audio output.
 struct VoiceMemoServiceTests {
+    @Test func quarantineIncludesCollisionFoldersAndRejectsStaleDeletes() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("voice-memos")
+        let folder = RecordingFiles.quarantineRoot(for: root).appendingPathComponent("song/collision")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("memo.wav")
+        try Data([1]).write(to: file)
+        try Data().write(to: folder.appendingPathComponent("pending-moves.json"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.wav"), withDestinationURL: file)
+        let items = try VoiceMemoService.quarantinedRecordings(memosRoot: root)
+        #expect(items.count == 1)
+        let item = try #require(items.first)
+        try Data([2, 3]).write(to: file)
+        #expect(throws: CocoaError.self) { try VoiceMemoService.removeQuarantined(item, memosRoot: root) }
+        let fresh = try #require(try VoiceMemoService.quarantinedRecordings(memosRoot: root).first)
+        try VoiceMemoService.removeQuarantined(fresh, memosRoot: root)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
 
     private final class TransitionEvents: @unchecked Sendable {
         private let lock = NSLock()
@@ -592,23 +613,84 @@ struct VoiceMemoServiceTests {
         #expect(!isTimestamp)
     }
 
-    // MARK: - Spectralizer history
+    @Test @MainActor func voicePositionMonitorStartsIdleHandlesRapidStopRestartAndLoadsModel() async {
+        let monitor = VoicePositionMonitor()
+        #expect(monitor.pan == nil)
+        #expect(monitor.distanceBelief == nil)
+        #expect(monitor.soundsFar == false)
 
-    @Test func spectralizerHistoryShiftsLeftAndAppendsNewestSample() async {
-        var history = Array(repeating: Float(0), count: 22)
-        history[0] = -1
+        await monitor.start()
+        monitor.stop()
+        await monitor.start()
+        monitor.stop()
+        #expect(monitor.pan == nil)
 
-        for sample in [Float(0.1), 0.4, 0.9] {
-            history.removeFirst()
-            history.append(sample)
+        if monitor.isKitAvailable, Bundle.main.url(forResource: "VoicePosition", withExtension: "mfxl") != nil {
+            #expect(monitor.isModelLoaded)
         }
-
-        #expect(history.count == 22)
-        #expect(!history.contains(-1))
-        #expect(history[19] == 0.1)
-        #expect(history[20] == 0.4)
-        #expect(history[21] == 0.9)
     }
+
+    @Test @MainActor func recordingGlowFollowsMeteringAcrossInterruptionResumeAndStop() async throws {
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("voice-meter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+
+        let immediate = VoiceMemoAudioSessionTransitions(
+            activateRecording: {},
+            activatePlayback: {},
+            deactivate: {}
+        )
+        let service = VoiceMemoService(
+            sessionTransitions: immediate,
+            stagingRoot: staging,
+            requestRecordingPermission: { true },
+            makeRecorder: { url, delegate in
+                let settings: [String: Any] = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44_100,
+                    AVNumberOfChannelsKey: 1
+                ]
+                guard let recorder = try? StubRecordingRecorder(url: url, settings: settings) else { return nil }
+                recorder.delegate = delegate
+                return recorder
+            }
+        )
+
+        await service.startRecording(projectId: "proj-vp")
+        func expectMeterReading() async throws {
+            for _ in 0..<50 where service.averagePowerNormalized == 0 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            // The recorder fixture reports -20 dB on the -60...0 dB scale.
+            #expect(abs(service.averagePowerNormalized - 2.0 / 3.0) < 0.001)
+        }
+        #expect(service.isRecording)
+        try await expectMeterReading()
+        service.interruptionBegan()
+        #expect(service.isInterrupted)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(service.averagePowerNormalized == 0)
+        await service.resumeRecording()
+        #expect(!service.isInterrupted)
+        try await expectMeterReading()
+        service.stopRecording()
+        #expect(!service.isRecording)
+        #expect(service.averagePowerNormalized == 0)
+    }
+}
+
+private final class StubRecordingRecorder: AVAudioRecorder, @unchecked Sendable {
+    private var active = true
+
+    override var isRecording: Bool { active }
+    override func record() -> Bool { active = true; return true }
+    override func pause() { active = false }
+    override func stop() {
+        active = false
+        delegate?.audioRecorderDidFinishRecording?(self, successfully: true)
+    }
+    override func updateMeters() {}
+    override func averagePower(forChannel channelNumber: Int) -> Float { -20 }
 }
 
 /// Finished takes whose publication failed stay recoverable (A27/A31).
@@ -1097,6 +1179,30 @@ extension PendingTakeTests {
         service.deleteFailedTake(failed)
         #expect(!FileManager.default.fileExists(atPath: bad.deletingLastPathComponent().path))
         #expect(service.failedTakes.isEmpty)
+    }
+
+    @Test func quarantineRecoveryPublishesVerifiedBytesAndKeepsInvalidAudio() async throws {
+        let store = try await makeStore()
+        let fixtures = try await AudioFixtures.make(in: store.scratch)
+        let folder = RecordingFiles.quarantineRoot(for: store.library.memosRoot).appendingPathComponent("old-song")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let good = folder.appendingPathComponent("good.m4a")
+        let bad = folder.appendingPathComponent("bad.m4a")
+        try fixtures.complete.write(to: good)
+        try Data([0]).write(to: bad)
+        let editor = EditorViewModel(recordingLibrary: store.library)
+        for item in try await editor.quarantinedRecordings() {
+            if item.url.lastPathComponent == "bad.m4a" {
+                await #expect(throws: (any Error).self) { try await editor.restoreQuarantined(item, to: "song") }
+            } else {
+                try await editor.restoreQuarantined(item, to: "song")
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: bad.path))
+        #expect(!FileManager.default.fileExists(atPath: good.path))
+        let row = try #require(try store.context.fetch(FetchDescriptor<Recording>()).first)
+        #expect(row.projectId == "song")
+        #expect(row.sha256 == RecordingBackupManifest.sha256Hex(fixtures.complete))
     }
 
     /// T1.21, T1.22: an import is staged as `<id>/<id>.<ext>` beside its record; one

@@ -74,7 +74,7 @@ Then run `xcodebuild build` or `xcodebuild test` with the confirmed scheme and s
 ## Runtime/Tooling Preferences
 
 - Use the Gradle wrapper in `android/`; do not assume a globally installed Gradle.
-- Android uses Kotlin 2.3.20, Android Gradle plugin 8.9.1, Gradle 9.0.0, JVM 17, compile SDK 36, min SDK 26, target SDK 35.
+- Android uses Kotlin 2.5.0, Android Gradle plugin 9.5.3, Gradle 9.6.0, JBR 21, compile SDK 37.2, min SDK 26, target SDK 35.
 - iOS is SwiftUI/SwiftData under Xcode; a shared `Writers Block` scheme is checked in, but still confirm schemes and simulator destinations before command-line builds.
 - Android `android/local.properties` holds local SDK and optional build configuration. Runtime API keys are entered in-app and stored through encrypted storage. Never commit local secret files.
 - Keep native asset generation in `scripts/`; do not reintroduce a root web package just to run the app.

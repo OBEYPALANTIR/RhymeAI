@@ -13,11 +13,8 @@ enum LyricsExporter {
         return e
     }()
 
-    private static let jsonDecoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
+    /// `SongProjectExport` reads its own dates (ISO-8601 or Android's epoch millis).
+    private static let jsonDecoder = JSONDecoder()
 
     static func data(for project: SongProject, format: ExportFormat) throws -> Data {
         switch format {
@@ -36,14 +33,23 @@ enum LyricsExporter {
         return try jsonDecoder.decode(SongProjectExport.self, from: data)
     }
 
+    /// A blank title exports as "Untitled", as on Android.
+    private static func title(of project: SongProject) -> String {
+        project.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled" : project.title
+    }
+
+    /// Lyrics with every line break (`\r\n`, `\r`) as `\n`, as Android's `lines()` splits them.
+    private static func lyrics(of project: SongProject) -> String {
+        project.lyrics.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
     private static func buildTxt(_ project: SongProject) -> Data {
-        let title = project.title.isEmpty ? "Untitled" : project.title
-        var header = title
+        var header = title(of: project)
         if !project.theme.isEmpty {
             header += "\nTheme: \(project.theme)"
         }
         header += "\n\n"
-        return Data((header + project.lyrics).utf8)
+        return Data((header + lyrics(of: project)).utf8)
     }
 
     private static func buildJson(_ project: SongProject) throws -> Data {
@@ -52,13 +58,12 @@ enum LyricsExporter {
     }
 
     private static func buildLrc(_ project: SongProject) -> Data {
-        let title = project.title.isEmpty ? "Untitled" : project.title
         var sb = ""
-        sb += "[ti:\(title)]\n"
+        sb += "[ti:\(title(of: project))]\n"
         sb += "[ar:Unknown]\n"
         sb += "[al:RhymeAI]\n"
         sb += "[length:00:00.00]\n\n"
-        for raw in project.lyrics.components(separatedBy: "\n") {
+        for raw in lyrics(of: project).components(separatedBy: "\n") {
             let line = trimmingTrailingHorizontalWhitespace(raw)
             if line.isEmpty {
                 sb += "\n"
@@ -103,7 +108,7 @@ enum LyricsExporter {
             beginPage()
             var y = marginY
 
-            let titleString = (project.title.isEmpty ? "Untitled" : project.title) as NSString
+            let titleString = title(of: project) as NSString
             titleString.draw(at: CGPoint(x: marginX, y: y), withAttributes: titleAttrs)
             y += Self.lineHeight(of: titleFont) + 6
 
@@ -125,7 +130,7 @@ enum LyricsExporter {
             }
             y += lineHeight
 
-            for raw in project.lyrics.components(separatedBy: "\n") {
+            for raw in lyrics(of: project).components(separatedBy: "\n") {
                 let line = trimmingTrailingHorizontalWhitespace(raw)
                 if y > pageHeight - marginY {
                     beginPage()

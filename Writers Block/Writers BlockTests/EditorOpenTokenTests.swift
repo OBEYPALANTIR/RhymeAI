@@ -80,6 +80,30 @@ struct EditorOpenTokenTests {
         #expect(!viewModel.editorOpen.isNewSong)
     }
 
+    /// A song switch that changes the theme must not leave the outgoing song's autosave
+    /// (from `theme.didSet`) running: its spinner would show over the new song.
+    @MainActor
+    @Test func switchingToASongWithAnotherThemeLeavesNoAutosavePending() async throws {
+        let (viewModel, container) = try Self.makeViewModel()
+        let first = SongProject(id: "song-1", title: "Harbour Lights", lyrics: "ropes", theme: "storm")
+        let second = SongProject(id: "song-2", title: "Paper Moon", lyrics: "tide", theme: "calm")
+        container.mainContext.insert(first)
+        container.mainContext.insert(second)
+        try container.mainContext.save()
+        viewModel.loadProject(first)
+
+        viewModel.loadProject(second)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(viewModel.theme == "calm")
+        #expect(viewModel.saveStatus == .idle)
+
+        let imported = SongProject(id: "song-3", title: "Lantern", lyrics: "glow", theme: "dawn")
+        #expect(viewModel.importProject(SongProjectExport(from: imported)))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(viewModel.theme == "dawn")
+        #expect(viewModel.saveStatus == .saved)
+    }
+
     @MainActor
     @Test func anUnsavedSongsFirstSaveKeepsItsToken() throws {
         let (viewModel, _) = try Self.makeViewModel()

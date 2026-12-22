@@ -20,8 +20,8 @@ extension AIService: SynonymProviding {}
 nonisolated struct SynonymGGUFRoute: Equatable {
     let filePath: String
 
-    func generate(prompt: String, runner: LocalGGUFRunner) async throws -> String {
-        try await runner.generate(prompt: prompt, loading: filePath)
+    func generate(prompt: String, runner: LocalGGUFRunner, maxTokens: Int? = nil) async throws -> String {
+        try await runner.generate(prompt: prompt, loading: filePath, maxTokens: maxTokens, onChunk: { _ in })
     }
 }
 

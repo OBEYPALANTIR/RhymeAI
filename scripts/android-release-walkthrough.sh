@@ -138,7 +138,10 @@ assert_process_alive() {
   fi
 }
 
-wait_for_node exact "New Song" 30
+wait_for_node exact "New" 30
+tap_node exact "New"
+wait_for_node exact "New Song" 10
+sleep 1
 tap_node exact "New Song"
 
 wait_for_node exact "Song Title..." 20
@@ -169,9 +172,7 @@ wait_for_node exact "Plain Text" 20
 
 "$ADB" -s "$serial" shell am force-stop "$PACKAGE"
 "$ADB" -s "$serial" shell am start -W -n "$PACKAGE/.MainActivity" >/dev/null
-wait_for_node exact "Load Song" 30
-tap_node exact "Load Song"
-wait_for_node contains "$release_title" 20
+wait_for_node contains "$release_title" 30
 tap_node contains "$release_title"
 wait_for_node contains "$release_title" 20
 wait_for_node contains "Midnight notes on a borrowed train" 20

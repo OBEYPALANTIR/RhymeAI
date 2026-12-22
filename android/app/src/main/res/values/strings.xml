@@ -10,6 +10,7 @@
     <string name="editor_saving">Saving…</string>
     <string name="editor_saved">Saved</string>
     <string name="editor_save_failed_retry">Save failed. Retry saving</string>
+    <string name="editor_save_failed">Save failed</string>
     <string name="editor_open_songs_drawer">Open songs drawer</string>
     <string name="editor_export">Export</string>
     <string name="editor_share">Share</string>
@@ -52,7 +53,7 @@
     <string name="projects_search">Search songs</string>
     <string name="projects_create_new">Create New Song</string>
     <string name="projects_import_from_file">Import From File</string>
-    <string name="projects_choose_template">Choose a Template</string>
+    <string name="projects_choose_template">Song Templates</string>
     <string name="projects_move_to_trash">Move to Trash</string>
     <string name="projects_delete">Delete</string>
     <string name="projects_delete_forever">Delete Forever</string>
@@ -98,6 +99,13 @@
     <string name="voice_memo_finish_failed">The recording didn\'t finish, so it wasn\'t saved. Try recording again.</string>
     <string name="voice_memo_save_failed">Couldn\'t save the recording. Free up storage, then tap Retry.</string>
     <string name="voice_memo_retry">Retry</string>
+    <string name="voice_memo_save_failed_waiting">Couldn\'t save the recording. It waits in the song\'s recordings; free up storage, then tap Retry there.</string>
+    <string name="voice_memo_recording_in">Recording in %1$s</string>
+    <string name="open_ai_suggestions">Open AI suggestions</string>
+    <string name="voice_memo_recording_state">Recording</string>
+    <string name="voice_memo_notification_channel">Voice memo recording</string>
+    <string name="voice_memo_notification_title">Recording voice memo · %1$s</string>
+    <string name="voice_memo_notification_stop">Stop</string>
 
     <!-- Misc -->
     <string name="dialog_got_it">Got it</string>
