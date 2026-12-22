@@ -865,7 +865,8 @@ class NewFeatureUiTest {
             editor.fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)
         )
 
-        composeRule.onNodeWithTag("editorScrollContainer").performTouchInput { swipeDown() }
+        // From mid-page: the top edge of the page lies under the top bar, which takes the touch.
+        composeRule.onNodeWithTag("editorScrollContainer").performTouchInput { swipeDown(startY = centerY) }
         composeRule.waitUntil(timeoutMillis = 3_000) { !lyricsEditorFocused() }
     }
 

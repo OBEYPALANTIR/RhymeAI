@@ -172,7 +172,8 @@ class SongAnalysisInteractionUiTest {
         composeRule.onNodeWithContentDescription("Decrease BPM").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Increase BPM").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("BPM, 90").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Overflow · 4.7s", substring = true)[0]
+        // Each line of the grid speaks as one item.
+        composeRule.onAllNodesWithContentDescription("Overflow, 4.7 seconds", substring = true)[0]
             .performScrollTo()
             .assertIsDisplayed()
     }

@@ -118,10 +118,11 @@ class FocusWritingUiTest {
         composeRule.onNodeWithTag("lyricsEditor").performTextInput(" still writing")
         onMain { assertTrue(vm.lyrics.endsWith(" still writing")) }
         composeRule.onNodeWithText("Exit Focus").performClick()
+        // The song actions menu takes UnBlock's place while it is open.
+        composeRule.onNodeWithTag("unBlockAction").assertExists()
         composeRule.onNodeWithTag("songActionsMenuButton").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sectionMenuButton").assertIsDisplayed()
         composeRule.onNodeWithText("Song Notebook").assertIsDisplayed()
-        composeRule.onNodeWithTag("unBlockAction").assertExists()
         composeRule.mainClock.advanceTimeBy(250)
         waitUntil { composeRule.onAllNodesWithTag("lyricAnalysisOverlay").fetchSemanticsNodes().isNotEmpty() }
         onMain { assertTrue(vm.isRhymeHighlightEnabled); assertTrue(vm.isSyllableColoringEnabled) }

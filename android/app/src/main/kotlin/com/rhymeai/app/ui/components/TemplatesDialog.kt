@@ -92,6 +92,8 @@ fun TemplatesDialog(
         },
         onDismissRequest = ::finishClose,
         sheetState = sheetState,
+        // A second tap would otherwise catch the closing sheet, hold it open and drop the chosen template.
+        sheetGesturesEnabled = !isClosing,
         sheetMaxWidth = DesignTokens.Drawer.expandedWidth,
         shape = RoundedCornerShape(topStart = DesignTokens.Radius.sheet, topEnd = DesignTokens.Radius.sheet),
         containerColor = colorScheme.background
