@@ -138,6 +138,9 @@ assert_process_alive() {
   fi
 }
 
+# A fresh install opens on the tutorial.
+wait_for_node exact "Skip" 30
+tap_node exact "Skip"
 wait_for_node exact "New" 30
 tap_node exact "New"
 wait_for_node exact "New Song" 10

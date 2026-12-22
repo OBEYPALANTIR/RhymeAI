@@ -30,7 +30,7 @@ if name=='adb':
  elif a[:4]==['shell','settings','get','system']: print(os.environ.get('FONT','null'))
  elif a==['shell','cmd','uimode','night']: print('Night mode: '+os.environ.get('NIGHT','auto'))
  elif a[:3]==['shell','cat','/sdcard/rhymeai-window.xml']:
-  labels=['New Song','Settings','AI Provider','Paste your API key here...','Save Settings','Settings saved successfully.','Close','Song Title...','Start writing your lyrics here...','Saved','UnBlock','Suggest Next Line','AI-generated','borrowed train','Rephrase','Previewing Rephrase','Cancel']
+  labels=['Skip','New','New Song','Settings','AI Provider','Paste your API key here...','Save Settings','Settings saved successfully.','Close','Song Title...','Start writing your lyrics here...','Saved','UnBlock','Suggest Next Line','AI-generated','borrowed train','Rephrase','Previewing Rephrase','Cancel']
   print('<hierarchy>'+''.join('<node text="'+html.escape(s,quote=True)+'" bounds="[0,0][100,100]"/>' for s in labels)+'</hierarchy>')
  elif a[:3]==['shell','pidof','com.rhymeai.app']:
   if mode!='dead-process': print('1234')
