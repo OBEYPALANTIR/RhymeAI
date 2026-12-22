@@ -754,6 +754,34 @@ struct TrashLifecycleTests {
         #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty)
     }
 
+    /// A newer live copy shares the song's recordings and notebook: they go only with the song's last copy.
+    @MainActor
+    @Test(arguments: [false, true])
+    func permanentDeleteKeepsTheRecordingsOfASurvivingCopy(copySurvives: Bool) async throws {
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("SurvivingCopy")
+        _ = container
+        let take = library.memosRoot.appendingPathComponent("song/\(Date().epochMilliseconds)__take.m4a")
+        try FileManager.default.createDirectory(at: take.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: take)
+        let edited = copySurvives ? Date().addingTimeInterval(86_400) : Date(timeIntervalSince1970: 100)
+        context.insert(SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: edited))
+        context.insert(TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: Date()))
+        try context.save()
+        viewModel.modelContext = context
+        await viewModel.recordingsLaunchTask?.value
+        let trashed = try #require(context.fetch(FetchDescriptor<TrashedSongProject>()).first)
+        let recording = try #require(context.fetch(FetchDescriptor<Recording>()).first)
+        let file = library.memosRoot.appendingPathComponent("song/\(recording.fileName)")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trashed))
+
+        #expect(FileManager.default.fileExists(atPath: file.path) == copySurvives)
+        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty == copySurvives)
+        #expect(try context.fetch(FetchDescriptor<SongProject>()).count == (copySurvives ? 1 : 0))
+        #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+    }
+
     @MainActor
     @Test func aSongIsNotDeletedWhileItsFolderHoldsUncheckedBytes() async throws {
         let (viewModel, library, context, container) = try await Self.libraryViewModel("SongGate")
