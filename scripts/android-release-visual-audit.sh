@@ -206,7 +206,7 @@ launch_profile() {
   "$ADB" -s "$serial" shell settings put system font_scale "$font_scale" >/dev/null
   "$ADB" -s "$serial" shell am force-stop "$PACKAGE" >/dev/null || true
   "$ADB" -s "$serial" shell am start -W -n "$PACKAGE/.MainActivity" >/dev/null
-  wait_for_node "New Song" 30
+  wait_for_node "Song Library" 30
   sleep 2
 }
 
@@ -241,6 +241,9 @@ capture_populated_flow() {
   launch_profile "$night_mode" "$font_scale"
   printf '\npopulated-flow\tmode=%s\tfont_scale=%s\n' "$night_mode" "$font_scale" >>"$REPORT"
 
+  tap_node exact "New"
+  wait_for_node "New Song" 10
+  sleep 1
   tap_node exact "New Song"
   wait_for_node "Song Title..." 20
   tap_node exact "Song Title..."
