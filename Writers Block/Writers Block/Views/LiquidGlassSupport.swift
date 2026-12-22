@@ -52,7 +52,6 @@ enum RhymeAITokens {
     }
 
     enum Layout {
-        /// The Welcome cards' column on wide windows.
         static let assistantColumnWidth: CGFloat = 380
         static let assistantReadableWidth: CGFloat = 420
         static let assistantSheetHandleArea: CGFloat = Touch.minimum

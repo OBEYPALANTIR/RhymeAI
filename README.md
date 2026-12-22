@@ -404,7 +404,7 @@ To capture the iOS Release visual walkthrough:
 
 The visual walkthrough builds and tests in Release configuration on the fresh,
 booted disposable iPhone selected by `IOS_SIMULATOR_ID`, then exports kept XCTest screenshots for
-welcome, populated editor plus keyboard/UnBlock placement, export sheet,
+Song Library, populated editor plus keyboard/UnBlock placement, export sheet,
 assistant panel, graceful no-key assistant error, and graceful no-key rewrite
 error states under `artifacts/ios-release-visual-walkthrough/`.
 
