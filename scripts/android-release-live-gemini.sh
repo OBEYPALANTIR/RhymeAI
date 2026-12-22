@@ -201,7 +201,10 @@ assert_no_crash_markers() {
   fi
 }
 
-wait_for_node exact "New Song" 30
+wait_for_node exact "New" 30
+tap_node exact "New"
+wait_for_node exact "New Song" 10
+sleep 1
 tap_node exact "New Song"
 
 wait_for_node exact "Settings" 20
