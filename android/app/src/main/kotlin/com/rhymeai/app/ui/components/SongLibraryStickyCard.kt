@@ -62,7 +62,7 @@ import kotlin.math.sin
 /** Song Library sticky-note palette and gesture constants (design 04). */
 internal object StickyNote {
     val Ink = Color(0xFF1A1917)
-    val InkSecondary = Color(0x9E1A1917) // 62%
+    val InkSecondary = Color(0xAD1A1917) // 68%: 4.5:1 or better on every note colour
     val TrashIdle = Color(0xFF2B2B28)
     val TrashIdleIcon = Color(0xFFFF8A80)
     val TrashHot = Color(0xFFFF6B5E)
