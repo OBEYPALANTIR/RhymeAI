@@ -114,35 +114,44 @@ struct SongLibraryFeatherMenu: View {
         let motion = fannedOut ? Animation.spring(response: 0.42, dampingFraction: 0.80) : close
         let label = fannedOut ? Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.16).delay(delay + 0.26)
                               : Animation.timingCurve(0.4, 0, 1, 1, duration: 0.1)
+        let icon = Image(systemName: action.icon)
+            .font(.title2.weight(.medium))
+            .foregroundStyle(appearance.palette.onAction)
+            .frame(width: 48, height: 48)
+            .background(appearance.palette.action, in: Circle())
+            .opacity(fannedOut ? 1 : 0)
+            .animation(reduced ? fade : (fannedOut ? .easeInOut(duration: 0.16) : close).delay(delay), value: fannedOut)
+        let title = Text(action.title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(appearance.palette.action)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(appearance.palette.canvas, in: RoundedRectangle(cornerRadius: 8))
+            .fixedSize()
+            .opacity(fannedOut ? 1 : 0)
+            .animation(reduced ? fade : label, value: fannedOut)
         return Button {
             open = false
             perform(action)
         } label: {
-            Image(systemName: action.icon)
-                .font(.title2.weight(.medium))
-                .foregroundStyle(appearance.palette.onAction)
-                .frame(width: 48, height: 48)
-                .background(appearance.palette.action, in: Circle())
-                .contentShape(Circle())
-                .opacity(fannedOut ? 1 : 0)
-                .animation(reduced ? fade : (fannedOut ? .easeInOut(duration: 0.16) : close).delay(delay), value: fannedOut)
-                .overlay(alignment: action == .newSong ? .center : left ? .leading : .trailing) {
-                    Text(action.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appearance.palette.action)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(appearance.palette.canvas, in: RoundedRectangle(cornerRadius: 8))
-                        .fixedSize()
-                        .offset(x: action == .newSong ? 0 : left ? 56 : -56, y: action == .newSong ? -42 : 0)
-                        .opacity(fannedOut ? 1 : 0)
-                        .animation(reduced ? fade : label, value: fannedOut)
+            // The title is part of the button's own bounds: a tap that ends outside them is cancelled.
+            Group {
+                if action == .newSong {
+                    VStack(spacing: 5) { title; icon }
+                } else {
+                    HStack(spacing: 8) {
+                        if left { icon; title } else { title; icon }
+                    }
                 }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(action.title)
         .accessibilityFocused($focused, equals: action)
         .accessibilityHidden(!open)
         .allowsHitTesting(open)
+        // The icon alone sets the arm's place, so it scales and turns about its own centre.
+        .frame(width: 48, height: 48, alignment: action == .newSong ? .bottom : left ? .leading : .trailing)
         .scaleEffect(travel ? 1 : 0.4)
         .rotationEffect(-angle)
         .offset(y: travel ? -LibraryAction.radius : 0)
