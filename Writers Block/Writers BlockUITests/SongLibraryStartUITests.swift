@@ -73,6 +73,9 @@ final class SongLibraryStartUITests: XCTestCase {
 
         XCTAssertTrue(app.scrollViews["songLibraryStartGrid"].waitForExistence(timeout: 8))
         app.buttons["New"].tap()
+        // The actions fan out for about half a second; a tap aimed mid-flight misses.
+        XCTAssertTrue(app.buttons["New Song"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
         app.buttons["New Song"].tap()
         let title = app.textFields["songTitleEditor"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
