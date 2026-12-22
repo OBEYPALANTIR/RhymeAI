@@ -2176,9 +2176,12 @@ final class EditorViewModel: ObservableObject {
             }
             twins.forEach { repairMissingEditTime(of: $0) }
             // As at expiry: a Trash copy beside a song edited after it was deleted just goes,
-            // with no tombstone, which would also take the song's recordings (T2.45).
+            // with no tombstone, which would also take the song's recordings (T2.45). So does
+            // one deleted on a clock running ahead, beside an edit the tombstone cannot cover.
             let trash = SyncTrashedSongProject(trashed: trashedProject)
-            if twins.contains(where: { SyncMerger.activeWins(SyncSongProject(project: $0), over: trash) }) {
+            if twins.contains(where: {
+                SyncMerger.activeWins(SyncSongProject(project: $0), over: trash) || !Self.tombstoneRemoves($0, deletedAt.epochMilliseconds)
+            }) {
                 context.delete(trashedProject)
                 try saveModelContext(context)
                 scheduleTrashPurge()

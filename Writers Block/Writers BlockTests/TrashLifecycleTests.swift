@@ -723,6 +723,36 @@ struct TrashLifecycleTests {
         #expect(try notebooks.read("song").alternates.map(\.text) == (editedAfter ? ["hook idea"] : []))
     }
 
+    /// The Trash copy's device had its clock an hour ahead, so the open song's new edit
+    /// is older than that deletion yet newer than the tombstone: the song stays whole.
+    @MainActor
+    @Test func permanentDeleteKeepsAnOpenEditBesideATrashCopyFromAClockAhead() async throws {
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("ClockAhead", companionStore: WritingCompanionStore(inMemory: true))
+        _ = container
+        let take = library.memosRoot.appendingPathComponent("song/\(Date().epochMilliseconds - 60_000)__take.m4a")
+        try FileManager.default.createDirectory(at: take.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: take)
+        let song = SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: Date(timeIntervalSince1970: 100))
+        let trashed = TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: Date().addingTimeInterval(3_600))
+        context.insert(song)
+        context.insert(trashed)
+        try context.save()
+        viewModel.modelContext = context
+        await viewModel.recordingsLaunchTask?.value
+        viewModel.loadProject(song)
+        viewModel.lyrics = "unsaved words"
+
+        #expect(viewModel.permanentlyDeleteTrashedProject(trashed))
+        await viewModel.reconcileRecordings()
+
+        #expect(try context.fetch(FetchDescriptor<SongProject>()).map(\.lyrics) == ["unsaved words"])
+        #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<SyncDeletionRecord>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty)
+        let file = try #require(context.fetch(FetchDescriptor<Recording>()).first?.fileURL(memosRoot: library.memosRoot, trashRoot: library.trashRoot))
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @MainActor
     @Test func aSongIsNotDeletedWhileItsFolderHoldsUncheckedBytes() async throws {
         let (viewModel, library, context, container) = try await Self.libraryViewModel("SongGate")
