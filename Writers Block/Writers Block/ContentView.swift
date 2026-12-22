@@ -106,8 +106,8 @@ struct ContentView: View {
         }
         // Settings presents the offer itself while it is open; the tutorial holds it back.
         .sheet(item: Binding(
-            get: { viewModel.showSettingsSheet || viewModel.showTutorial ? nil : viewModel.firstRunRestoreOffer },
-            set: { if $0 == nil, !viewModel.showSettingsSheet, !viewModel.showTutorial { viewModel.firstRunRestoreOffer = nil } }
+            get: { viewModel.showSettingsSheet || viewModel.tutorialHoldsRestoreOffer ? nil : viewModel.firstRunRestoreOffer },
+            set: { if $0 == nil, !viewModel.showSettingsSheet, !viewModel.tutorialHoldsRestoreOffer { viewModel.firstRunRestoreOffer = nil } }
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
         }

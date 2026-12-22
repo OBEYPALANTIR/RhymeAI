@@ -725,6 +725,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1155,6 +1156,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1352,6 +1354,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1380,6 +1383,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()

@@ -754,7 +754,9 @@ final class EditorViewModel: ObservableObject {
     @Published var showTutorial = false
     /// Opened by hand (the Mac's Show Tutorial), so it does not ask who is new.
     private(set) var tutorialIsReplay = false
-    private var openBackupAfterTutorial = false
+    @Published private var openBackupAfterTutorial = false
+    /// Held until the tutorial, and the Settings it hands over to, have the screen.
+    var tutorialHoldsRestoreOffer: Bool { showTutorial || openBackupAfterTutorial }
     /// "Back up now" with no songs here while Drive has this many: asks before merging.
     @Published var emptyBackupConfirmation: Int?
     /// "Recover an earlier backup": Drive's kept manifest revisions, nil until listed.
@@ -3474,7 +3476,8 @@ final class EditorViewModel: ObservableObject {
 
     func finishTutorial(_ exit: TutorialView.Exit) {
         defaults.set(true, forKey: FirstRunTutorial.seenKey)
-        openBackupAfterTutorial = exit == .restore
+        // Songs that arrived from iCloud meanwhile need no backup restored.
+        openBackupAfterTutorial = exit == .restore && (modelContext.flatMap(libraryCount) ?? 0) == 0
         showTutorial = false
     }
 

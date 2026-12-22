@@ -121,7 +121,10 @@ struct SettingsView: View {
             FirstRunRestoreSheet(offer: offer)
         }
         .fullScreenCover(isPresented: $showingTutorial) {
-            TutorialView(offersRestore: false) { _ in showingTutorial = false }
+            TutorialView(offersRestore: false) { exit in
+                viewModel.finishTutorial(exit)
+                showingTutorial = false
+            }
                 .environment(\.appAppearanceStyle, appearance)
         }
         .preferredColorScheme(appearance.preferredColorScheme)

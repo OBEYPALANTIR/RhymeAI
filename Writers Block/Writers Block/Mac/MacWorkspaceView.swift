@@ -70,8 +70,8 @@ struct MacWorkspaceView: View {
                 .environmentObject(viewModel)
         }
         .sheet(item: Binding(
-            get: { viewModel.showTutorial ? nil : viewModel.firstRunRestoreOffer },
-            set: { if $0 == nil, !viewModel.showTutorial { viewModel.firstRunRestoreOffer = nil } }
+            get: { viewModel.tutorialHoldsRestoreOffer ? nil : viewModel.firstRunRestoreOffer },
+            set: { if $0 == nil, !viewModel.tutorialHoldsRestoreOffer { viewModel.firstRunRestoreOffer = nil } }
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
                 .environmentObject(viewModel)

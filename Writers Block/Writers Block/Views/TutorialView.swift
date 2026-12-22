@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The first-run tutorial: five short pages, the same on iPhone, iPad, Mac and Android.
@@ -13,6 +14,7 @@ struct TutorialView: View {
     let onExit: (Exit) -> Void
 
     @State private var page = TutorialPage.welcome
+    @Query private var songs: [SongProject]
     @Environment(\.appAppearanceStyle) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AccessibilityFocusState private var titleFocused: Bool
@@ -46,6 +48,10 @@ struct TutorialView: View {
         .background(appearance.palette.canvas.ignoresSafeArea())
         .rhymeAnimation(RhymeAITokens.Motion.state, value: page)
         .onChange(of: page) { _, _ in titleFocused = true }
+        // iCloud can deliver a returning writer's songs after launch: they are not new here.
+        .onChange(of: songs.isEmpty) { _, isEmpty in
+            if !isEmpty, offersRestore, page == .welcome { onExit(.done) }
+        }
         .preferredColorScheme(appearance.preferredColorScheme)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tutorial")
