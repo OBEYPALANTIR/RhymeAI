@@ -25,6 +25,7 @@ class SettingsDraftTest {
 
     @Test
     fun `model setup opens AI and ordinary Settings opens the hub`() {
+        assertEquals(SettingsPage.BACKUP, initialSettingsPage(openAiSetup = false, openBackup = true))
         assertEquals(SettingsPage.HUB, initialSettingsPage(openAiSetup = false))
         assertEquals(SettingsPage.AI_MODELS, initialSettingsPage(openAiSetup = true))
     }

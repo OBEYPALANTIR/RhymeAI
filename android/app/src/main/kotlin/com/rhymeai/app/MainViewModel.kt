@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rhymeai.app.data.model.FirstRunTutorial
 import com.rhymeai.app.data.model.AppAppearance
 import com.rhymeai.app.data.model.DominantHand
 import com.rhymeai.app.data.model.EditorFontSize
@@ -230,6 +231,11 @@ internal object LocalModelTestHooks {
 /** Lets a test hold launch loading after the appearance is known (null in the app). */
 internal object LaunchTestHooks {
     @Volatile var beforeLoading: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+}
+
+/** Null in the app. Instrumented tests set false, so a launch opens where they expect; the tutorial's own set true. */
+internal object TutorialTestHooks {
+    @Volatile var showsOnLaunch: Boolean? = null
 }
 
 internal object BackupTestHooks {
@@ -617,6 +623,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingOneLinerAction = null
                 showOneLiners = false
                 dismissSettings()
+                showTutorial = false
                 showProjectsDialog = false
                 showTemplatesDialog = false
                 showSongNotebook = false
@@ -717,6 +724,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestOneLinerAction(action: com.rhymeai.app.ui.navigation.OneLinerAction) {
         pendingOneLinerAction = action
+        showTutorial = false
         showOneLiners = true
     }
 
@@ -1197,9 +1205,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showSettingsDialog = true
     }
 
+    /** "I’ve used Writers Block before" opens Settings directly to Backup. */
+    var settingsOpensBackup by mutableStateOf(false)
+        private set
+
     fun dismissSettings() {
         showSettingsDialog = false
         settingsOpensAiSetup = false
+        settingsOpensBackup = false
+    }
+
+    /** The tutorial covers the app; a restore offer waits until it closes. */
+    var showTutorial by mutableStateOf(false)
+        private set
+    /** Opened from Settings, so it does not ask who is new. */
+    var tutorialIsReplay by mutableStateOf(false)
+        private set
+
+    fun replayTutorial() {
+        tutorialIsReplay = true
+        showTutorial = true
+    }
+
+    fun finishTutorial(usedBefore: Boolean = false) {
+        if (!showTutorial) return
+        showTutorial = false
+        markTutorialSeen()
+        if (usedBefore) {
+            settingsOpensBackup = true
+            showSettingsDialog = true
+        }
+    }
+
+    private fun markTutorialSeen() {
+        viewModelScope.launch {
+            // Unsaved, it is only offered once more.
+            recoverStorageFailure({}) { repo.markFirstRunTutorialSeen() }
+        }
+    }
+
+    /** Opens the tutorial on a first launch: an empty library and nothing else asked for. */
+    private suspend fun offerTutorialIfNeeded(libraryReadable: Boolean, startedMeanwhile: Boolean) {
+        val forced = TutorialTestHooks.showsOnLaunch
+        if (forced == false || BuildConfig.BENCHMARK) return
+        val seen = forced != true && recoverStorageFailure({ true }) { repo.firstRunTutorialSeenFlow.first() }
+        if (seen) return
+        val count = when {
+            forced == true -> 0
+            !libraryReadable -> null
+            else -> recoverStorageFailure<Int?>({ null }) {
+                projects.size + trashedProjects.size +
+                    oneLinersStore.linesFlow.first().size + oneLinersStore.trashFlow.first().size
+            }
+        }
+        val busy = startedMeanwhile || showOneLiners || recordingEditorRequested || voiceMemoService.isRecording
+        when (FirstRunTutorial.decide(seen = false, libraryCount = count, busy = busy)) {
+            FirstRunTutorial.Decision.SHOW -> {
+                tutorialIsReplay = false
+                showTutorial = true
+            }
+            FirstRunTutorial.Decision.MARK_SEEN -> markTutorialSeen()
+            FirstRunTutorial.Decision.LEAVE -> Unit
+        }
     }
     var cloudAISharingRequest by mutableStateOf<CloudAISharingRequest?>(null)
         private set
@@ -1497,7 +1564,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     // Returning to a take postpones the visible offer without deciding whether to restore or back up.
     private var deferredRestoreOffer by mutableStateOf<BackupProbe?>(null)
-    val visibleRestoreOffer: BackupProbe? get() = restoreOffer?.takeUnless { it === deferredRestoreOffer }
+    val visibleRestoreOffer: BackupProbe? get() = restoreOffer?.takeUnless { showTutorial || it === deferredRestoreOffer }
 
     /** Drive's song count while Back up now waits for the user to confirm backing up an empty library. */
     var emptyBackupConfirm by mutableStateOf<Int?>(null)
@@ -2200,6 +2267,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 aiSettingsLoaded = true
                 // The start menu opens on a fresh launch, but never over a draft started meanwhile.
                 if (!startedMeanwhile) showStartMenu = true
+                offerTutorialIfNeeded(
+                    libraryReadable = established && !settingsReadFailed && persistenceError == null,
+                    startedMeanwhile = startedMeanwhile
+                )
             } finally {
                 initialized = true
             }
