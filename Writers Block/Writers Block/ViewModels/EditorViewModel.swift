@@ -2160,12 +2160,7 @@ final class EditorViewModel: ObservableObject {
         let projectId = trashedProject.id
         let plan: [RecordingFiles.DeletionPlan.Item]
         var removedBoundRow = false
-        // A newer live copy keeps the recordings and notebook it shares with this Trash copy (T2.45).
-        var songSurvives = false
         do {
-            // Every file of the song is one the check verified, each with its digest and
-            // length, before anything changes (T1.1).
-            plan = try recordingLibrary?.songDeletionPlan(projectId, in: context) ?? []
             let deletedAt = Date()
             let twins = try context.fetch(FetchDescriptor<SongProject>(predicate: #Predicate { $0.id == projectId }))
             let boundRow: PersistentIdentifier?
@@ -2179,20 +2174,28 @@ final class EditorViewModel: ObservableObject {
             } else {
                 boundRow = nil
             }
+            twins.forEach { repairMissingEditTime(of: $0) }
+            // As at expiry: a Trash copy beside a song edited after it was deleted just goes,
+            // with no tombstone, which would also take the song's recordings (T2.45).
+            let trash = SyncTrashedSongProject(trashed: trashedProject)
+            if twins.contains(where: { SyncMerger.activeWins(SyncSongProject(project: $0), over: trash) }) {
+                context.delete(trashedProject)
+                try saveModelContext(context)
+                scheduleTrashPurge()
+                return true
+            }
+            // Every file of the song is one the check verified, each with its digest and
+            // length, before anything is removed (T1.1).
+            plan = try recordingLibrary?.songDeletionPlan(projectId, in: context) ?? []
             for twin in twins {
                 let twinRow = twin.persistentModelID
-                repairMissingEditTime(of: twin)
-                if try removeTombstonedProject(twin, deletedAt: deletedAt.epochMilliseconds, in: context) {
-                    if twinRow == boundRow { removedBoundRow = true }
-                } else {
-                    songSurvives = true
+                if try removeTombstonedProject(twin, deletedAt: deletedAt.epochMilliseconds, in: context), twinRow == boundRow {
+                    removedBoundRow = true
                 }
             }
             try upsertPermanentDeletion(projectId: projectId, deletedAt: deletedAt, in: context)
             // Each recording gets its own tombstone in the same save (A21).
-            if !songSurvives {
-                _ = try recordingLibrary?.tombstoneRecordings(ofProject: projectId, deletedAt: deletedAt.epochMilliseconds, in: context)
-            }
+            _ = try recordingLibrary?.tombstoneRecordings(ofProject: projectId, deletedAt: deletedAt.epochMilliseconds, in: context)
             context.delete(trashedProject)
             try saveModelContext(context)
         } catch {
@@ -2201,11 +2204,9 @@ final class EditorViewModel: ObservableObject {
             return false
         }
         if removedBoundRow { clearEditorAfterProjectDelete() }
-        if !songSurvives {
-            stopPlaybackOfSong(projectId)
-            removeSongFiles(projectId, plan: plan, message: "This song was permanently deleted, but some of its local recordings were kept because they changed. Writers Block will retry.")
-            do { try companionStore.remove(projectId) } catch { companionError = "Could not remove this song’s local notebook." }
-        }
+        stopPlaybackOfSong(projectId)
+        removeSongFiles(projectId, plan: plan, message: "This song was permanently deleted, but some of its local recordings were kept because they changed. Writers Block will retry.")
+        do { try companionStore.remove(projectId) } catch { companionError = "Could not remove this song’s local notebook." }
         scheduleTrashPurge()
         return true
     }

@@ -347,8 +347,7 @@ struct TrashLifecycleTests {
         #expect(active.map(\.id) == ["back"])
         #expect(active.first?.lyrics == "kept")
         #expect(try Self.fetchTrash(saved).isEmpty)
-        let tombstone = try #require(Self.fetchDeletions(saved).first)
-        #expect(tombstone.projectId == "back" && tombstone.deletedAt < future.epochMilliseconds)
+        #expect(try Self.fetchDeletions(saved).isEmpty)
     }
 
     @MainActor
@@ -371,102 +370,34 @@ struct TrashLifecycleTests {
         #expect(viewModel.currentProjectId == (edited ? "open-twin" : nil))
         #expect(viewModel.lyrics == (edited ? "unsaved words" : ""))
         #expect(try Self.fetchTrash(saved).isEmpty)
-        #expect(try Self.fetchDeletions(saved).map(\.projectId) == ["open-twin"])
+        #expect(try Self.fetchDeletions(saved).map(\.projectId) == (edited ? [] : ["open-twin"]))
     }
 
+    /// A copy edited after the deletion keeps the song: every live row and the open one stay as they are.
     @MainActor
-    @Test func permanentDeleteClearsStaleOpenBindingWhenNewerActiveTwinSurvives() throws {
+    @Test(arguments: [false, true])
+    func permanentDeleteLeavesLiveCopiesAndTheEditorAloneWhenOneIsNewer(newerOpen: Bool) throws {
         let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
         let harness = try Self.makeHarness(viewModel: viewModel)
-        let older = SongProject(
-            id: "bound-twin",
-            title: "Older Open",
-            lyrics: "older lyrics",
-            theme: "older theme",
-            updatedAt: Date(timeIntervalSince1970: 100)
-        )
-        let newer = SongProject(
-            id: "bound-twin",
-            title: "Newer Survivor",
-            lyrics: "newer lyrics",
-            theme: "newer theme",
-            updatedAt: Date().addingTimeInterval(86_400)
-        )
-        let trash = TrashedSongProject(project: older)
+        let deletedAt = Date().addingTimeInterval(-600)
+        let older = SongProject(id: "bound-twin", title: "Older", lyrics: "older lyrics", updatedAt: deletedAt.addingTimeInterval(-60))
+        let newer = SongProject(id: "bound-twin", title: "Newer", lyrics: "newer lyrics", updatedAt: deletedAt.addingTimeInterval(60))
+        let trash = TrashedSongProject(project: older, deletedAt: deletedAt)
         harness.context.insert(older)
         harness.context.insert(newer)
         harness.context.insert(trash)
         try harness.context.save()
-        let newerRow = newer.persistentModelID
-
-        viewModel.loadProject(older)
-        #expect(viewModel.currentProjectId == "bound-twin")
-        #expect(viewModel.loadedProjectRow == older.persistentModelID)
+        let open = newerOpen ? newer : older
+        viewModel.loadProject(open)
 
         #expect(viewModel.permanentlyDeleteTrashedProject(trash))
 
-        #expect(viewModel.currentProjectId == nil)
-        #expect(viewModel.loadedProjectRow == nil)
-        #expect(viewModel.title.isEmpty)
-        #expect(viewModel.lyrics.isEmpty)
-        #expect(viewModel.theme.isEmpty)
-
+        #expect(viewModel.loadedProjectRow == open.persistentModelID)
+        #expect(viewModel.lyrics == (newerOpen ? "newer lyrics" : "older lyrics"))
         let saved = ModelContext(harness.container)
-        let active = try Self.fetchProjects(saved)
-        #expect(active.count == 1)
-        #expect(active.first?.persistentModelID == newerRow)
-        #expect(active.first?.id == "bound-twin")
-        #expect(active.first?.title == "Newer Survivor")
-        #expect(active.first?.lyrics == "newer lyrics")
-        #expect(active.first?.theme == "newer theme")
+        #expect(Set(try Self.fetchProjects(saved).map(\.lyrics)) == ["older lyrics", "newer lyrics"])
         #expect(try Self.fetchTrash(saved).isEmpty)
-        #expect(try Self.fetchDeletions(saved).map(\.projectId) == ["bound-twin"])
-    }
-
-    @MainActor
-    @Test func permanentDeletePreservesSurvivingBoundRowWhenOlderTwinIsRemoved() throws {
-        let viewModel = EditorViewModel(companionStore: WritingCompanionStore(inMemory: true))
-        let harness = try Self.makeHarness(viewModel: viewModel)
-        let older = SongProject(
-            id: "bound-twin",
-            title: "Older Twin",
-            lyrics: "older lyrics",
-            theme: "older theme",
-            updatedAt: Date(timeIntervalSince1970: 100)
-        )
-        let newer = SongProject(
-            id: "bound-twin",
-            title: "Newer Open",
-            lyrics: "newer lyrics",
-            theme: "keep theme",
-            updatedAt: Date().addingTimeInterval(86_400)
-        )
-        let trash = TrashedSongProject(project: older)
-        harness.context.insert(older)
-        harness.context.insert(newer)
-        harness.context.insert(trash)
-        try harness.context.save()
-        let newerRow = newer.persistentModelID
-
-        viewModel.loadProject(newer)
-        #expect(viewModel.currentProjectId == "bound-twin")
-        #expect(viewModel.loadedProjectRow == newerRow)
-
-        #expect(viewModel.permanentlyDeleteTrashedProject(trash))
-
-        #expect(viewModel.currentProjectId == "bound-twin")
-        #expect(viewModel.loadedProjectRow == newerRow)
-        #expect(viewModel.title == "Newer Open")
-        #expect(viewModel.lyrics == "newer lyrics")
-        #expect(viewModel.theme == "keep theme")
-
-        let saved = ModelContext(harness.container)
-        let active = try Self.fetchProjects(saved)
-        #expect(active.count == 1)
-        #expect(active.first?.persistentModelID == newerRow)
-        #expect(active.first?.lyrics == "newer lyrics")
-        #expect(try Self.fetchTrash(saved).isEmpty)
-        #expect(try Self.fetchDeletions(saved).map(\.projectId) == ["bound-twin"])
+        #expect(try Self.fetchDeletions(saved).isEmpty)
     }
 
     @MainActor
@@ -495,10 +426,10 @@ struct TrashLifecycleTests {
         )
         let newer = SongProject(
             id: "bound-twin",
-            title: "Newer Survivor",
+            title: "Newer Twin",
             lyrics: "newer lyrics",
             theme: "newer theme",
-            updatedAt: Date().addingTimeInterval(86_400)
+            updatedAt: Date(timeIntervalSince1970: 200)
         )
         let trash = TrashedSongProject(project: older)
         harness.context.insert(older)
@@ -521,7 +452,7 @@ struct TrashLifecycleTests {
 
         let saved = ModelContext(harness.container)
         let active = try Self.fetchProjects(saved)
-        #expect(active.map(\.title) == ["Newer Survivor", "Older Open"])
+        #expect(active.map(\.title) == ["Newer Twin", "Older Open"])
         #expect(active.map(\.lyrics) == ["newer lyrics", "older lyrics"])
         #expect(try Self.fetchTrash(saved).map(\.id) == ["bound-twin"])
         #expect(try Self.fetchDeletions(saved).isEmpty)
@@ -716,14 +647,14 @@ struct TrashLifecycleTests {
     }
 
     @MainActor
-    private static func libraryViewModel(_ name: String) async throws -> (viewModel: EditorViewModel, library: RecordingLibrary, context: ModelContext, container: ModelContainer) {
+    private static func libraryViewModel(_ name: String, companionStore: WritingCompanionStore? = nil) async throws -> (viewModel: EditorViewModel, library: RecordingLibrary, context: ModelContext, container: ModelContainer) {
         let schema = Schema([SongProject.self, TrashedSongProject.self, SyncDeletionRecord.self, SyncRecordingDeletion.self, Recording.self])
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
         let library = RecordingLibrary(memosRoot: scratch.appendingPathComponent("voice-memos", isDirectory: true),
                                        trashRoot: scratch.appendingPathComponent("voice-memos-trash", isDirectory: true),
                                        defaults: UserDefaults(suiteName: "\(name)-\(scratch.lastPathComponent)")!)
-        return (EditorViewModel(recordingLibrary: library), library, container.mainContext, container)
+        return (EditorViewModel(recordingLibrary: library, companionStore: companionStore), library, container.mainContext, container)
     }
 
     @MainActor
@@ -754,32 +685,42 @@ struct TrashLifecycleTests {
         #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty)
     }
 
-    /// A newer live copy shares the song's recordings and notebook: they go only with the song's last copy.
+    /// A song edited after it was deleted keeps its words, recordings and notebook, also through
+    /// the next recordings check; otherwise they go with the Trash copy.
     @MainActor
     @Test(arguments: [false, true])
-    func permanentDeleteKeepsTheRecordingsOfASurvivingCopy(copySurvives: Bool) async throws {
-        let (viewModel, library, context, container) = try await Self.libraryViewModel("SurvivingCopy")
+    func permanentDeleteKeepsASongEditedAfterItWasDeleted(editedAfter: Bool) async throws {
+        let notebooks = WritingCompanionStore(inMemory: true)
+        let (viewModel, library, context, container) = try await Self.libraryViewModel("SurvivingCopy", companionStore: notebooks)
         _ = container
-        let take = library.memosRoot.appendingPathComponent("song/\(Date().epochMilliseconds)__take.m4a")
+        let deletedAt = Date().addingTimeInterval(-600)
+        let take = library.memosRoot.appendingPathComponent("song/\(deletedAt.epochMilliseconds - 60_000)__take.m4a")
         try FileManager.default.createDirectory(at: take.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([1]).write(to: take)
-        let edited = copySurvives ? Date().addingTimeInterval(86_400) : Date(timeIntervalSince1970: 100)
-        context.insert(SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: edited))
-        context.insert(TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: Date()))
+        context.insert(SongProject(id: "song", title: "Live", lyrics: "words", updatedAt: deletedAt.addingTimeInterval(editedAfter ? 60 : -60)))
+        let trashed = TrashedSongProject(id: "song", title: "Trash", lyrics: "", theme: "", updatedAt: Date(timeIntervalSince1970: 1), deletedAt: deletedAt)
+        context.insert(trashed)
         try context.save()
         viewModel.modelContext = context
         await viewModel.recordingsLaunchTask?.value
-        let trashed = try #require(context.fetch(FetchDescriptor<TrashedSongProject>()).first)
-        let recording = try #require(context.fetch(FetchDescriptor<Recording>()).first)
-        let file = library.memosRoot.appendingPathComponent("song/\(recording.fileName)")
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try context.fetch(FetchDescriptor<Recording>()).count == 1)
+        var notebook = WritingCompanion()
+        notebook.keep("hook idea")
+        try notebooks.write(notebook, for: "song")
 
         #expect(viewModel.permanentlyDeleteTrashedProject(trashed))
+        await viewModel.reconcileRecordings()
 
-        #expect(FileManager.default.fileExists(atPath: file.path) == copySurvives)
-        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty == copySurvives)
-        #expect(try context.fetch(FetchDescriptor<SongProject>()).count == (copySurvives ? 1 : 0))
+        let rows = try context.fetch(FetchDescriptor<Recording>())
+        #expect(rows.count == (editedAfter ? 1 : 0))
+        #expect(rows.allSatisfy { row in
+            row.fileURL(memosRoot: library.memosRoot, trashRoot: library.trashRoot).map { FileManager.default.fileExists(atPath: $0.path) } == true
+        })
+        #expect(try context.fetch(FetchDescriptor<SyncRecordingDeletion>()).isEmpty == editedAfter)
+        #expect(try context.fetch(FetchDescriptor<SyncDeletionRecord>()).isEmpty == editedAfter)
+        #expect(try context.fetch(FetchDescriptor<SongProject>()).map(\.lyrics) == (editedAfter ? ["words"] : []))
         #expect(try context.fetch(FetchDescriptor<TrashedSongProject>()).isEmpty)
+        #expect(try notebooks.read("song").alternates.map(\.text) == (editedAfter ? ["hook idea"] : []))
     }
 
     @MainActor
