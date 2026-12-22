@@ -123,6 +123,33 @@ struct MenuBarCaptureSetting: View {
     }
 }
 
+/// "Show Tutorial" in General: the tutorial opens over the editor window, as from Help.
+struct TutorialSetting: View {
+    @EnvironmentObject private var viewModel: EditorViewModel
+    @Environment(\.appAppearanceStyle) private var appearance
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RhymeAITokens.Spacing.sm) {
+            SettingsSectionTitle("Tutorial", systemImage: "questionmark.circle")
+            HStack {
+                Text("A quick look around Writers Block")
+                    .font(SettingsMetrics.rowFont)
+                    .foregroundStyle(appearance.palette.primaryInk)
+                Spacer()
+                Button("Show Tutorial") {
+                    MacEditorWindow.bringForward(openWindow: openWindow)
+                    viewModel.replayTutorial()
+                }
+                .accessibilityIdentifier("settingsShowTutorial")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(RhymeAITokens.Spacing.md)
+        .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
+    }
+}
+
 /// The editor is one window on the shared view model: bring it back if it
 /// is open or minimized, and open it again only after it was closed.
 enum MacEditorWindow {

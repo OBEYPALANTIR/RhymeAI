@@ -211,6 +211,7 @@ final class DominantHandUITests: XCTestCase {
     @MainActor
     private func assertOneLinersCluster(left: Bool, in app: XCUIApplication, mirrored: Bool = false, line: UInt = #line) {
         app.buttons["Open songs drawer"].tap()
+        app.revealLibraryActions()
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "One Liners", "editorOneLinersButton")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), line: line)
         entry.tap()

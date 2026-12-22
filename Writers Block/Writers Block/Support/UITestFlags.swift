@@ -2,6 +2,8 @@ import Foundation
 
 enum UITestFlags {
     static let inMemoryStore = "--ui-test-in-memory-store"
+    /// Opens on the first-run tutorial, which every other UI-test launch leaves out.
+    static let showTutorial = "--ui-test-show-tutorial"
     static let seedProsodySong = "--ui-test-seed-prosody-song"
     /// Mac: opens the Settings window, on the tab `-macSettingsTab` names.
     static let openSettings = "--ui-test-open-settings"
@@ -43,6 +45,11 @@ enum UITestFlags {
     #if DEBUG
     static func isEnabled(_ flag: String, in arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         arguments.contains(flag)
+    }
+
+    /// A UI-test launch opens where its test expects: no tutorial unless it asks for one.
+    static func suppressesTutorial(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        arguments.contains { $0.hasPrefix("--ui-test-") } && !isEnabled(showTutorial, in: arguments)
     }
 
     /// Suite that holds the editor's settings during an in-memory UI-test launch.
