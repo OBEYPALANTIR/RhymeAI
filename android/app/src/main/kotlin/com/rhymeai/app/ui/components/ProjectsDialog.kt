@@ -1057,7 +1057,7 @@ private fun TrashBinPage(
                 TrashTopBar(onDismiss = onDismiss)
 
                 SlidingSegmentedControl(
-                    labels = listOf("Projects", "Recordings", "One Liners"),
+                    labels = listOf("Songs", "Recordings", "One Liners"),
                     selectedIndex = selectedTrashTab,
                     onSelect = { selectedTrashTab = it },
                     modifier = Modifier
