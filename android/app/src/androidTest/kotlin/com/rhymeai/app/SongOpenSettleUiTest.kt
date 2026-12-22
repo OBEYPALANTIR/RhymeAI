@@ -172,12 +172,12 @@ class SongOpenSettleUiTest {
         compose.mainClock.autoAdvance = true
     }
 
-    /** Darkness of the writing column's top rows (1 = all ink); the canvas is near white. */
+    /** Darkness of the writing column's upper half (1 = all ink); the canvas is near white. */
     private fun columnInk(): Double {
         // The test clock is paused; the renderer still needs a real vsync to present the last frame.
         Thread.sleep(48)
         val pixels = compose.onNodeWithTag("editorScrollContainer").captureToImage().toPixelMap()
-        val rows = minOf(pixels.height, 260)
+        val rows = pixels.height / 2
         var sum = 0.0
         for (y in 0 until rows) for (x in 0 until pixels.width) {
             val p = pixels[x, y]

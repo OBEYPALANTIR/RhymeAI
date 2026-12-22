@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
@@ -2100,7 +2101,7 @@ private fun SaveFailedRetryButton(onRetry: () -> Unit) {
         if (maxWidth >= labelWidth + horizontalPadding * 2) {
             TextButton(
                 onClick = onRetry,
-                modifier = modifier,
+                modifier = modifier.heightIn(min = DesignTokens.Touch.minTarget),
                 contentPadding = PaddingValues(horizontal = horizontalPadding),
                 colors = ButtonDefaults.textButtonColors(contentColor = error)
             ) {

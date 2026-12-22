@@ -46,6 +46,8 @@ class TemplatesSheetUiTest {
         showFixture()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithText("Pop Song").performClick()
+        // Two frames in, as a real second tap lands: the sheet is moving and must not be caught.
+        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
         composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.runOnIdle {
             assertEquals(0, selections)
