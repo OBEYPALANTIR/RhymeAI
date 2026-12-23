@@ -8,6 +8,8 @@ The active targets are:
 - iOS: `Writers Block/`
 - macOS: `Writers Block/` (native target)
 
+An experimental React Native (Expo) UI port lives in `react-native/` (mock data only, not a parity target); see `react-native/README.md`.
+
 The old React/Vite web variant has been removed. Shared pronunciation/prosody data stays in `shared/`, with generation tooling in `scripts/`, because Android and iOS both consume those assets.
 
 ## Local verification
