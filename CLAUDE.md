@@ -96,7 +96,7 @@ Sync: iOS syncs songs through CloudKit, managed by SwiftData. Android `data/sync
 
 **Issue tracking:** GitHub Issues — the orchestrator pulls ready work with `gh issue list --state open` / `gh issue view <n>`; status is written back by a `gh issue comment` with the merge commit, and the PR's `Fixes #<n>` closes the issue when it merges into the default branch (otherwise `gh issue close`).
 
-**When to use the orchestrator:** use the `rhymeai-orchestrator` skill for work that changes this repo's code, models or harness, or that reviews, continues or merges a PR, because those need the worktree, evidence and review steps it holds. Answer questions, status checks and other read-only requests directly; read the code at a freshly fetched `origin/main`, since the primary checkout may be behind.
+**When to use the orchestrator:** use the `rhymeai-orchestrator` skill for work that changes this repo's code, models or harness, that reviews, continues or merges a PR, or that runs builds, test suites, devices, model loads or Colab, because its standing gates and its worktree, evidence and review steps cover those. Answer requests that only need reading code or GitHub state directly; read the code at a freshly fetched `origin/main`, since the primary checkout may be behind.
 
 **Delegated agents:** when you run as one of the harness's workers (`rhymeai-implementer`, `rhymeai-verifier`, `rhymeai-model-trainer`, `android-m3-expressive-designer`, or any agent spawned with a delegation prompt), do the delegated task and return your report. Do not invoke `rhymeai-orchestrator`, which would start the workflow again inside itself.
 
