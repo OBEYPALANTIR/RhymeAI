@@ -87,18 +87,16 @@ Then run `xcodebuild build` or `xcodebuild test` with the confirmed scheme and s
 - Add tests for risky behavior and regressions: rhyme-context parsing, autosave/persistence, trash restore/delete, provider/model selection, rewrite application, export formatting, prosody previews, and error handling. Do not add trivial getter tests.
 - UI changes should be checked against `DESIGN.md`; include screenshots for PRs when visual behavior changes.
 
-## RhymeAI UI Polish Pass — Agent Conventions
+## UI Changes (only for changes to app UI)
 
-- Working branch: `chore/ui-polish-2026-05`.
 - Design contract: `DESIGN.md` at the repository root.
-- Required commands:
+- Required commands for Compose UI, from `android/`:
   - `./gradlew check`
   - `./gradlew lint`
   - `./gradlew detekt` — if configured; else skip silently.
   - `./gradlew spotlessApply` — if configured; else skip silently.
   - `./gradlew recordRoborazziDebug` — if Roborazzi is/becomes wired in.
   - `./gradlew connectedDebugAndroidTest` — only if an emulator is available.
-- Commit messages: Conventional Commits with scopes `feat(ui)`, `fix(ui)`, `refactor(ui)`, `chore(ui)`, `test(ui)`, `style(ui)`.
 - Anti-patterns:
   - Decorative blur outside chrome layers.
   - Glass on solid content.
@@ -111,3 +109,8 @@ Then run `xcodebuild build` or `xcodebuild test` with the confirmed scheme and s
   - `contentDescription` equal to visible text.
   - Skipping edge-to-edge via `WindowCompat.setDecorFitsSystemWindows(window, false)`.
   - Mixing M2 fixed elevation/shadows on every card with M3 tonal surfaces.
+
+## UI Polish Pass (only for tasks the owner assigns to that pass)
+
+- Working branch: `chore/ui-polish-2026-05`. All other UI work branches from `main`.
+- Commit messages: Conventional Commits with scopes `feat(ui)`, `fix(ui)`, `refactor(ui)`, `chore(ui)`, `test(ui)`, `style(ui)`.
