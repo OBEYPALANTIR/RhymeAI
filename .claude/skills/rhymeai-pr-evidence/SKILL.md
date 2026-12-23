@@ -1,6 +1,6 @@
 ---
 name: rhymeai-pr-evidence
-description: "How a RhymeAI change gets from a worktree to main: branch and commit conventions, the evidence the PR hook requires (path-free test summary as a secret gist, 'Run evidence' section), the Codex / CodeRabbit / Copilot review loop, rebase-merge and worktree cleanup. Use for: open a PR, evidence, gist, review findings, merge, worktree, release APK, pre-release, TestFlight."
+description: "How a RhymeAI change gets from a worktree to main: branch and commit conventions, the run evidence a PR carries (path-free summary in its 'Run evidence' section), the Codex / CodeRabbit / Copilot review loop, rebase-merge and worktree cleanup. Use for: open a PR, evidence, review findings, merge, worktree, release APK, pre-release, TestFlight."
 ---
 
 # RhymeAI PR and evidence
@@ -20,25 +20,27 @@ description: "How a RhymeAI change gets from a worktree to main: branch and comm
   measured effect. No attribution lines, no model names.
 - Push the branch; never push main; never `--admin`; never self-approve.
 
-## Evidence (what the PR-create hook checks)
+## Evidence
 
-The hook refuses a PR body without proof the change was *run*. What satisfies it:
-1. A path-free test summary (no `/Users` or `/Volumes` paths, no secrets, no owner lyrics)
-   uploaded as a **secret gist**. Ask the owner's OK for every upload.
-2. A `## Run evidence` section in the PR body containing the gist **raw** URL
-   (`https://gist.githubusercontent.com/<owner>/<id>/raw`) and the headline counts.
-3. The suites that apply: Android unit (+ androidTest compile), iOS `Writers BlockTests` on the
-   authorized simulator (run by the verifier only, per the registry's `ios-tests` row), eval
-   unit tests; the registry's `android-instrumented-tests` run when a runtime behaviour changed;
-   an E2B before/after through `prompts.py` when a prompt changed; for a Compose/UI change, the
-   registry's `android-ui-checks` list.
-4. When visual behaviour changes, before/after screenshots from the authorized emulator (the QA
-   app, per the registry's `android-device` row) or simulator (only when Writers Block is not
-   installed there, and uninstalled right after, per the `ios-device` row), attached to the PR
-   (owner's OK; never committed to the repo, per `CLAUDE.md`).
+A reviewer should see that the change was run without reading the code. The PR body carries it:
+
+- `## Run evidence`: a path-free summary with the headline counts, written inline (no `/Users` or
+  `/Volumes` paths, no secrets, no owner lyrics; the repo is public). Nothing is uploaded, so no
+  approval is needed.
+- The suites that apply to the change: Android unit (+ androidTest compile), iOS
+  `Writers BlockTests` on the authorized simulator (run by the verifier only, per the registry's
+  `ios-tests` row), eval unit tests; the registry's `android-instrumented-tests` when runtime
+  behaviour changed; an E2B before/after through `prompts.py` when a prompt changed; for a
+  Compose/UI change, the registry's `android-ui-checks` list. A change that the
+  orchestrator's Phase 3 exempts (Markdown docs, `CLAUDE.md`, `AGENTS.md`, `.claude/**` only) has
+  no suite: say so instead.
+- When visual behaviour changes, before/after screenshots from the authorized emulator (the QA
+  app, per the registry's `android-device` row) or simulator (only when Writers Block is not
+  installed there, and uninstalled right after, per the `ios-device` row), attached to the PR.
+  Attaching publishes them, so this needs the owner's OK; never commit them (`CLAUDE.md`).
 
 PR body shape: `## Behavior` (what and why, in words), `## Validation` (suites with counts, A/B
-numbers), `## Run evidence` (gist raw URL), `## Not covered` (honest gaps). Link the issue with
+numbers), `## Run evidence` (the summary), `## Not covered` (honest gaps). Link the issue with
 `Fixes #<n>` when one exists.
 
 ## Review loop
@@ -50,7 +52,8 @@ numbers), `## Run evidence` (gist raw URL), `## Not covered` (honest gaps). Link
   fix can affect (it owns the iOS stage and the non-mutating UI checks), reply on the thread with
   the commit, post a follow-up comment with the re-run counts, and request a re-review with
   `@codex review`.
-- Merge only when the verifier's latest round ran on the final commit, every CI check that ran on
+- Merge only when the verifier's latest round ran on the final commit (a change Phase 3
+  exempts has none), every CI check that ran on
   it is green (path filters can leave a PR with no checks; then the local suites in
   `## Validation` are the gate) and an independent non-author verdict exists on that commit
   (Codex's 👍 or "no major issues", or a `code-reviewer` run posted to the PR).
