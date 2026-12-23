@@ -31,8 +31,9 @@ A reviewer should see that the change was run without reading the code. The PR b
   `Writers BlockTests` on the authorized simulator (run by the verifier only, per the registry's
   `ios-tests` row), eval unit tests; the registry's `android-instrumented-tests` when runtime
   behaviour changed; an E2B before/after through `prompts.py` when a prompt changed; for a
-  Compose/UI change, the registry's `android-ui-checks` list. A change to docs or the harness
-  alone has no suite: say so instead.
+  Compose/UI change, the registry's `android-ui-checks` list. A change that the
+  orchestrator's Phase 3 exempts (Markdown docs, `CLAUDE.md`, `AGENTS.md`, `.claude/**` only) has
+  no suite: say so instead.
 - When visual behaviour changes, before/after screenshots from the authorized emulator (the QA
   app, per the registry's `android-device` row) or simulator (only when Writers Block is not
   installed there, and uninstalled right after, per the `ios-device` row), attached to the PR.
@@ -51,8 +52,8 @@ numbers), `## Run evidence` (the summary), `## Not covered` (honest gaps). Link 
   fix can affect (it owns the iOS stage and the non-mutating UI checks), reply on the thread with
   the commit, post a follow-up comment with the re-run counts, and request a re-review with
   `@codex review`.
-- Merge only when the verifier's latest round ran on the final commit (a docs- or harness-only
-  change has none), every CI check that ran on
+- Merge only when the verifier's latest round ran on the final commit (a change Phase 3
+  exempts has none), every CI check that ran on
   it is green (path filters can leave a PR with no checks; then the local suites in
   `## Validation` are the gate) and an independent non-author verdict exists on that commit
   (Codex's 👍 or "no major issues", or a `code-reviewer` run posted to the PR).

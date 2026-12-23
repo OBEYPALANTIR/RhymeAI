@@ -96,9 +96,10 @@ needed). It returns the pushed branch and a path-free evidence summary.
 Runs on the implementer's branch: cross-boundary comparison of the three prompt/rhyme builders
 and the shared fixtures, the three suites, and the E2B before/after when a prompt changed.
 Returns BLOCKING / NON-BLOCKING findings. Blocking findings go back to Phase 2 with the finding
-text; at most two rounds before escalating to the owner. A change to docs or the harness alone
-has no builder, fixture or suite to compare, so it skips this phase; the PR review in Phase 4 is
-its independent check.
+text; at most two rounds before escalating to the owner. A change that touches only Markdown
+docs, `CLAUDE.md`, `AGENTS.md` or `.claude/**` has no builder, fixture or suite to compare, so it
+skips this phase; the PR review in Phase 4 is its independent check. Anything under `android/`,
+`Writers Block/`, `shared/`, `finetune/`, `scripts/` or `.github/` is verified.
 
 ### Phase 4: deliver (orchestrator-owned)
 Follow `rhymeai-pr-evidence`: build the evidence summary from the implementer's `EVIDENCE.md`
@@ -106,7 +107,7 @@ plus the verifier's verdict and suite counts (the iOS stage and the non-mutating
 only from the verifier), open the PR with the "Run evidence"
 section, hand it to the registry's `pr-watch` tool, and wait for CI plus the external reviewers.
 Every fix pushed after that (a review finding or red CI) goes back through Phase 2 (the
-implementer or the orchestrator, same worktree) and Phase 3 (the verifier re-runs every check the
+implementer or the orchestrator, same worktree) and, when Phase 3 applies, Phase 3 (the verifier re-runs every check the
 fix can affect, its iOS stage and UI checks included); then the PR gets a follow-up comment with
 the re-run counts and Codex is re-requested. Rebase-merge, pinned to the head commit (`--match-head-commit`), only once
 the verifier's latest round ran on that commit (when Phase 3 applies), CI is green on it and an independent verdict covers
