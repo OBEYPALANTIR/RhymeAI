@@ -1,6 +1,6 @@
 ---
 name: rhymeai-orchestrator
-description: "Entry point for all RhymeAI work in this repo — invoke before responding to any RhymeAI request. Coordinates the implementer, verifier and model-trainer agents to land cross-platform changes (Android, iOS, eval) with evidence, and to improve the on-device models. Triggers: feature, fix, bug, jank, prompt, rhyme, suggestions, complexity, model, teacher data, Colab, scorecard, APK, TestFlight, PR, review, merge. Also for follow-ups: re-run, update, modify, supplement, improve the previous result, redo, retry, continue, what's next."
+description: "Use for work that changes RhymeAI code, models or harness, or that reviews, continues or merges a PR. Not for questions, status checks or other read-only requests. Coordinates the implementer, verifier and model-trainer agents to land cross-platform changes (Android, iOS, eval) with evidence, and to improve the on-device models. Triggers: feature, fix, bug, jank, prompt, rhyme, suggestions, complexity, model, teacher data, Colab, scorecard, APK, TestFlight, PR, review, merge. Also for follow-ups: re-run, update, modify, supplement, improve the previous result, redo, retry, continue, what's next."
 model: inherit
 ---
 
@@ -26,21 +26,17 @@ agents talking mid-task, and the reviewer loop is external (GitHub reviewers).
 
 All four are project agents in `.claude/agents/`. Spawn each with `subagent_type` set to its
 name, so its prompt and the skills in its frontmatter load; a `general-purpose` spawn carries
-neither. Workers are spawned with a delegation prompt and never invoke this skill themselves (the
-`CLAUDE.md` gate exempts them); the orchestrator is the only caller.
+neither. Workers are spawned with a delegation prompt and never invoke this skill themselves (see
+`CLAUDE.md`); the orchestrator is the only caller.
 
 The `code-reviewer` user-level agent is the review fallback (role `reviewer`, see
 `references/tools.md`) when no external reviewer posts.
 
 ## Workflow
 
-### Phase 0: intake & triage  (always entered first — this skill is the repo entry point)
-This skill runs for *every* prompt. Triage before doing anything else:
-- Trivial, conversational, or outside RhymeAI (status questions, "how's it going", general
-  advice) → answer directly and stop. No agents, no workspace.
-- Advisory question about the code or models → `git fetch origin`, read the code at `origin/main`
-  (`git show`, `git grep`, as in Phase 1), answer, stop. Do not change anything.
-- In-domain work → context check, then continue.
+### Phase 0: intake
+If the request turns out to be read-only, answer it from the code at a freshly fetched
+`origin/main` and stop. Otherwise do the context check, then continue.
 
 **Context check**: is there prior work for this request?
 - An open PR, or a worktree under `.agents/worktrees/`, for the same topic → follow-up: reuse
@@ -84,10 +80,15 @@ then `git worktree add --no-track -b claude/<slug>-<yyyymmdd> .agents/worktrees/
 (an owner-assigned UI-polish-pass task uses `origin/chore/ui-polish-2026-05` as the start point).
 `--no-track` keeps the base from becoming the branch's upstream; the implementer's first push is
 `git push -u origin <branch>`. A correction round from Phase 3, a PR review fix or a resumed run
-reuses that existing worktree and branch. Then prompt the implementer with: the issue or request,
-the scope list from Phase 1, the worktree path and branch name, and the evidence required (which
-suites, whether a model A/B is needed). It returns the pushed branch and a path-free evidence
-summary.
+reuses that existing worktree and branch.
+
+Make a small, contained change yourself in that worktree, doing the implementer's steps
+(`.claude/agents/rhymeai-implementer.md`), its `EVIDENCE.md` included. A separate implementer pays
+off when the change spans platforms or needs long exploration. Phases 3 and 4 apply either way.
+
+To delegate, prompt the implementer with: the issue or request, the scope list from Phase 1, the
+worktree path and branch name, and the evidence required (which suites, whether a model A/B is
+needed). It returns the pushed branch and a path-free evidence summary.
 
 ### Phase 3: verify  → `rhymeai-verifier`
 Runs on the implementer's branch: cross-boundary comparison of the three prompt/rhyme builders
