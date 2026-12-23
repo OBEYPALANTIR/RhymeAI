@@ -914,7 +914,7 @@ fun EditorScreen(viewModel: MainViewModel, onNavigateToStart: () -> Unit = {}) {
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Back to Song Library") },
+                                text = { Text("Go to Song Library") },
                                 onClick = {
                                     songActionsExpanded = false
                                     focusManager.clearFocus()

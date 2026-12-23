@@ -111,6 +111,13 @@ struct MacAppCommands: Commands {
             Divider()
         }
 
+        CommandGroup(after: .help) {
+            Button("Show Tutorial") {
+                showEditorWindow()
+                viewModel.replayTutorial()
+            }
+        }
+
         CommandMenu("Song") {
             Button("Suggest Next Line") { workspace.suggestNextLine(viewModel) }
                 .keyboardShortcut("u", modifiers: [.command, .shift])

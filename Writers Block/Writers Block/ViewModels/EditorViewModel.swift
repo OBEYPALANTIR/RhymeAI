@@ -750,6 +750,13 @@ final class EditorViewModel: ObservableObject {
     /// An older passphrase-encrypted backup is on Drive and waits for its passphrase.
     @Published private(set) var legacyBackupNeedsPassphrase: Bool = false
     @Published var firstRunRestoreOffer: FirstRunRestoreOffer?
+    /// The first-run tutorial covers the window; a restore offer waits until it closes.
+    @Published var showTutorial = false
+    /// Opened by hand (the Mac's Show Tutorial), so it does not ask who is new.
+    private(set) var tutorialIsReplay = false
+    @Published private var openBackupAfterTutorial = false
+    /// Held until the tutorial, and the Settings it hands over to, have the screen.
+    var tutorialHoldsRestoreOffer: Bool { showTutorial || openBackupAfterTutorial }
     /// "Back up now" with no songs here while Drive has this many: asks before merging.
     @Published var emptyBackupConfirmation: Int?
     /// "Recover an earlier backup": Drive's kept manifest revisions, nil until listed.
@@ -2816,6 +2823,7 @@ final class EditorViewModel: ObservableObject {
             // Respect loadProject's snapshot/draft guard: only dismiss overlays if the song opened.
             guard !showWelcome && currentProjectId == projectId else { return false }
         }
+        showTutorial = false
         showOneLinersSheet = false
         showTemplatesSheet = false
         showSettingsSheet = false
@@ -3486,6 +3494,51 @@ final class EditorViewModel: ObservableObject {
             backupPausedForRestore = remoteSongs
         }
         refreshCloudBackupState()
+    }
+
+    /// Opens the tutorial on a first launch: an empty library and nothing else asked for.
+    /// `requestPending` is a link, shortcut or widget waiting to be shown.
+    func offerTutorialIfNeeded(requestPending: Bool, arguments: [String] = ProcessInfo.processInfo.arguments) {
+        var seen = defaults.bool(forKey: FirstRunTutorial.seenKey)
+        #if DEBUG
+        if UITestFlags.suppressesTutorial(arguments: arguments) { return }
+        if UITestFlags.isEnabled(UITestFlags.showTutorial, in: arguments) { seen = false }
+        #endif
+        let busy = requestPending || !showWelcome || firstRunRestoreOffer != nil || voiceMemoService.isRecording
+        switch FirstRunTutorial.decide(seen: seen, libraryCount: modelContext.flatMap(libraryCount), busy: busy) {
+        case .show:
+            tutorialIsReplay = false
+            showTutorial = true
+        case .markSeen: defaults.set(true, forKey: FirstRunTutorial.seenKey)
+        case .leave: break
+        }
+    }
+
+    func replayTutorial() {
+        tutorialIsReplay = true
+        showTutorial = true
+    }
+
+    func finishTutorial(_ exit: TutorialView.Exit) {
+        defaults.set(true, forKey: FirstRunTutorial.seenKey)
+        // Songs that arrived from iCloud meanwhile need no backup restored.
+        openBackupAfterTutorial = exit == .restore && (modelContext.flatMap(libraryCount) ?? 0) == 0
+        showTutorial = false
+    }
+
+    /// The tutorial has left the screen, so Settings can take its place.
+    func tutorialDidClose() {
+        guard openBackupAfterTutorial else { return }
+        openBackupAfterTutorial = false
+        openSettings(destination: .backup)
+    }
+
+    /// Everything a writer has here, Trash included; nil when the library cannot be read.
+    private func libraryCount(_ context: ModelContext) -> Int? {
+        guard let songs = localSongCount(context),
+              let lines = try? context.fetchCount(FetchDescriptor<OneLiner>()),
+              let trashedLines = try? context.fetchCount(FetchDescriptor<TrashedOneLiner>()) else { return nil }
+        return songs + lines + trashedLines
     }
 
     /// Songs in the library, active or in Trash (a Trash-only library is not a fresh

@@ -229,6 +229,9 @@ internal fun SettingsDialog(
     onEditorFontSizeChange: (Float) -> Unit = {},
     /** Opened from "Set up model": start directly on the AI page. */
     openAiSetup: Boolean = false,
+    /** Opened from the tutorial by a returning writer: start directly on the Backup page. */
+    openBackup: Boolean = false,
+    onShowTutorial: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -250,8 +253,9 @@ internal fun SettingsDialog(
         recommendedGemmaModel(deviceTotalRamBytes)
     }
 
-    var currentPage by remember { mutableStateOf(initialSettingsPage(openAiSetup)) }
-    var openedDirectlyToAi by remember { mutableStateOf(openAiSetup) }
+    var currentPage by remember { mutableStateOf(initialSettingsPage(openAiSetup, openBackup)) }
+    // Back from a page Settings opened on closes Settings, until the hub has been seen.
+    var openedDirectlyTo by remember { mutableStateOf(currentPage) }
     var activeHelp by remember { mutableStateOf<FeatureHelp?>(null) }
 
     activeHelp?.let { help ->
@@ -378,7 +382,7 @@ internal fun SettingsDialog(
     }
     fun goToHub() {
         if (applyingAISettings || isClosing) return
-        openedDirectlyToAi = false
+        openedDirectlyTo = SettingsPage.HUB
         showKey = false
         modelExpanded = false
         currentPage = SettingsPage.HUB
@@ -438,7 +442,7 @@ internal fun SettingsDialog(
     // System Back returns a writer directly to the editor after "Set up model".
     // The header arrow also lets them reach the other Settings pages.
     BackHandler {
-        if (currentPage == SettingsPage.HUB || (openedDirectlyToAi && currentPage == SettingsPage.AI_MODELS)) {
+        if (currentPage == SettingsPage.HUB || currentPage == openedDirectlyTo) {
             requestClose()
         } else {
             goToHub()
@@ -510,6 +514,7 @@ internal fun SettingsDialog(
                 backupSubtitle = backupLine,
                 aboutExpanded = aboutExpanded,
                 onToggleAbout = { aboutExpanded = !aboutExpanded },
+                onShowTutorial = { if (!applyingAISettings && !isClosing) onShowTutorial() },
                 onNavigate = { if (!applyingAISettings && !isClosing) currentPage = it }
             )
             SettingsPage.EDITOR -> {

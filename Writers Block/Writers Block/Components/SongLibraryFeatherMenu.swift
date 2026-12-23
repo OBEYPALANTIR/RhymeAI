@@ -171,7 +171,7 @@ private struct FeatherPress: ButtonStyle {
     }
 }
 
-private struct Quill: Shape {
+struct Quill: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         for polygon in [[(1063,580),(1296,765),(1240,836),(1007,651)],

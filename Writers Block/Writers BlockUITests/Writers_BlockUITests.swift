@@ -725,6 +725,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1155,6 +1156,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1352,6 +1354,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1380,6 +1383,7 @@ final class Writers_BlockUITests: XCTestCase {
         try requirePhone()
 
         let app = XCUIApplication()
+        app.launchArguments = ["-firstRunTutorialSeen", "YES"]
         app.launch()
 
         app.revealLibraryActions()
@@ -1702,7 +1706,7 @@ final class Writers_BlockUITests: XCTestCase {
     @MainActor
     func testReleaseWalkthroughCreatesExportsAndPersistsSong() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-local-store"]
+        app.launchArguments = ["--ui-test-local-store", "-firstRunTutorialSeen", "YES"]
         app.launch()
 
         let title = "Release Walkthrough \(Int(Date().timeIntervalSince1970))"
@@ -1793,7 +1797,7 @@ final class Writers_BlockUITests: XCTestCase {
         let app = isolatedUITestApp()
         app.launch()
 
-        attachScreenshot(app, name: "release-welcome")
+        attachScreenshot(app, name: "release-library")
 
         createNewSong(in: app)
 
@@ -2146,7 +2150,8 @@ final class Writers_BlockUITests: XCTestCase {
 
     private func isolatedUITestApp(arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-in-memory-store"] + arguments
+        // Release builds ignore the UI-test flags, so the tutorial is marked seen as a setting.
+        app.launchArguments = ["--ui-test-in-memory-store", "-firstRunTutorialSeen", "YES"] + arguments
         return app
     }
 

@@ -242,7 +242,8 @@ class MainActivity : ComponentActivity() {
                             oneLinersShown ||
                             editorDrawerShown ||
                             viewModel.showTemplatesDialog ||
-                            viewModel.showSettingsDialog
+                            viewModel.showSettingsDialog ||
+                            viewModel.showTutorial
                         ) {
                             Modifier.clearAndSetSemantics {}
                         } else {
@@ -299,7 +300,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (editorDrawerShown) {
-                        SongLibraryDestination(viewModel, navController, inEditor = true)
+                        SongLibraryDestination(viewModel, navController, inEditor = true, recordingBarSpace = recordingBarSpace)
                     }
 
                     AnimatedVisibility(
@@ -349,112 +350,134 @@ class MainActivity : ComponentActivity() {
                     if (viewModel.showSettingsDialog) {
                         // Backup settings' recovery lists are read each time Settings opens.
                         LaunchedEffect(Unit) { viewModel.refreshBackupRecovery() }
-                        SettingsDialog(
-                            currentAppearance = viewModel.appAppearance,
-                            onAppearanceChange = viewModel::setAppAppearance,
-                            apiKeyPresence = viewModel.apiKeyPresence,
-                            currentProvider = viewModel.selectedProvider,
-                            currentModel = viewModel.selectedModel,
-                            localModelLoading = viewModel.localModelLoading,
-                            localModelLoaded = viewModel.localModelLoaded,
-                            localModelPath = viewModel.localModelPath,
-                            localModelError = viewModel.localModelError,
-                            savedLocalModels = viewModel.savedLocalModels,
-                            selectedLocalModelId = viewModel.selectedLocalModelId,
-                            onApplyAISettings = viewModel::applyAISettings,
-                            hasCloudAISharingConsent = viewModel::hasCloudAISharingConsent,
-                            onCloudAISharingConsentChange = viewModel::setCloudAISharingConsent,
-                            onSelectSavedLocalModel = viewModel::selectSavedLocalModel,
-                            onUnloadLocalModel = { viewModel.unloadLocalModel() },
-                            gemmaDownloadingModel = viewModel.gemmaDownloadingModel,
-                            gemmaDownloadProgress = viewModel.gemmaDownloadProgress,
-                            gemmaDownloadVerifying = viewModel.gemmaDownloadVerifying,
-                            gemmaDownloadError = viewModel.gemmaDownloadError,
-                            gemmaLastDownloadAttempt = viewModel.gemmaLastDownloadAttempt,
-                            gemmaDownloadRevision = viewModel.gemmaDownloadRevision,
-                            verifiedGemmaFileNames = viewModel.verifiedGemmaFileNames,
-                            onStartGemmaDownload = { viewModel.startGemmaDownload(it) },
-                            onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
-                            onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
-                            gemmaDeletingModel = viewModel.gemmaDeletingModel,
-                            onDeleteCustomLocalModel = viewModel::deleteCustomLocalModel,
-                            customModelDeletingId = viewModel.customModelDeletingId,
-                            localModelInstalling = viewModel.localModelInstalling,
-                            localModelImportError = viewModel.localModelImportError,
-                            localModelInstallCompletions = viewModel.localModelInstallCompletions,
-                            onImportLocalModel = viewModel::importLocalModel,
-                            onClearLocalModelImportError = viewModel::clearLocalModelImportError,
-                            localModelGenerating = viewModel.isLoading || viewModel.rewriteLoading ||
-                                viewModel.inspectorSynonymsLoading,
-                            backup = BackupSectionState(
-                                status = viewModel.backupStatus,
-                                notice = viewModel.backupNotice,
-                                busyLabel = viewModel.backupBusyLabel,
-                                legacyBackupPresent = viewModel.legacyBackupPresent,
-                                migrationInProgress = viewModel.migrationInProgress,
-                                migrationError = viewModel.migrationError,
-                                emptyBackupConfirm = viewModel.emptyBackupConfirm,
-                                revisions = viewModel.backupRevisions,
-                                chosenRevision = viewModel.chosenRevision,
-                                recoveredDrafts = viewModel.recoveredSongs.map { kept ->
-                                    RecoveredDraftRow(recoveredSongKey(kept), kept.project.title.ifBlank { "Untitled song" }, kept.project.lyrics)
-                                },
-                                oversizedRecordings = viewModel.oversizedRecordingCount,
-                                recordingsNeedingAttention = viewModel.recordingsNeedingAttention.map { file ->
-                                    RecordingAttentionRow(file.path, viewModel.recordingAttentionLabel(file.parentFile?.name.orEmpty(), file.name))
-                                },
-                                quarantined = viewModel.quarantinedRecordings.map { item ->
-                                    QuarantineRow(
-                                        item.file.path,
-                                        viewModel.recordingAttentionLabel(item.projectId, item.file.name),
-                                        "Set aside " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(item.movedAt))
+                        // Still here, with any typed key, when a replayed tutorial closes.
+                        Box(if (viewModel.showTutorial) Modifier.clearAndSetSemantics {} else Modifier) {
+                            SettingsDialog(
+                                currentAppearance = viewModel.appAppearance,
+                                onAppearanceChange = viewModel::setAppAppearance,
+                                apiKeyPresence = viewModel.apiKeyPresence,
+                                currentProvider = viewModel.selectedProvider,
+                                currentModel = viewModel.selectedModel,
+                                localModelLoading = viewModel.localModelLoading,
+                                localModelLoaded = viewModel.localModelLoaded,
+                                localModelPath = viewModel.localModelPath,
+                                localModelError = viewModel.localModelError,
+                                savedLocalModels = viewModel.savedLocalModels,
+                                selectedLocalModelId = viewModel.selectedLocalModelId,
+                                onApplyAISettings = viewModel::applyAISettings,
+                                hasCloudAISharingConsent = viewModel::hasCloudAISharingConsent,
+                                onCloudAISharingConsentChange = viewModel::setCloudAISharingConsent,
+                                onSelectSavedLocalModel = viewModel::selectSavedLocalModel,
+                                onUnloadLocalModel = { viewModel.unloadLocalModel() },
+                                gemmaDownloadingModel = viewModel.gemmaDownloadingModel,
+                                gemmaDownloadProgress = viewModel.gemmaDownloadProgress,
+                                gemmaDownloadVerifying = viewModel.gemmaDownloadVerifying,
+                                gemmaDownloadError = viewModel.gemmaDownloadError,
+                                gemmaLastDownloadAttempt = viewModel.gemmaLastDownloadAttempt,
+                                gemmaDownloadRevision = viewModel.gemmaDownloadRevision,
+                                verifiedGemmaFileNames = viewModel.verifiedGemmaFileNames,
+                                onStartGemmaDownload = { viewModel.startGemmaDownload(it) },
+                                onUseDownloadedGemma = { viewModel.useDownloadedGemmaFromSettings(it) },
+                                onDeleteDownloadedGemma = { viewModel.deleteDownloadedGemma(it) },
+                                gemmaDeletingModel = viewModel.gemmaDeletingModel,
+                                onDeleteCustomLocalModel = viewModel::deleteCustomLocalModel,
+                                customModelDeletingId = viewModel.customModelDeletingId,
+                                localModelInstalling = viewModel.localModelInstalling,
+                                localModelImportError = viewModel.localModelImportError,
+                                localModelInstallCompletions = viewModel.localModelInstallCompletions,
+                                onImportLocalModel = viewModel::importLocalModel,
+                                onClearLocalModelImportError = viewModel::clearLocalModelImportError,
+                                localModelGenerating = viewModel.isLoading || viewModel.rewriteLoading ||
+                                    viewModel.inspectorSynonymsLoading,
+                                backup = BackupSectionState(
+                                    status = viewModel.backupStatus,
+                                    notice = viewModel.backupNotice,
+                                    busyLabel = viewModel.backupBusyLabel,
+                                    legacyBackupPresent = viewModel.legacyBackupPresent,
+                                    migrationInProgress = viewModel.migrationInProgress,
+                                    migrationError = viewModel.migrationError,
+                                    emptyBackupConfirm = viewModel.emptyBackupConfirm,
+                                    revisions = viewModel.backupRevisions,
+                                    chosenRevision = viewModel.chosenRevision,
+                                    recoveredDrafts = viewModel.recoveredSongs.map { kept ->
+                                        RecoveredDraftRow(recoveredSongKey(kept), kept.project.title.ifBlank { "Untitled song" }, kept.project.lyrics)
+                                    },
+                                    oversizedRecordings = viewModel.oversizedRecordingCount,
+                                    recordingsNeedingAttention = viewModel.recordingsNeedingAttention.map { file ->
+                                        RecordingAttentionRow(file.path, viewModel.recordingAttentionLabel(file.parentFile?.name.orEmpty(), file.name))
+                                    },
+                                    quarantined = viewModel.quarantinedRecordings.map { item ->
+                                        QuarantineRow(
+                                            item.file.path,
+                                            viewModel.recordingAttentionLabel(item.projectId, item.file.name),
+                                            "Set aside " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(item.movedAt))
+                                        )
+                                    }
+                                ),
+                                backupActions = remember(viewModel) {
+                                    BackupSectionActions(
+                                        onConnect = viewModel::connectDrive,
+                                        onDisconnect = viewModel::disconnectDrive,
+                                        onBackUpNow = viewModel::backUpNow,
+                                        onRestore = viewModel::restoreFromBackup,
+                                        onMigrate = viewModel::migrateLegacyBackup,
+                                        exportFileName = viewModel::exportFileName,
+                                        onExport = viewModel::exportBackup,
+                                        onImport = viewModel::importBackup,
+                                        onConfirmEmptyBackup = viewModel::confirmEmptyBackup,
+                                        onCancelEmptyBackup = viewModel::cancelEmptyBackup,
+                                        onListRevisions = viewModel::listBackupRevisions,
+                                        onCloseRevisions = viewModel::closeBackupRevisions,
+                                        onChooseRevision = viewModel::chooseBackupRevision,
+                                        onRecoverRevision = viewModel::recoverBackupRevision,
+                                        onRestoreDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::restoreRecoveredSong) },
+                                        onDismissDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::dismissRecoveredSong) },
+                                        onKeepSeparately = { key -> viewModel.recordingsNeedingAttention.firstOrNull { it.path == key }?.let(viewModel::keepRecordingSeparately) },
+                                        onRestoreQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::restoreQuarantinedRecording) },
+                                        onDeleteQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::deleteQuarantinedRecordingForever) }
                                     )
-                                }
-                            ),
-                            backupActions = remember(viewModel) {
-                                BackupSectionActions(
-                                    onConnect = viewModel::connectDrive,
-                                    onDisconnect = viewModel::disconnectDrive,
-                                    onBackUpNow = viewModel::backUpNow,
-                                    onRestore = viewModel::restoreFromBackup,
-                                    onMigrate = viewModel::migrateLegacyBackup,
-                                    exportFileName = viewModel::exportFileName,
-                                    onExport = viewModel::exportBackup,
-                                    onImport = viewModel::importBackup,
-                                    onConfirmEmptyBackup = viewModel::confirmEmptyBackup,
-                                    onCancelEmptyBackup = viewModel::cancelEmptyBackup,
-                                    onListRevisions = viewModel::listBackupRevisions,
-                                    onCloseRevisions = viewModel::closeBackupRevisions,
-                                    onChooseRevision = viewModel::chooseBackupRevision,
-                                    onRecoverRevision = viewModel::recoverBackupRevision,
-                                    onRestoreDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::restoreRecoveredSong) },
-                                    onDismissDraft = { key -> viewModel.recoveredSongs.firstOrNull { recoveredSongKey(it) == key }?.let(viewModel::dismissRecoveredSong) },
-                                    onKeepSeparately = { key -> viewModel.recordingsNeedingAttention.firstOrNull { it.path == key }?.let(viewModel::keepRecordingSeparately) },
-                                    onRestoreQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::restoreQuarantinedRecording) },
-                                    onDeleteQuarantined = { key -> viewModel.quarantinedRecordings.firstOrNull { it.file.path == key }?.let(viewModel::deleteQuarantinedRecordingForever) }
-                                )
-                            },
-                            // Editor toggles — each change is persisted via viewModel.persistEditorToggles().
-                            useWholeSongContext = viewModel.useWholeSongContext,
-                            onWholeSongContextChange = viewModel::saveUseWholeSongContext,
-                            isStressPreviewEnabled = viewModel.isStressPreviewEnabled,
-                            onStressPreviewChange = { viewModel.isStressPreviewEnabled = it; viewModel.persistEditorToggles() },
-                            isHighlightEnabled = viewModel.isHighlightEnabled,
-                            onHighlightChange = { viewModel.isHighlightEnabled = it; viewModel.persistEditorToggles() },
-                            isSyllableColoringEnabled = viewModel.isSyllableColoringEnabled,
-                            onSyllableColoringChange = { viewModel.isSyllableColoringEnabled = it; viewModel.persistEditorToggles() },
-                            isRhymeHighlightEnabled = viewModel.isRhymeHighlightEnabled,
-                            onRhymeHighlightChange = { viewModel.isRhymeHighlightEnabled = it; viewModel.persistEditorToggles() },
-                            isBeatGridEnabled = viewModel.isBeatGridEnabled,
-                            onBeatGridChange = { viewModel.isBeatGridEnabled = it; viewModel.persistEditorToggles() },
-                            dominantHand = viewModel.dominantHand,
-                            onDominantHandChange = viewModel::setDominantHand,
-                            oneLinerInstantAction = viewModel.oneLinerInstantAction,
-                            onOneLinerInstantActionChange = viewModel::saveOneLinerInstantAction,
-                            editorFontSizeSp = viewModel.editorFontSizeSp,
-                            onEditorFontSizeChange = viewModel::setEditorFontSize,
-                            openAiSetup = viewModel.settingsOpensAiSetup,
-                            onDismiss = viewModel::dismissSettings
+                                },
+                                // Editor toggles — each change is persisted via viewModel.persistEditorToggles().
+                                useWholeSongContext = viewModel.useWholeSongContext,
+                                onWholeSongContextChange = viewModel::saveUseWholeSongContext,
+                                isStressPreviewEnabled = viewModel.isStressPreviewEnabled,
+                                onStressPreviewChange = { viewModel.isStressPreviewEnabled = it; viewModel.persistEditorToggles() },
+                                isHighlightEnabled = viewModel.isHighlightEnabled,
+                                onHighlightChange = { viewModel.isHighlightEnabled = it; viewModel.persistEditorToggles() },
+                                isSyllableColoringEnabled = viewModel.isSyllableColoringEnabled,
+                                onSyllableColoringChange = { viewModel.isSyllableColoringEnabled = it; viewModel.persistEditorToggles() },
+                                isRhymeHighlightEnabled = viewModel.isRhymeHighlightEnabled,
+                                onRhymeHighlightChange = { viewModel.isRhymeHighlightEnabled = it; viewModel.persistEditorToggles() },
+                                isBeatGridEnabled = viewModel.isBeatGridEnabled,
+                                onBeatGridChange = { viewModel.isBeatGridEnabled = it; viewModel.persistEditorToggles() },
+                                dominantHand = viewModel.dominantHand,
+                                onDominantHandChange = viewModel::setDominantHand,
+                                oneLinerInstantAction = viewModel.oneLinerInstantAction,
+                                onOneLinerInstantActionChange = viewModel::saveOneLinerInstantAction,
+                                editorFontSizeSp = viewModel.editorFontSizeSp,
+                                onEditorFontSizeChange = viewModel::setEditorFontSize,
+                                openAiSetup = viewModel.settingsOpensAiSetup,
+                                openBackup = viewModel.settingsOpensBackup,
+                                onShowTutorial = viewModel::replayTutorial,
+                                onDismiss = viewModel::dismissSettings
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = viewModel.showTutorial,
+                        // A first launch opens on it; only a replay arrives over something already on screen.
+                        enter = if (animationsEnabled && viewModel.tutorialIsReplay) {
+                            fadeIn(tween(DesignTokens.Motion.pageFadeMillis))
+                        } else EnterTransition.None,
+                        exit = if (animationsEnabled) fadeOut(tween(DesignTokens.Motion.dismissMillis)) else ExitTransition.None
+                    ) {
+                        com.rhymeai.app.ui.screens.TutorialScreen(
+                            offersRestore = !viewModel.tutorialIsReplay,
+                            onDone = { viewModel.finishTutorial() },
+                            onUsedBefore = { viewModel.finishTutorial(usedBefore = true) },
+                            modifier = if (viewModel.showTutorial) Modifier else Modifier.clearAndSetSemantics {},
+                            bottomSpace = recordingBarSpace
                         )
                     }
 

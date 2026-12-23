@@ -347,6 +347,7 @@ struct EditorView: View {
             viewModel.showTemplatesSheet ||
             viewModel.showOneLinersSheet ||
             viewModel.firstRunRestoreOffer != nil ||
+            viewModel.showTutorial ||
             viewModel.cloudAISharingRequest != nil ||
             recordingSong != nil ||
             projectDrawerOpen

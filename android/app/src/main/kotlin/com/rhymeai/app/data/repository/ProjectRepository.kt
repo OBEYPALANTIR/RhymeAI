@@ -145,6 +145,7 @@ class ProjectRepository internal constructor(
         internal val APP_APPEARANCE_KEY = stringPreferencesKey("app_appearance")
         private val DOMINANT_HAND_KEY = stringPreferencesKey("dominant_hand")
         private val ONE_LINER_INSTANT_ACTION_KEY = stringPreferencesKey("one_liner_instant_action")
+        internal val FIRST_RUN_TUTORIAL_SEEN_KEY = booleanPreferencesKey("first_run_tutorial_seen")
         private val EDITOR_FONT_SIZE_KEY = floatPreferencesKey("editor_font_size_sp")
         private val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         private val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
@@ -1104,6 +1105,12 @@ class ProjectRepository internal constructor(
         dataStore.edit { prefs ->
             prefs[EDITOR_FONT_SIZE_KEY] = EditorFontSize.clamped(sizeSp)
         }
+    }
+
+    val firstRunTutorialSeenFlow: Flow<Boolean> = dataStore.data.map { it[FIRST_RUN_TUTORIAL_SEEN_KEY] ?: false }
+
+    suspend fun markFirstRunTutorialSeen() {
+        dataStore.edit { it[FIRST_RUN_TUTORIAL_SEEN_KEY] = true }
     }
 
     val oneLinerInstantActionFlow: Flow<OneLinerInstantAction> = dataStore.data.map { prefs ->

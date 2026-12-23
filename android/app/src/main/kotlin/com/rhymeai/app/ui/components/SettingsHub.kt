@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
@@ -88,8 +89,11 @@ internal enum class SettingsPage(val title: String) {
     BACKUP("Backup")
 }
 
-internal fun initialSettingsPage(openAiSetup: Boolean): SettingsPage =
-    if (openAiSetup) SettingsPage.AI_MODELS else SettingsPage.HUB
+internal fun initialSettingsPage(openAiSetup: Boolean, openBackup: Boolean = false): SettingsPage = when {
+    openAiSetup -> SettingsPage.AI_MODELS
+    openBackup -> SettingsPage.BACKUP
+    else -> SettingsPage.HUB
+}
 
 internal fun aiSettingsSubtitle(
     provider: AIProvider,
@@ -244,6 +248,7 @@ internal fun SettingsHub(
     backupSubtitle: String,
     aboutExpanded: Boolean,
     onToggleAbout: () -> Unit,
+    onShowTutorial: () -> Unit,
     onNavigate: (SettingsPage) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -264,29 +269,37 @@ internal fun SettingsHub(
     ) {
         Column {
             SettingsHubRow(
-                page = SettingsPage.AI_MODELS,
+                title = SettingsPage.AI_MODELS.title,
                 subtitle = aiSubtitle,
                 icon = Icons.Default.AutoAwesome,
                 // Keep the unsaved status readable even when the model name is long.
                 subtitleOverflow = if (pendingAISettings) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("settingsHubAiRow"),
-                onNavigate = onNavigate
+                onClick = { onNavigate(SettingsPage.AI_MODELS) }
             )
             HorizontalDivider(thickness = 0.5.dp, color = borderColor)
             SettingsHubRow(
-                page = SettingsPage.EDITOR,
+                title = SettingsPage.EDITOR.title,
                 subtitle = editorSubtitle,
                 icon = Icons.Default.Tune,
                 modifier = Modifier.testTag("settingsHubEditorRow"),
-                onNavigate = onNavigate
+                onClick = { onNavigate(SettingsPage.EDITOR) }
             )
             HorizontalDivider(thickness = 0.5.dp, color = borderColor)
             SettingsHubRow(
-                page = SettingsPage.BACKUP,
+                title = SettingsPage.BACKUP.title,
                 subtitle = backupSubtitle,
                 icon = Icons.Default.Backup,
                 modifier = Modifier.testTag("settingsHubBackupRow"),
-                onNavigate = onNavigate
+                onClick = { onNavigate(SettingsPage.BACKUP) }
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = borderColor)
+            SettingsHubRow(
+                title = "Show Tutorial",
+                subtitle = "A quick look around Writers Block",
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                modifier = Modifier.testTag("settingsHubTutorialRow"),
+                onClick = onShowTutorial
             )
         }
     }
@@ -331,19 +344,19 @@ internal fun SettingsHub(
 
 @Composable
 private fun SettingsHubRow(
-    page: SettingsPage,
+    title: String,
     subtitle: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
     subtitleOverflow: TextOverflow = TextOverflow.Ellipsis,
-    onNavigate: (SettingsPage) -> Unit
+    onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val largeText = LocalDensity.current.fontScale >= 1.5f
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button) { onNavigate(page) }
+            .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = DesignTokens.Spacing.md, vertical = DesignTokens.Spacing.sm),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md),
@@ -358,7 +371,7 @@ private fun SettingsHubRow(
             Icon(icon, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(page.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,

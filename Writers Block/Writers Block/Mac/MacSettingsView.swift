@@ -36,6 +36,7 @@ extension SettingsView {
                 MacSettingsPage(error: saveError, saved: savedConfirmation) {
                     AppearanceSettingsSection()
                     MenuBarCaptureSetting()
+                    TutorialSetting()
                 }
             }
             Tab("AI & Models", systemImage: "sparkles", value: MacSettingsTab.ai) {

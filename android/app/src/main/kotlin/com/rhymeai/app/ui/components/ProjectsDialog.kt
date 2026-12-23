@@ -2427,7 +2427,7 @@ private fun LibrarySearchField(query: String, onQueryChange: (String) -> Unit, m
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = DesignTokens.Touch.minTarget),
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
@@ -2444,7 +2444,7 @@ private fun LibrarySearchField(query: String, onQueryChange: (String) -> Unit, m
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp)) {
+                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(DesignTokens.Touch.minTarget)) {
                             Icon(Icons.Default.Close, contentDescription = "Clear search", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }

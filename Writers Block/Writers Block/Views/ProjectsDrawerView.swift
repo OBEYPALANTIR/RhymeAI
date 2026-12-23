@@ -556,6 +556,12 @@ struct ProjectsDrawerView: View {
         .accessibilityLabel(isStartScreen ? "Settings" : "Close drawer")
     }
 
+    private var emptyLibraryTitle: String {
+        if projects.isEmpty { return "No saved songs yet." }
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let filter { return "No songs tagged #\(filter)." }
+        return "No songs match your search."
+    }
+
     private func songGrid(tags: [String], target: CGPoint) -> some View {
         let songs = filteredProjects
         let columns: [GridItem]
@@ -575,8 +581,9 @@ struct ProjectsDrawerView: View {
                         }
 
                     if songs.isEmpty {
-                        Text(projects.isEmpty ? "No saved songs yet." : "No songs match your search.")
-                            .multilineTextAlignment(.center)
+                        EmptyStateView(systemImage: projects.isEmpty ? "music.note" : "magnifyingglass",
+                                       title: emptyLibraryTitle,
+                                       caption: projects.isEmpty ? "Tap the feather to start a new song." : nil)
                             .padding(.horizontal, 20)
                             .frame(
                                 maxWidth: .infinity,

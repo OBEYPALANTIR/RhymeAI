@@ -291,6 +291,12 @@ capture_populated_flow() {
   echo
 } >"$REPORT"
 
+# A fresh install opens on the tutorial.
+"$ADB" -s "$serial" shell am start -W -n "$PACKAGE/.MainActivity" >/dev/null
+wait_for_node "Skip" 30
+capture_screen "$device_class-tutorial"
+tap_node exact "Skip"
+
 capture_launch_profile "$device_class-light" "no" "1.0"
 capture_launch_profile "$device_class-dark" "yes" "1.0"
 capture_launch_profile "$device_class-large-font" "no" "1.3"

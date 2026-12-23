@@ -61,7 +61,7 @@ capture_profile() {
   local launch_output
   local app_pid
   xcrun simctl ui "$udid" appearance "$appearance"
-  launch_output="$(xcrun simctl launch "$udid" "$BUNDLE_ID")"
+  launch_output="$(xcrun simctl launch "$udid" "$BUNDLE_ID" -firstRunTutorialSeen YES)"
   app_pid="${launch_output##*: }"
   sleep "${IOS_VISUAL_AUDIT_SETTLE_SECONDS:-4}"
   if [[ -z "$app_pid" || ! "$app_pid" =~ ^[0-9]+$ ]] || ! ps -p "$app_pid" >/dev/null 2>&1; then

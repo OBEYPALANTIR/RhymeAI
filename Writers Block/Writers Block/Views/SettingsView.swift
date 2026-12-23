@@ -34,6 +34,8 @@ struct SettingsView: View {
     /// iOS: the pages pushed over the hub. Typed keys live on this view, so
     /// they survive going back to the hub.
     @State private var path: [SettingsDestination]
+    /// iOS: replayed over Settings, which is still here with any typed key when it closes.
+    @State private var showingTutorial = false
     #if os(macOS)
     /// The Settings window opens on the tab it last showed, as Mac apps do.
     @AppStorage(MacSettingsTab.storageKey) var macSettingsTab: MacSettingsTab = .general
@@ -118,6 +120,13 @@ struct SettingsView: View {
         .sheet(item: $viewModel.firstRunRestoreOffer) { offer in
             FirstRunRestoreSheet(offer: offer)
         }
+        .fullScreenCover(isPresented: $showingTutorial) {
+            TutorialView(offersRestore: false) { exit in
+                viewModel.finishTutorial(exit)
+                showingTutorial = false
+            }
+                .environment(\.appAppearanceStyle, appearance)
+        }
         .preferredColorScheme(appearance.preferredColorScheme)
         #endif
     }
@@ -180,6 +189,12 @@ struct SettingsView: View {
             hubRow(.editor, title: "Editor & Analysis", systemImage: "textformat", status: editorStatus, id: "settingsHubEditorRow")
             Divider()
             hubRow(.backup, title: "Backup", systemImage: "externaldrive.badge.icloud", status: backupStatus, id: "settingsHubBackupRow")
+            Divider()
+            Button { showingTutorial = true } label: {
+                hubRowLabel(title: "Show Tutorial", systemImage: "questionmark.circle", status: "A quick look around Writers Block")
+            }
+            .buttonStyle(.rhymePress)
+            .accessibilityIdentifier("settingsHubTutorialRow")
         }
         .padding(.vertical, RhymeAITokens.Spacing.xs)
         .liquidGlassSurface(cornerRadius: SettingsMetrics.groupRadius)
@@ -187,44 +202,48 @@ struct SettingsView: View {
 
     private func hubRow(_ destination: SettingsDestination, title: String, systemImage: String, status: String, id: String) -> some View {
         NavigationLink(value: destination) {
-            HStack(spacing: RhymeAITokens.Spacing.md) {
-                Image(systemName: systemImage)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(appearance.palette.primaryInk)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        appearance.palette.raisedSurface,
-                        in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
-                    )
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appearance.palette.primaryInk)
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(appearance.palette.secondaryInk)
-                        // One line at standard sizes; a large-text status wraps instead of
-                        // truncating to a word or two.
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                }
-                .multilineTextAlignment(.leading)
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(appearance.palette.secondaryInk)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, RhymeAITokens.Spacing.md)
-            .padding(.vertical, RhymeAITokens.Spacing.sm)
-            .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
-            .contentShape(Rectangle())
+            hubRowLabel(title: title, systemImage: systemImage, status: status)
         }
         .buttonStyle(.rhymePress)
         .accessibilityIdentifier(id)
+    }
+
+    private func hubRowLabel(title: String, systemImage: String, status: String) -> some View {
+        HStack(spacing: RhymeAITokens.Spacing.md) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(appearance.palette.primaryInk)
+                .frame(width: 32, height: 32)
+                .background(
+                    appearance.palette.raisedSurface,
+                    in: RoundedRectangle(cornerRadius: RhymeAITokens.Radius.md, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(appearance.palette.primaryInk)
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(appearance.palette.secondaryInk)
+                    // One line at standard sizes; a large-text status wraps instead of
+                    // truncating to a word or two.
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            }
+            .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.palette.secondaryInk)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, RhymeAITokens.Spacing.md)
+        .padding(.vertical, RhymeAITokens.Spacing.sm)
+        .frame(maxWidth: .infinity, minHeight: RhymeAITokens.Touch.minimum, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private var aiStatus: String {

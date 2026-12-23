@@ -60,6 +60,21 @@ struct ContentView: View {
         }
         .onAppear {
             viewModel.modelContext = modelContext
+            // Already up on the first frame, not sliding over a library nobody has seen yet.
+            var launch = Transaction()
+            launch.disablesAnimations = true
+            withTransaction(launch) {
+                viewModel.offerTutorialIfNeeded(
+                    requestPending: OneLinerRouter.shared.pending != nil || VoiceMemoRouter.shared.pending != nil
+                )
+            }
+        }
+        .fullScreenCover(isPresented: $viewModel.showTutorial, onDismiss: {
+            viewModel.tutorialDidClose()
+            presentOneLinersIfRequested()
+        }) {
+            TutorialView(offersRestore: !viewModel.tutorialIsReplay, onExit: viewModel.finishTutorial)
+                .environment(\.appAppearanceStyle, appearance)
         }
         .onOpenURL { url in
             if let action = OneLinerPendingAction(url: url) { OneLinerRouter.shared.request(action) }
@@ -89,10 +104,10 @@ struct ContentView: View {
             TemplatesView()
                 .voiceMemoRecordingBar()
         }
-        // Settings presents the offer itself while it is open.
+        // Settings presents the offer itself while it is open; the tutorial holds it back.
         .sheet(item: Binding(
-            get: { viewModel.showSettingsSheet ? nil : viewModel.firstRunRestoreOffer },
-            set: { if $0 == nil, !viewModel.showSettingsSheet { viewModel.firstRunRestoreOffer = nil } }
+            get: { viewModel.showSettingsSheet || viewModel.tutorialHoldsRestoreOffer ? nil : viewModel.firstRunRestoreOffer },
+            set: { if $0 == nil, !viewModel.showSettingsSheet, !viewModel.tutorialHoldsRestoreOffer { viewModel.firstRunRestoreOffer = nil } }
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
         }
@@ -124,7 +139,7 @@ extension ContentView {
         let step = Self.oneLinersCoverStep(
             handler: OneLinerRouter.shared.handler(screenPresented: viewModel.showOneLinersSheet),
             restoreOfferShown: viewModel.firstRunRestoreOffer != nil,
-            sheetShown: viewModel.showTemplatesSheet || viewModel.showSettingsSheet
+            sheetShown: viewModel.showTemplatesSheet || viewModel.showSettingsSheet || viewModel.showTutorial
         )
         switch step {
         case .present:
@@ -132,6 +147,7 @@ extension ContentView {
         case .closeSheetsFirst:
             viewModel.showTemplatesSheet = false
             viewModel.showSettingsSheet = false
+            viewModel.showTutorial = false
             // shortcut: a fixed wait for the sheet to finish closing; a presentation started sooner is refused.
             Task {
                 try? await Task.sleep(for: .milliseconds(600))

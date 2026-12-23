@@ -1,10 +1,10 @@
-#if os(iOS)
 import SwiftUI
 
 extension SongSwatch {
     var color: Color { Color(hex: UInt32(rawValue.dropFirst(), radix: 16)!) }
 }
 
+#if os(iOS)
 struct LibraryDrag {
     let id: String
     let start: CGPoint

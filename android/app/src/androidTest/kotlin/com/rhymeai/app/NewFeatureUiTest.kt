@@ -338,7 +338,7 @@ class NewFeatureUiTest {
         composeRule.onNodeWithTag("songTitleEditor").assertTextEquals(title)
 
         composeRule.onNodeWithTag("songActionsMenuButton").performClick()
-        composeRule.onNodeWithText("Back to Song Library").performClick()
+        composeRule.onNodeWithText("Go to Song Library").performClick()
         composeRule.onNodeWithText("Song Library").assertIsDisplayed()
         composeRule.onNodeWithContentDescription(title).assertIsDisplayed()
         composeRule.onNodeWithTag("songTitleEditor").assertDoesNotExist()

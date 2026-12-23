@@ -70,11 +70,15 @@ struct MacWorkspaceView: View {
                 .environmentObject(viewModel)
         }
         .sheet(item: Binding(
-            get: { viewModel.firstRunRestoreOffer },
-            set: { if $0 == nil { viewModel.firstRunRestoreOffer = nil } }
+            get: { viewModel.tutorialHoldsRestoreOffer ? nil : viewModel.firstRunRestoreOffer },
+            set: { if $0 == nil, !viewModel.tutorialHoldsRestoreOffer { viewModel.firstRunRestoreOffer = nil } }
         )) { offer in
             FirstRunRestoreSheet(offer: offer)
                 .environmentObject(viewModel)
+        }
+        .sheet(isPresented: $viewModel.showTutorial, onDismiss: viewModel.tutorialDidClose) {
+            TutorialView(offersRestore: !viewModel.tutorialIsReplay, onExit: viewModel.finishTutorial)
+                .frame(width: 560, height: 640)
         }
         .alert(
             "Import Failed",
@@ -137,6 +141,7 @@ struct MacWorkspaceView: View {
             if UITestFlags.isEnabled(UITestFlags.openSettings) { openSettings() }
             if UITestFlags.isEnabled(UITestFlags.openTemplates) { viewModel.showTemplatesSheet = true }
             if UITestFlags.isEnabled(UITestFlags.openOneLiners) { workspace.detail = .oneLiners }
+            viewModel.offerTutorialIfNeeded(requestPending: OneLinerRouter.shared.pending != nil)
         }
         // Closing the window runs a waiting autosave now rather than after its
         // one-second wait; that save failing, or a last save that had failed, is
@@ -216,13 +221,14 @@ struct MacWorkspaceView: View {
         let step = ContentView.oneLinersCoverStep(
             handler: OneLinerRouter.shared.handler(screenPresented: workspace.detail == .oneLiners),
             restoreOfferShown: viewModel.firstRunRestoreOffer != nil,
-            sheetShown: viewModel.showTemplatesSheet
+            sheetShown: viewModel.showTemplatesSheet || viewModel.showTutorial
         )
         switch step {
         case .present:
             workspace.detail = .oneLiners
         case .closeSheetsFirst:
             viewModel.showTemplatesSheet = false
+            viewModel.showTutorial = false
             workspace.detail = .oneLiners
         case .wait, .none:
             break
