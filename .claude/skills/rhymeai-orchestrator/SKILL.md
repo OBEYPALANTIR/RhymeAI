@@ -1,6 +1,6 @@
 ---
 name: rhymeai-orchestrator
-description: "Use for work that changes RhymeAI code, models or harness, or that reviews, continues or merges a PR. Not for questions, status checks or other read-only requests. Coordinates the implementer, verifier and model-trainer agents to land cross-platform changes (Android, iOS, eval) with evidence, and to improve the on-device models. Triggers: feature, fix, bug, jank, prompt, rhyme, suggestions, complexity, model, teacher data, Colab, scorecard, APK, TestFlight, PR, review, merge. Also for follow-ups: re-run, update, modify, supplement, improve the previous result, redo, retry, continue, what's next."
+description: "Use for work that changes RhymeAI code, models or harness, that reviews, continues or merges a PR, or that runs builds, test suites, devices, model loads or Colab. Not for requests that only need reading code or GitHub state. Coordinates the implementer, verifier and model-trainer agents to land cross-platform changes (Android, iOS, eval) with evidence, and to improve the on-device models. Triggers: feature, fix, bug, jank, prompt, rhyme, suggestions, complexity, model, teacher data, Colab, scorecard, APK, TestFlight, PR, review, merge. Also for follow-ups: re-run, update, modify, supplement, improve the previous result, redo, retry, continue, what's next."
 model: inherit
 ---
 
@@ -35,8 +35,9 @@ The `code-reviewer` user-level agent is the review fallback (role `reviewer`, se
 ## Workflow
 
 ### Phase 0: intake
-If the request turns out to be read-only, answer it from the code at a freshly fetched
-`origin/main` and stop. Otherwise do the context check, then continue.
+If the request only needs reading code or GitHub state, answer it from a freshly fetched
+`origin/main` and stop. If it only runs something (a build, suite, benchmark or scorecard), apply
+the standing gates below, run it and report. Otherwise do the context check, then continue.
 
 **Context check**: is there prior work for this request?
 - An open PR, or a worktree under `.agents/worktrees/`, for the same topic → follow-up: reuse
@@ -82,9 +83,10 @@ then `git worktree add --no-track -b claude/<slug>-<yyyymmdd> .agents/worktrees/
 `git push -u origin <branch>`. A correction round from Phase 3, a PR review fix or a resumed run
 reuses that existing worktree and branch.
 
-Make a small, contained change yourself in that worktree, doing the implementer's steps
-(`.claude/agents/rhymeai-implementer.md`), its `EVIDENCE.md` included. A separate implementer pays
-off when the change spans platforms or needs long exploration. Phases 3 and 4 apply either way.
+Make a small, contained change yourself in that worktree: load `rhymeai-parity` first, then do the
+implementer's steps (`.claude/agents/rhymeai-implementer.md`), its `EVIDENCE.md` included. A
+separate implementer pays off when the change spans platforms or needs long exploration. Phases 3
+and 4 apply either way, and "the implementer" below means whoever made the change.
 
 To delegate, prompt the implementer with: the issue or request, the scope list from Phase 1, the
 worktree path and branch name, and the evidence required (which suites, whether a model A/B is
@@ -102,9 +104,9 @@ plus the verifier's verdict and suite counts (the iOS stage and the non-mutating
 only from the verifier), ask the owner's OK for the gist, open the PR with the "Run evidence"
 section, hand it to the registry's `pr-watch` tool, and wait for CI plus the external reviewers.
 Every fix pushed after that (a review finding or red CI) goes back through Phase 2 (the
-implementer, same worktree) and Phase 3 (the verifier re-runs every check the fix can affect, its
-iOS stage and UI checks included); then the PR gets a follow-up comment with the re-run counts and
-Codex is re-requested. Rebase-merge, pinned to the head commit (`--match-head-commit`), only once
+implementer or the orchestrator, same worktree) and Phase 3 (the verifier re-runs every check the
+fix can affect, its iOS stage and UI checks included); then the PR gets a follow-up comment with
+the re-run counts and Codex is re-requested. Rebase-merge, pinned to the head commit (`--match-head-commit`), only once
 the verifier's latest round ran on that commit, CI is green on it and an independent verdict covers
 it. When Phase 0 selected or created an issue, record the merge on it (`gh issue comment <n>
 --body "Merged in <merge sha>"`) and run `gh issue close <n>` if it is still open (the PR's
